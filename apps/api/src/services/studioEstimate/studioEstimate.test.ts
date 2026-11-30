@@ -54,6 +54,29 @@ describe('computeStudioEstimate', () => {
     expect(custom.overhangFt).toBe(2);
   });
 
+  it('carries plan-imported rooms into the server estimate spec', () => {
+    const rooms = [
+      {
+        id: 'imp-11111111-1111-4111-8111-111111111111',
+        name: 'Kitchen',
+        kind: 'kitchen' as const,
+        level: 1 as const,
+        x: 0,
+        y: 0,
+        w: 15,
+        h: 12,
+        sourceMeasurementId: '11111111-1111-4111-8111-111111111111',
+        method: 'manual' as const,
+      },
+    ];
+    const spec = buildSpecFromStudioSpec({ ...VALID_SPEC, rooms });
+    expect(spec.rooms).toHaveLength(1);
+    expect(spec.rooms?.[0]).toMatchObject({ name: 'Kitchen', w: 15, h: 12 });
+    const computed = computeStudioEstimate({ ...VALID_SPEC, rooms }, {});
+    expect(computed.totalMinor).toBeGreaterThan(0);
+    expect(computed.takeoffSummary.slabAreaSqFt).toBeGreaterThan(0);
+  });
+
   it('takeoff of the default spec is sane', () => {
     const t = computeTakeoff(DEFAULT_SPEC);
     expect(t.summary.slabAreaSqFt).toBeGreaterThan(0);

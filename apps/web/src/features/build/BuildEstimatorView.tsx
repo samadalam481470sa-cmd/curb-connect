@@ -15,6 +15,7 @@ import { ConceptCheckPanel } from './ConceptCheckPanel';
 import { HouseModelChat } from './HouseModelChat';
 import type {
   HouseBriefResponse,
+  PlanImportProvenance,
   SiteContextResponse,
   StudioDeal,
   StudioHouse,
@@ -89,6 +90,8 @@ interface Draft {
   house?: CurrentHouse | null;
   brief?: string;
   source?: HouseSnapshot['source'];
+  /** Plan import provenance of the house being edited (kept across draft restores). */
+  planImport?: PlanImportProvenance | null;
 }
 
 const clampNum = (n: number, lo: number, hi: number) =>
@@ -165,6 +168,9 @@ function BuildWorkspace() {
   const [currentHouse, setCurrentHouse] = useState<CurrentHouse | null>(null);
   const [brief, setBrief] = useState('');
   const [houseSource, setHouseSource] = useState<HouseSnapshot['source']>('manual');
+  // Set when the open house was imported from a traced plan; kept so saving in
+  // House Studio never drops the link back to the source plan (re-trace sync).
+  const [planImport, setPlanImport] = useState<PlanImportProvenance | null>(null);
   const [autoSaveNote, setAutoSaveNote] = useState<string | null>(null);
   const session = useSession();
   const { api } = useApi();
@@ -190,6 +196,7 @@ function BuildWorkspace() {
       house: currentHouse,
       brief,
       source: houseSource,
+      planImport,
     },
     onRestore: (d) => {
       if (d.spec) setSpec({ ...DEFAULT_SPEC, ...d.spec });
@@ -208,6 +215,7 @@ function BuildWorkspace() {
       if (d.house !== undefined) setCurrentHouse(d.house ?? null);
       if (typeof d.brief === 'string') setBrief(d.brief);
       if (d.source) setHouseSource(d.source);
+      if (d.planImport !== undefined) setPlanImport(d.planImport ?? null);
     },
   });
   const loaded = cloudDraft.ready;
@@ -265,6 +273,24 @@ function BuildWorkspace() {
           })),
         }
       : {}),
+    // Rooms traced from an imported plan must survive a House Studio save, with
+    // their measurement links intact so re-trace sync keeps working.
+    ...(s.rooms && s.rooms.length > 0
+      ? {
+          rooms: s.rooms.slice(0, 80).map((r) => ({
+            id: r.id.slice(0, 64),
+            name: r.name.slice(0, 80),
+            kind: r.kind,
+            level: r.level === 2 ? (2 as const) : (1 as const),
+            x: clampNum(r.x, 0, 500),
+            y: clampNum(r.y, 0, 500),
+            w: clampNum(r.w, 0.1, 500),
+            h: clampNum(r.h, 0.1, 500),
+            sourceMeasurementId: r.sourceMeasurementId ?? null,
+            ...(r.method ? { method: r.method } : {}),
+          })),
+        }
+      : {}),
   });
   const cleanOnHand = (map: Partial<Record<MaterialId, number>>) =>
     Object.fromEntries(
@@ -303,6 +329,7 @@ function BuildWorkspace() {
     deal,
     realLifeView: realLife,
     budgetCents,
+    ...(planImport ? { planImport } : {}),
   });
   const snapshot = (): HouseSnapshot => ({
     spec: houseSpec(spec),
@@ -335,6 +362,7 @@ function BuildWorkspace() {
     setSurroundings(null);
     setBrief(house.brief);
     setHouseSource(house.source);
+    setPlanImport(st.planImport ?? null);
     setLive({});
   };
   // Every AI / plan / typed build is saved straight away so it can be managed or deleted.
@@ -360,6 +388,7 @@ function BuildWorkspace() {
     setBudgetCents(nextBudget);
     setBrief(input.text);
     setHouseSource(source);
+    setPlanImport(null);
     const label = (input.text || input.fileName || 'house').replace(/\s+/g, ' ').slice(0, 60);
     const prefix = source === 'ai' ? 'AI' : source === 'plan' ? 'Plan' : 'Brief';
     api
@@ -615,6 +644,7 @@ function BuildWorkspace() {
               setCurrentHouse(null);
               setBrief('');
               setHouseSource('manual');
+              setPlanImport(null);
               setAutoSaveNote(null);
               setStudioStep(16);
             }}

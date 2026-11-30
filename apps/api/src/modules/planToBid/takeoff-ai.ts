@@ -139,3 +139,106 @@ export async function proposeMeasurementsWithAi(
   }
   return null;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Room proposals (plan import): the model suggests room rectangles with name
+// guesses. Stored as proposed area measurements like every other suggestion —
+// accepting one makes it a traced room that can be imported into House Studio.
+// The model supplies positions and labels only; dimensions are computed later
+// from the sheet's calibrated scale. Never claimed as detection.
+// ---------------------------------------------------------------------------------------------
+
+const RoomProposalSchema = z.object({
+  name: z.string().min(1).max(80),
+  rect: z.object({
+    x: z.number().min(0).max(1),
+    y: z.number().min(0).max(1),
+    w: z.number().min(0).max(1),
+    h: z.number().min(0).max(1),
+  }),
+});
+
+const RoomProposalsSchema = z.object({ rooms: z.array(RoomProposalSchema).max(40) });
+
+const ROOM_SYSTEM = [
+  'You look at a construction floor plan sheet image and suggest the rooms you can see, so a contractor can turn the plan into an editable model.',
+  'Reply with ONLY a JSON object {"rooms": [...]}, no prose. Each room: "name" your best guess at the room name as printed on the plan or from what you see (e.g. "Kitchen", "Bedroom 2", "Bath"); "rect" {"x","y","w","h"} the room outline as fractions of the sheet width and height, origin at the top-left.',
+  'Only suggest rooms you can actually see in the image. Never invent dimensions, quantities or prices — positions and names only. At most 40 rooms. If you cannot read the sheet, reply {"rooms": []}.',
+].join('\n');
+
+/**
+ * Convert a validated room reply into area-measurement drafts (four-corner
+ * polygons in sheet points). Degenerate rectangles are dropped; coordinates
+ * are clamped into the sheet.
+ */
+export function roomProposalsFromReply(
+  reply: unknown,
+  sheet: { widthPoints: number; heightPoints: number },
+): TakeoffProposalDraft[] {
+  const parsed = RoomProposalsSchema.safeParse(reply);
+  if (!parsed.success) return [];
+  const out: TakeoffProposalDraft[] = [];
+  for (const room of parsed.data.rooms) {
+    const x0 = Math.min(1, Math.max(0, room.rect.x));
+    const y0 = Math.min(1, Math.max(0, room.rect.y));
+    const x1 = Math.min(1, Math.max(0, room.rect.x + room.rect.w));
+    const y1 = Math.min(1, Math.max(0, room.rect.y + room.rect.h));
+    if (x1 - x0 < 0.005 || y1 - y0 < 0.005) continue;
+    const corners = [
+      { x: x0, y: y0 },
+      { x: x1, y: y0 },
+      { x: x1, y: y1 },
+      { x: x0, y: y1 },
+    ];
+    const points: PlanTakeoffPoint[] = [];
+    let valid = true;
+    for (const c of corners) {
+      const point = { x: c.x * sheet.widthPoints, y: c.y * sheet.heightPoints };
+      if (!PlanTakeoffPointSchema.safeParse(point).success) {
+        valid = false;
+        break;
+      }
+      points.push(point);
+    }
+    if (!valid) continue;
+    out.push({ kind: 'area', label: room.name, trade: null, points });
+  }
+  return out;
+}
+
+/**
+ * Ask the connected AI for room suggestions on one sheet image.
+ * Returns null when no AI is configured or the answer cannot be used.
+ */
+export async function proposeRoomsWithAi(
+  config: PlanAiConfig,
+  sheetImagePngBase64: string,
+  sheet: { widthPoints: number; heightPoints: number; pageLabel: string },
+  fetchImpl: FetchLike = fetch,
+  onFailure?: (source: 'home' | 'open', error: Error) => void,
+): Promise<TakeoffProposalsResult | null> {
+  const candidates: { source: 'home' | 'open'; settings: OpenModelSettings }[] = [];
+  if (config.homeAi) candidates.push({ source: 'home', settings: config.homeAi });
+  if (config.openModel) candidates.push({ source: 'open', settings: config.openModel });
+  if (candidates.length === 0) return null;
+  const prompt = `${ROOM_SYSTEM}\n\nThis is sheet "${sheet.pageLabel}" of a construction plan set. Suggest the rooms you can see.`;
+  for (const { source, settings } of candidates) {
+    try {
+      const answer = await askOpenModelWithFallback(
+        settings,
+        {
+          text: prompt,
+          image: { mediaType: 'image/png', data: sheetImagePngBase64 },
+          maxTokens: 3000,
+          timeoutMs: 120_000,
+        },
+        fetchImpl,
+      );
+      const proposals = roomProposalsFromReply(extractJsonObject(answer.reply), sheet);
+      return { proposals, model: answer.model, source };
+    } catch (error) {
+      onFailure?.(source, error as Error);
+    }
+  }
+  return null;
+}

@@ -33,7 +33,7 @@ const Params = z.object({ id: z.uuid() });
 const BODY_LIMIT = 320 * 1024;
 type Row = typeof studioHouses.$inferSelect;
 
-function toHouse(row: Row) {
+export function toHouse(row: Row) {
   return StudioHouseSchema.parse({
     id: row.id,
     name: row.name,
@@ -48,13 +48,13 @@ function toHouse(row: Row) {
   });
 }
 
-async function findHouse(tx: Tx, id: string): Promise<Row> {
+export async function findHouse(tx: Tx, id: string): Promise<Row> {
   const [row] = await tx.select().from(studioHouses).where(eq(studioHouses.id, id)).limit(1);
   if (!row) throw problem('not_found', 'Saved house not found.');
   return row;
 }
 
-async function assertUnderLimit(tx: Tx): Promise<void> {
+export async function assertUnderLimit(tx: Tx): Promise<void> {
   const [row] = await tx.select({ n: count() }).from(studioHouses);
   if (Number(row?.n ?? 0) >= STUDIO_HOUSE_LIMIT) {
     throw problem('conflict', `You can keep up to ${STUDIO_HOUSE_LIMIT} saved houses. Empty the trash or delete old houses first.`);

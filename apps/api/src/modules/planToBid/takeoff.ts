@@ -928,7 +928,7 @@ function validatePoints(
 }
 
 /** Render one sheet page to a PNG (for the AI proposals hook). */
-async function renderSheetPng(
+export async function renderSheetPng(
   bytes: Buffer,
   sheet: { pageNumber: number; rotation: 0 | 90 | 180 | 270 },
 ): Promise<string> {
@@ -950,13 +950,23 @@ async function renderSheetPng(
   });
 }
 
+/**
+ * Shared in-memory fallback store (one per process). Hoisted to module scope so
+ * the plan import routes (planImport.ts) read and write the same fallback state
+ * as the takeoff routes when the DB store is unavailable.
+ */
+const sharedMemoryStore = createMemoryPlanTakeoffStore();
+
+/** The takeoff store for one request: DB store with the shared memory fallback. */
+export function planTakeoffStoreFor(request: FastifyRequest): PlanTakeoffStore {
+  return createResilientPlanTakeoffStore(
+    createDbPlanTakeoffStore((fn) => tenantTx(request, fn)),
+    sharedMemoryStore,
+  );
+}
+
 export function registerPlanTakeoffRoutes(app: Parameters<FastifyPluginAsyncZod>[0]): void {
-  const memory = createMemoryPlanTakeoffStore();
-  const storeFor = (request: FastifyRequest): PlanTakeoffStore =>
-    createResilientPlanTakeoffStore(
-      createDbPlanTakeoffStore((fn) => tenantTx(request, fn)),
-      memory,
-    );
+  const storeFor = planTakeoffStoreFor;
 
   const requireProject = async (request: FastifyRequest, projectId: string) => {
     const { orgId, userId } = requireOrg(request);

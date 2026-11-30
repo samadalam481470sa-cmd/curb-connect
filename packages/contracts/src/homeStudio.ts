@@ -268,11 +268,90 @@ export const RoomEditSchema = z.object({
 });
 export type RoomEdit = z.infer<typeof RoomEditSchema>;
 
+/** Room kinds the schematic layout understands (same values as layout.ts RoomKind). */
+export const ROOM_KINDS = [
+  'living',
+  'kitchen',
+  'dining',
+  'bedroom',
+  'primary',
+  'bath',
+  'hall',
+  'laundry',
+  'stair',
+  'garage',
+  'flex',
+] as const;
+export const RoomKindSchema = z.enum(ROOM_KINDS);
+export type RoomKind = z.infer<typeof RoomKindSchema>;
+
+export const ROOM_KIND_LABELS: Record<RoomKind, string> = {
+  living: 'Living',
+  kitchen: 'Kitchen',
+  dining: 'Dining',
+  bedroom: 'Bedroom',
+  primary: 'Primary bedroom',
+  bath: 'Bath',
+  hall: 'Hall',
+  laundry: 'Laundry',
+  stair: 'Stair',
+  garage: 'Garage',
+  flex: 'Flex / other',
+};
+
+/**
+ * One explicit room rectangle on the house spec (plan import): a room traced on a
+ * calibrated plan sheet, in feet inside the footprint. When a spec carries rooms,
+ * the layout uses them instead of generating rooms from the program counts, so the
+ * takeoff, 3D studio, concept check and estimates all follow the traced plan.
+ * `sourceMeasurementId` links back to the plan takeoff measurement it came from;
+ * `method` records whether a person traced it or accepted an AI suggestion.
+ */
+export const StudioRoomSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().trim().min(1).max(80),
+  kind: RoomKindSchema,
+  level: z.union([z.literal(1), z.literal(2)]).default(1),
+  x: z.number().min(0).max(500),
+  y: z.number().min(0).max(500),
+  w: z.number().min(0.1).max(500),
+  h: z.number().min(0.1).max(500),
+  sourceMeasurementId: z.string().uuid().nullable().optional(),
+  method: z.enum(['manual', 'agent-accepted']).optional(),
+});
+export type StudioRoom = z.infer<typeof StudioRoomSchema>;
+
+/**
+ * Where an imported house came from: the plan takeoff project and sheet the rooms
+ * were traced on. Stored on the house settings so the chain back to the source
+ * plan is never lost. Only plans the contractor uploaded are ever imported —
+ * Field Pro never fetches plans from third-party websites.
+ */
+export const PlanImportProvenanceSchema = z.object({
+  projectId: z.string().uuid(),
+  sheetId: z.string().uuid(),
+  fileName: z.string().max(200).nullable(),
+  sheetLabel: z.string().max(120),
+  importedAt: z.string(),
+  measurementIds: z.array(z.string().uuid()).max(80),
+  /**
+   * The traced-rooms origin in sheet POINTS (scale-independent) and whether the
+   * footprint was rotated at import, so a later re-trace sync can convert sheet
+   * rects into house coordinates even after the sheet is recalibrated.
+   */
+  originPointsX: z.number(),
+  originPointsY: z.number(),
+  rotated: z.boolean(),
+});
+export type PlanImportProvenance = z.infer<typeof PlanImportProvenanceSchema>;
+
 export const StudioHouseSpecSchema = HouseBriefSpecSchema.extend({
   overhangFt: z.number().min(0).max(4).optional(),
   wastePercent: z.number().min(0).max(40).optional(),
   studSpacingIn: z.union([z.literal(16), z.literal(24)]).optional(),
   roomEdits: z.array(RoomEditSchema).max(80).optional(),
+  /** Explicit rooms traced from an imported plan; when present they replace the generated layout. */
+  rooms: z.array(StudioRoomSchema).max(80).optional(),
 });
 export type StudioHouseSpec = z.infer<typeof StudioHouseSpecSchema>;
 
@@ -324,6 +403,8 @@ export const StudioHouseSettingsSchema = z
     realLifeView: z.boolean().optional(),
     /** The client's stated budget, in cents. */
     budgetCents: z.number().int().min(0).max(5_000_000_000).nullable().optional(),
+    /** Set when this house was imported from a plan the contractor uploaded (see planImport). */
+    planImport: PlanImportProvenanceSchema.nullable().optional(),
   })
   .strict();
 export type StudioHouseSettings = z.infer<typeof StudioHouseSettingsSchema>;

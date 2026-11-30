@@ -35,6 +35,7 @@ import { classifyPlanWithAi } from './plan-ai';
 import { classifyPlanText } from './trades';
 import { auditPlan } from './audit';
 import { registerLaborRateRoutes } from './laborRates';
+import { registerPlanImportRoutes } from './planImport';
 import { registerPlanTakeoffRoutes } from './takeoff';
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
@@ -374,6 +375,10 @@ const planToBidModule: FastifyPluginAsyncZod = async (app) => {
   // calibration, area/length/count measurements with provenance, material
   // assemblies, marked-up plan export, gated AI proposals) — see takeoff.ts.
   registerPlanTakeoffRoutes(app);
+
+  // Plan import: traced rooms on a calibrated sheet → editable House Studio
+  // house, AI room suggestions (gated), and re-trace sync — see planImport.ts.
+  registerPlanImportRoutes(app);
 };
 
 export default planToBidModule;

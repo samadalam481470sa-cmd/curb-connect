@@ -12,6 +12,29 @@ export interface HouseProgram {
   bedrooms: number;
   bathrooms: number;
   garage: 'none' | 'one_car' | 'two_car';
+  /**
+   * Explicit rooms (plan import): rectangles measured from a plan the contractor
+   * uploaded. When present and non-empty, the layout uses these rooms instead of
+   * generating them from the program counts. Coordinates are feet inside the
+   * footprint; level defaults to 1.
+   */
+  rooms?: ProgramRoom[];
+}
+
+/** One explicit room rectangle on a HouseProgram (see plan import). */
+export interface ProgramRoom {
+  id: string;
+  name: string;
+  kind: RoomKind;
+  level?: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Plan takeoff measurement this room was traced from (plan import provenance). */
+  sourceMeasurementId?: string | null;
+  /** 'manual' = traced by hand; 'agent-accepted' = AI suggestion the contractor accepted. */
+  method?: 'manual' | 'agent-accepted';
 }
 
 export type RoomKind =
@@ -148,6 +171,7 @@ export function normalizeProgram(p: HouseProgram): { program: HouseProgram; warn
       bedrooms: clampInt(p.bedrooms, 1, LIMITS.maxBedrooms),
       bathrooms: clampInt(p.bathrooms, 1, LIMITS.maxBathrooms),
       garage: p.garage,
+      rooms: p.rooms,
     },
     warnings,
   };
@@ -180,7 +204,30 @@ export function generateLayout(input: HouseProgram): HouseLayout {
 
   const floors: Floor[] = [];
 
-  if (stories === 1) {
+  if (program.rooms && program.rooms.length > 0) {
+    // Explicit rooms measured from an imported plan: use them as drawn instead of
+    // generating a schematic layout from the program counts.
+    const levels = [...new Set(program.rooms.map((r) => (r.level === 2 ? 2 : 1)))].sort((a, b) => a - b);
+    for (const level of levels) {
+      const rooms: Room[] = program.rooms
+        .filter((r) => (r.level === 2 ? 2 : 1) === level)
+        .map((r) => ({
+          id: r.id,
+          name: r.name,
+          kind: r.kind,
+          x: round(r.x),
+          y: round(r.y),
+          w: round(r.w),
+          h: round(r.h),
+        }));
+      floors.push({
+        level,
+        rooms,
+        interiorWallFt: Math.max(0, interiorWallLength(rooms, L, W)),
+      });
+    }
+    warnings.push('Rooms measured from an imported plan — interior wall length is estimated from the traced rooms.');
+  } else if (stories === 1) {
     const privateRow = [...bedroomItems(bedrooms), ...bathItems(bathrooms)];
     const publicRow = [
       { name: 'Living', kind: 'living' as const, weight: 16 },

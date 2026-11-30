@@ -252,6 +252,12 @@ export function StudioHouses({
                     {SOURCE_LABEL[h.source]} · {h.spec.stories}-story · {h.spec.bedrooms} bed / {h.spec.bathrooms} bath ·{' '}
                     {h.spec.lengthFt} × {h.spec.widthFt} ft · {showTrash && h.deletedAt ? `deleted ${when(h.deletedAt)}` : `saved ${when(h.updatedAt)}`}
                   </span>
+                  {h.settings.planImport && (
+                    <span className="wb-muted">
+                      Rooms measured from plan{h.settings.planImport.fileName ? ` "${h.settings.planImport.fileName}"` : ''}, sheet{' '}
+                      {h.settings.planImport.sheetLabel} · imported {when(h.settings.planImport.importedAt)}
+                    </span>
+                  )}
                 </>
               )}
             </div>

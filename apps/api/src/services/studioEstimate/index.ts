@@ -37,6 +37,24 @@ export function buildSpecFromStudioSpec(spec: StudioHouseSpec): BuildSpec {
     wastePercent: spec.wastePercent ?? DEFAULT_SPEC.wastePercent,
     studSpacingIn: spec.studSpacingIn ?? DEFAULT_SPEC.studSpacingIn,
     ...(spec.roomEdits ? { roomEdits: spec.roomEdits } : {}),
+    // Rooms traced from an imported plan flow into the server estimate exactly as
+    // they flow into the web studio layout.
+    ...(spec.rooms
+      ? {
+          rooms: spec.rooms.map((r) => ({
+            id: r.id,
+            name: r.name,
+            kind: r.kind,
+            level: r.level,
+            x: r.x,
+            y: r.y,
+            w: r.w,
+            h: r.h,
+            sourceMeasurementId: r.sourceMeasurementId ?? null,
+            ...(r.method ? { method: r.method } : {}),
+          })),
+        }
+      : {}),
   };
 }
 

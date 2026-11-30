@@ -29,6 +29,7 @@ import { z } from 'zod';
 import { errorHint } from '../../lib/api';
 import { API_PATHS } from '../../lib/endpoints';
 import { useApi } from '../../lib/session';
+import { PlanImportSection } from './PlanImportSection';
 import type { PlanTakeoffTool } from './PlanTakeoffViewer';
 
 const PlanTakeoffViewer = dynamic(
@@ -473,6 +474,10 @@ export function PlanTakeoffPanel({
             onChange={(e) => onUpload(e.target.files?.[0])}
           />
         </label>
+        <p className="web-muted web-small">
+          Only upload plans you have the right to use — your own designs, purchased plan sets, or client plans.
+          Field Pro never fetches plans from other websites.
+        </p>
         {createProject.isPending ? <p className="web-small">Uploading and reading sheets…</p> : null}
         {uploadError ? <p className="web-error" role="alert">{uploadError}</p> : null}
         {projectId ? (
@@ -968,6 +973,13 @@ export function PlanTakeoffPanel({
               </ul>
             )}
           </div>
+
+          <PlanImportSection
+            projectId={projectId}
+            sheet={sheet}
+            measurements={sheetMeasurements}
+            onProjectChanged={invalidateProject}
+          />
 
           <div className="web-section" style={{ marginTop: '0.75rem' }}>
             <h3>AI proposals & export</h3>

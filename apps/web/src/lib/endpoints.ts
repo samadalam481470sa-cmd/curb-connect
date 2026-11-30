@@ -117,6 +117,10 @@ import {
   PlanTakeoffProjectsListSchema,
   PlanTakeoffProposalsResponseSchema,
   PlanTakeoffSheetSchema,
+  PlanImportHouseCreateSchema,
+  PlanImportHouseResponseSchema,
+  PlanImportSyncRequestSchema,
+  PlanImportSyncResponseSchema,
   GovDraftRequestSchema,
   GovDraftResponseSchema,
   GovOpportunitiesResponseSchema,
@@ -133,6 +137,8 @@ import {
   type PlanTakeoffMeasurementCreate,
   type PlanTakeoffMeasurementUpdate,
   type PlanTakeoffProjectCreate,
+  type PlanImportHouseCreate,
+  type PlanImportSyncRequest,
   type PlanToBidBidPackageRequest,
   type PlanToBidReadRequest,
   SaveBuyBoxRequestSchema,
@@ -222,6 +228,12 @@ export const API_PATHS = {
     `/v1/plan-to-bid/takeoff/projects/${encodeURIComponent(projectId)}/export`,
   planTakeoffAssemblies: '/v1/plan-to-bid/takeoff/assemblies',
   planTakeoffAssembly: (id: string) => `/v1/plan-to-bid/takeoff/assemblies/${encodeURIComponent(id)}`,
+  planImportHouse: (projectId: string) =>
+    `/v1/plan-to-bid/takeoff/projects/${encodeURIComponent(projectId)}/import-house`,
+  planRoomProposals: (projectId: string, sheetId: string) =>
+    `/v1/plan-to-bid/takeoff/projects/${encodeURIComponent(projectId)}/sheets/${encodeURIComponent(sheetId)}/room-proposals`,
+  planImportSyncRooms: (houseId: string) =>
+    `/v1/studio-houses/${encodeURIComponent(houseId)}/plan-rooms/sync`,
   govOpportunities: '/v1/gov-opportunities',
   govOpportunitiesStatus: '/v1/gov-opportunities/status',
   govOpportunitiesRefresh: '/v1/gov-opportunities/refresh',
@@ -626,6 +638,24 @@ export function createEndpoints(api: ApiClient) {
 
     planTakeoffDeleteAssembly: (id: string, signal?: AbortSignal) =>
       api.delete(API_PATHS.planTakeoffAssembly(id), { schema: PlanTakeoffOkSchema, signal }),
+
+    planImportHouse: (projectId: string, input: PlanImportHouseCreate, signal?: AbortSignal) =>
+      api.post(API_PATHS.planImportHouse(projectId), PlanImportHouseCreateSchema.parse(input), {
+        schema: PlanImportHouseResponseSchema,
+        signal,
+      }),
+
+    planRoomProposals: (projectId: string, sheetId: string, signal?: AbortSignal) =>
+      api.post(API_PATHS.planRoomProposals(projectId, sheetId), {}, {
+        schema: PlanTakeoffProposalsResponseSchema,
+        signal,
+      }),
+
+    planImportSyncRooms: (houseId: string, input: PlanImportSyncRequest, signal?: AbortSignal) =>
+      api.post(API_PATHS.planImportSyncRooms(houseId), PlanImportSyncRequestSchema.parse(input), {
+        schema: PlanImportSyncResponseSchema,
+        signal,
+      }),
 
     govOpportunitiesStatus: (signal?: AbortSignal) =>
       api.get(API_PATHS.govOpportunitiesStatus, { schema: GovStatusResponseSchema, signal }),
