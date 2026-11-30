@@ -42,3 +42,14 @@ try {
 } finally {
   await admin.end();
 }
+
+// One-time data move from Render (scripts/copy-from-render.mjs). Set RENDER_DATABASE_URL to the
+// old database's External Database URL; remove it once the copy is done.
+if (process.env.RENDER_DATABASE_URL) {
+  const { copyFromRender } = await import('./copy-from-render.mjs');
+  await copyFromRender({
+    sourceUrl: process.env.RENDER_DATABASE_URL,
+    targetUrl: ownerUrl,
+    force: process.env.RENDER_COPY_FORCE === '1',
+  });
+}
