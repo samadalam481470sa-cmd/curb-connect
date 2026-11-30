@@ -112,8 +112,9 @@ describe('buildApp (no database)', () => {
         'inspections',
         'landFeasibility',
         'voiceFrontDesk',
+        'telematics',
       ]),
     );
-    expect(names).toHaveLength(75);
+    expect(names).toHaveLength(76);
   });
 });

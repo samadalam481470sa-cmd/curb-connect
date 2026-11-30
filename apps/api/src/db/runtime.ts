@@ -111,6 +111,11 @@ export const PLATFORM_OPERATIONS = [
    * Scoped by the session's user id, never by a client-supplied id.
    */
   'auth.account_delete',
+  /**
+   * POST /v1/telematics/ingest: a truck gateway authenticates with its per-device key.
+   * Lookup is by key hash; every write is scoped by the device's own org_id and truck.
+   */
+  'telematics.ingest',
 ] as const;
 export type PlatformOperation = (typeof PLATFORM_OPERATIONS)[number];
 

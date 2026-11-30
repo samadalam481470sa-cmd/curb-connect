@@ -68,6 +68,7 @@ import progressBillingModule from './progressBilling';
 import glModule from './gl';
 import threeWayMatchModule from './threeWayMatch';
 import concreteModule from './concrete';
+import telematicsModule from './telematics';
 import tradeFinderModule from './tradeFinder';
 import requisitionsModule from './requisitions';
 import portalCaptureModule from './portalCapture';
@@ -423,6 +424,12 @@ export const apiModules: readonly ApiModule[] = [
     summary:
       'Concrete dispatch: contractor-entered mix designs, orders with a dispatch board by day, per-load tickets with manual status flow and typed-name signature, delivered-yards draft invoice handoff. Trucks from the fleet registry; no GPS provider — ETA is entered, never faked.',
     plugin: concreteModule,
+  },
+  {
+    name: 'telematics',
+    summary:
+      'Mixer-truck telematics adapter module: device registry with hashed ingestion keys, idempotent canonical telemetry ingestion (J1939/OBD-II/J1708/OEM AEMP/aux/manual adapters), geofence stage events, batch clock, wait/cycle reporting, hours-based maintenance, mixer DVIR, pour verification, driver events from real device reports only. Gated until hardware reports — manual dispatch stays the source of truth.',
+    plugin: telematicsModule,
   },
   {
     name: 'tradeFinder',

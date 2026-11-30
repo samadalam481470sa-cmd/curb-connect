@@ -36,6 +36,8 @@ import { requireOrg, tenantTx } from '../../http/context';
 import { problem } from '../../http/problem';
 import { auditRequest } from '../../services/audit';
 import { canTransition, invoiceAmountMinor, loadTotals, type ConcreteStatus } from './flow';
+import { registerPilotRoutes } from './pilot';
+import { registerQualityRoutes } from './quality';
 
 const READ = 'concrete:read';
 const WRITE = 'concrete:write';
@@ -801,6 +803,10 @@ const concreteModule: FastifyPluginAsyncZod = async (app) => {
       return tenantTx(request, (tx) => orderDto(tx, orgId, updated));
     },
   );
+
+  // Dispatch Pilot (0122): one-plant, dispatcher-approved ready-mix dispatch.
+  registerPilotRoutes(app);
+  registerQualityRoutes(app);
 };
 
 export default concreteModule;
