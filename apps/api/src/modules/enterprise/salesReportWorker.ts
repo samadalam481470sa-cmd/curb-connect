@@ -10,6 +10,11 @@ import { csvCell } from '../invoiceIntel';
 
 type Run = typeof reports.$inferSelect;
 const contactColumns = ['email', 'phone'] as const;
+
+export function reportExpired(run: Pick<Run, 'expiresAt' | 'status'>, now = new Date()) {
+  return run.status !== 'failed' && run.expiresAt !== null && run.expiresAt <= now;
+}
+
 export function reportHash(value: string) {
   return createHash('sha256').update(value).digest('hex');
 }
@@ -62,7 +67,7 @@ export async function completeSalesReport(tx: Tx, orgId: string, id: string) {
     .from(reports)
     .where(and(eq(reports.orgId, orgId), eq(reports.id, id), eq(reports.status, 'queued')))
     .for('update');
-  if (!run) return;
+  if (!run || reportExpired(run)) return;
   const [member] = await tx
     .select({ role: memberships.role })
     .from(memberships)

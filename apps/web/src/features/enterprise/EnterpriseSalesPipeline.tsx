@@ -16,6 +16,8 @@ import { isApiError } from '../../lib/api';
 import { orgKey, useApi, useSession } from '../../lib/session';
 import { SalesLeadFailure } from './EnterpriseSalesLeads';
 import { SalesRevenueControl } from './SalesRevenueControls';
+import { SalesPipelineBulkAssignments } from './SalesPipelineBulkAssignments';
+import { SalesPipelineSearch } from './SalesPipelineSearch';
 import {
   defaultSalesColumns,
   salesPipelineDisplayAddress,
@@ -112,6 +114,9 @@ function SalesPipelineView({
         {view && company && <p>{company}</p>}
       </header>
       {denied && <p role="alert">The sales pipeline is unavailable.</p>}
+      {!denied && filters && (
+        <SalesPipelineSearch filters={viewFilters} address={boardAddress} columns={customColumns} />
+      )}
       {!denied && !filters && (
         <p role="alert">
           The selected pipeline filters are invalid. <Link href={path}>Clear filters</Link>
@@ -141,34 +146,6 @@ function SalesPipelineView({
           </nav>
           <section className="enterprise-panel" aria-label="Pipeline stage filter">
             <h2>Stages</h2>
-            <form action={path} method="get" className="enterprise-form">
-              {customColumns && (
-                <input
-                  type="hidden"
-                  name="columns"
-                  value={customColumns.length ? customColumns.join(',') : 'none'}
-                />
-              )}
-              {Object.entries(viewFilters)
-                .filter(([name, value]) => name !== 'search' && value)
-                .map(([name, value]) => (
-                  <input key={name} type="hidden" name={name} value={value} />
-                ))}
-              <label>
-                Search lead names
-                <input
-                  name="search"
-                  type="search"
-                  maxLength={160}
-                  defaultValue={viewFilters.search ?? ''}
-                  required
-                />
-              </label>
-              <button type="submit">Search pipeline</button>
-              {viewFilters.search && (
-                <Link href={boardAddress({ ...viewFilters, search: undefined })}>Clear search</Link>
-              )}
-            </form>
             <nav aria-label="Pipeline stages" className="enterprise-media-toolbar">
               <Link
                 href={boardAddress({ ...viewFilters, stage: undefined })}
@@ -199,106 +176,135 @@ function SalesPipelineView({
           <SalesRevenueControl filters={viewFilters} />
           <section className="enterprise-panel" aria-label="Pipeline opportunities">
             <h2>Opportunities</h2>
-            <nav className="enterprise-media-toolbar" aria-label="Sort opportunities">
-              {sortControls.map(({ label, asc, desc }) => {
-                const active = viewFilters.sort ?? 'created_desc';
-                const direction =
-                  active === asc ? 'ascending' : active === desc ? 'descending' : undefined;
-                return (
-                  <Link
-                    key={label}
-                    href={boardAddress({ ...viewFilters, sort: active === asc ? desc : asc })}
-                    aria-current={direction ? 'true' : undefined}
-                  >
-                    {label}
-                    {direction && ' · ' + direction}
-                  </Link>
-                );
-              })}
-            </nav>
-            {!items.length && (
-              <p>
-                No opportunities match this view.{' '}
-                <Link
-                  href={
-                    stageFilter
-                      ? address(path, { ...viewFilters, stage: undefined })
-                      : '/enterprise/sales/leads'
-                  }
-                >
-                  {stageFilter ? 'Show all stages' : 'Open Sales leads'}
-                </Link>
-              </p>
-            )}
-            <ul className="enterprise-change-history">
-              {items.map((item) => (
-                <li key={item.id}>
-                  <Link href={'/enterprise/sales/opportunities/' + item.id}>{item.name}</Link>
-                  <strong>
-                    {item.stage.label} · Revision {item.revision}
-                  </strong>
-                  <span>
-                    {[
-                      columns.includes('source') && item.source.name,
-                      columns.includes('community') && item.community?.name,
-                      columns.includes('lot') && item.lot?.name,
-                      columns.includes('owner') && item.owner?.name,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </span>
-                  {columns.includes('days_in_stage') && (
-                    <span>
-                      {item.daysInStage} {item.daysInStage === 1 ? 'day' : 'days'} in stage
-                    </span>
+            <SalesPipelineBulkAssignments
+              key={JSON.stringify(viewFilters)}
+              visible={items}
+              onAssigned={() => void query.refetch()}
+            >
+              {(selection) => (
+                <>
+                  <nav className="enterprise-media-toolbar" aria-label="Sort opportunities">
+                    {sortControls.map(({ label, asc, desc }) => {
+                      const active = viewFilters.sort ?? 'created_desc';
+                      const direction =
+                        active === asc ? 'ascending' : active === desc ? 'descending' : undefined;
+                      return (
+                        <Link
+                          key={label}
+                          href={boardAddress({ ...viewFilters, sort: active === asc ? desc : asc })}
+                          aria-current={direction ? 'true' : undefined}
+                        >
+                          {label}
+                          {direction && ' · ' + direction}
+                        </Link>
+                      );
+                    })}
+                  </nav>
+                  {!items.length && (
+                    <p>
+                      No opportunities match this view.{' '}
+                      <Link
+                        href={
+                          stageFilter
+                            ? address(path, { ...viewFilters, stage: undefined })
+                            : '/enterprise/sales/leads'
+                        }
+                      >
+                        {stageFilter ? 'Show all stages' : 'Open Sales leads'}
+                      </Link>
+                    </p>
                   )}
-                  {columns.includes('approved_value') && item.approvedValue && (
-                    <span>
-                      Approved value{' '}
-                      {formatMinorUnits(
-                        BigInt(item.approvedValue.amountMinor),
-                        item.approvedValue.currency,
-                        session.me.user.locale,
-                      )}
-                    </span>
+                  <ul className="enterprise-change-history">
+                    {items.map((item) => (
+                      <li key={item.id}>
+                        {selection.permit &&
+                          !['lost', 'project_created'].includes(item.stage.key) && (
+                            <label>
+                              <input
+                                type="checkbox"
+                                checked={selection.selected.has(item.id)}
+                                disabled={
+                                  selection.disabled ||
+                                  (!selection.canSelectMore && !selection.selected.has(item.id))
+                                }
+                                aria-label={'Select ' + item.name}
+                                onChange={(event) =>
+                                  selection.toggle(item, event.currentTarget.checked)
+                                }
+                              />
+                              Select
+                            </label>
+                          )}
+                        <Link href={'/enterprise/sales/opportunities/' + item.id}>{item.name}</Link>
+                        <strong>
+                          {item.stage.label} · Revision {item.revision}
+                        </strong>
+                        <span>
+                          {[
+                            columns.includes('source') && item.source.name,
+                            columns.includes('community') && item.community?.name,
+                            columns.includes('lot') && item.lot?.name,
+                            columns.includes('owner') && item.owner?.name,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                        {columns.includes('days_in_stage') && (
+                          <span>
+                            {item.daysInStage} {item.daysInStage === 1 ? 'day' : 'days'} in stage
+                          </span>
+                        )}
+                        {columns.includes('approved_value') && item.approvedValue && (
+                          <span>
+                            Approved value{' '}
+                            {formatMinorUnits(
+                              BigInt(item.approvedValue.amountMinor),
+                              item.approvedValue.currency,
+                              session.me.user.locale,
+                            )}
+                          </span>
+                        )}
+                        {columns.includes('probability') &&
+                          item.probabilityBasisPoints !== null && (
+                            <span>
+                              Probability{' '}
+                              {(item.probabilityBasisPoints / 10_000).toLocaleString(
+                                session.me.user.locale,
+                                { style: 'percent', maximumFractionDigits: 2 },
+                              )}
+                            </span>
+                          )}
+                        {columns.includes('last_contact') && item.lastActivityAt && (
+                          <span>
+                            Last activity{' '}
+                            <time dateTime={item.lastActivityAt}>
+                              {new Date(item.lastActivityAt).toLocaleString()}
+                            </time>
+                          </span>
+                        )}
+                        {columns.includes('next_activity') && item.nextActivityAt && (
+                          <span>
+                            Next activity{' '}
+                            <time dateTime={item.nextActivityAt}>
+                              {new Date(item.nextActivityAt).toLocaleString()}
+                            </time>
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                  {query.hasNextPage && (
+                    <button
+                      type="button"
+                      onClick={() => void query.fetchNextPage()}
+                      disabled={query.isFetchingNextPage}
+                    >
+                      Load more opportunities
+                    </button>
                   )}
-                  {columns.includes('probability') && item.probabilityBasisPoints !== null && (
-                    <span>
-                      Probability{' '}
-                      {(item.probabilityBasisPoints / 10_000).toLocaleString(
-                        session.me.user.locale,
-                        { style: 'percent', maximumFractionDigits: 2 },
-                      )}
-                    </span>
-                  )}
-                  {columns.includes('last_contact') && item.lastActivityAt && (
-                    <span>
-                      Last activity{' '}
-                      <time dateTime={item.lastActivityAt}>
-                        {new Date(item.lastActivityAt).toLocaleString()}
-                      </time>
-                    </span>
-                  )}
-                  {columns.includes('next_activity') && item.nextActivityAt && (
-                    <span>
-                      Next activity{' '}
-                      <time dateTime={item.nextActivityAt}>
-                        {new Date(item.nextActivityAt).toLocaleString()}
-                      </time>
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ul>
-            {query.hasNextPage && (
-              <button
-                type="button"
-                onClick={() => void query.fetchNextPage()}
-                disabled={query.isFetchingNextPage}
-              >
-                Load more opportunities
-              </button>
-            )}
+                </>
+              )}
+            </SalesPipelineBulkAssignments>
           </section>
         </div>
       )}

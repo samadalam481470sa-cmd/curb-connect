@@ -118,6 +118,17 @@ export function EnterpriseSalesReports({ filters }: { filters: Filters | null })
                         Download {item.format.toUpperCase()}
                       </a>
                     )}
+                    {item.expiresAt && item.status === 'ready' && (
+                      <span>
+                        Available through{' '}
+                        <time dateTime={item.expiresAt}>
+                          {new Date(item.expiresAt).toLocaleString()}
+                        </time>
+                      </span>
+                    )}
+                    {item.status === 'expired' && (
+                      <span>Review the pipeline to queue a new export.</span>
+                    )}
                     {item.status === 'failed' && <span>Review and queue a new export.</span>}
                   </li>
                 );

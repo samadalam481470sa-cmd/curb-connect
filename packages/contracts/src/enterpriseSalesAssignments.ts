@@ -68,3 +68,34 @@ export const SalesLeadAssignmentOptions = z.object({
   ),
   history: z.array(SalesLeadAssignment),
 });
+
+export const MAX_SALES_ASSIGNMENT_BATCH = 20;
+const batchRow = z.strictObject({ leadId: id, revision, clientRequestId: id });
+const batchRows = z
+  .array(batchRow)
+  .min(1)
+  .max(MAX_SALES_ASSIGNMENT_BATCH)
+  .refine(
+    (rows) => new Set(rows.map((row) => row.leadId)).size === rows.length,
+    'Choose each lead once.',
+  )
+  .refine(
+    (rows) => new Set(rows.map((row) => row.clientRequestId)).size === rows.length,
+    'Give each lead its own request ID.',
+  );
+export const AssignSalesPipelineBatch = z.discriminatedUnion('mode', [
+  z.strictObject({ mode: z.literal('direct'), ownerMembershipId: id, reason, rows: batchRows }),
+  z.strictObject({ mode: z.literal('round_robin'), reason, rows: batchRows }),
+]);
+export const SalesPipelineBatchAssignment = z.object({
+  items: z.array(
+    z.discriminatedUnion('status', [
+      z.object({ leadId: id, status: z.literal('assigned'), assignment: SalesLeadAssignment }),
+      z.object({
+        leadId: id,
+        status: z.enum(['stale', 'ineligible', 'unavailable']),
+        message: z.string(),
+      }),
+    ]),
+  ),
+});

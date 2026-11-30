@@ -27,5 +27,6 @@ export const salesReportRuns = suite.table('sales_report_runs', {
   clientRequestId: uuid('client_request_id').notNull(),
   requestHash: text('request_hash').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
   completedAt: timestamp('completed_at', { withTimezone: true }),
 });

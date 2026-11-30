@@ -119,7 +119,7 @@ test('sets territory coverage and assigns a lead to the eligible salesperson', a
     process.env.E2E_ENTERPRISE_DEV !== '1' || process.env.FIELDPRO_E2E_EVIDENCE_ACTORS !== '1',
     'Requires two synthetic members of the same development company.',
   );
-  test.setTimeout(95_000);
+  test.setTimeout(120_000);
   const origin = new URL(baseURL ?? 'http://localhost:3000').origin;
   const repContext = await browser.newContext({ baseURL: origin });
   const repPage = await repContext.newPage();
@@ -255,6 +255,62 @@ test('sets territory coverage and assigns a lead to the eligible salesperson', a
     const repRecord = repPage.getByRole('listitem').filter({ hasText: leadName });
     await expect(repRecord).toContainText('Revision 2');
     await expect(repRecord.getByRole('link', { name: 'Manage lead owner' })).toHaveCount(0);
+    await test.step('assigns one selected lead and reports the competing revision for another', async () => {
+      async function newLead(name: string) {
+        const draft = { ...input, name };
+        const review = await api('POST', '/enterprise/sales/leads/preview', 200, draft);
+        return api(
+          'POST',
+          '/enterprise/sales/leads',
+          201,
+          {
+            ...draft,
+            previewFingerprint: review.previewFingerprint,
+            clientRequestId: randomUUID(),
+          },
+          0,
+        );
+      }
+      const currentName = 'Batch current ' + id;
+      const staleName = 'Batch stale ' + id;
+      await newLead(currentName);
+      const stale = await newLead(staleName);
+      await page.goto('/enterprise/sales/pipeline?sourceId=' + source.id);
+      const opportunities = page.getByRole('region', { name: 'Pipeline opportunities' });
+      await opportunities.getByRole('checkbox', { name: 'Select ' + currentName }).check();
+      await opportunities.getByRole('checkbox', { name: 'Select ' + staleName }).check();
+      await opportunities.getByRole('button', { name: 'Review bulk assignment' }).click();
+      const batch = page.getByRole('form', { name: 'Review bulk sales assignment' });
+      await batch
+        .getByRole('combobox', { name: 'Salesperson', exact: true })
+        .selectOption(member.id);
+      await batch
+        .getByLabel('Assignment reason')
+        .fill('Manager reviewed both selected opportunities.');
+      await api(
+        'POST',
+        '/enterprise/sales/leads/' + stale.id + '/interactions',
+        201,
+        {
+          channel: 'call',
+          outcome: 'contacted',
+          notes: 'Update after selection.',
+          occurredAt: new Date(Date.now() - 60_000).toISOString(),
+          clientRequestId: randomUUID(),
+        },
+        1,
+      );
+      await batch.getByRole('button', { name: 'Assign selected leads' }).click();
+      await expect(batch.getByText('1 of 2 leads assigned.')).toBeVisible();
+      await expect(batch.getByRole('listitem').filter({ hasText: currentName })).toContainText(
+        'Assigned to',
+      );
+      await expect(batch.getByRole('listitem').filter({ hasText: staleName })).toContainText(
+        'The lead changed.',
+      );
+      await batch.getByRole('button', { name: 'Done' }).click();
+      await expect(batch).toHaveCount(0);
+    });
   } finally {
     await repContext.close();
     for (const restore of restores.reverse()) await restore();

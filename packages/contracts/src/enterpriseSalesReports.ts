@@ -51,9 +51,10 @@ export const SalesReport = z.object({
   columns: z.array(SalesReportColumn),
   omittedColumns: z.array(SalesReportColumn),
   rowCount: z.number().int().nonnegative(),
-  status: z.enum(['queued', 'ready', 'failed']),
+  status: z.enum(['queued', 'ready', 'expired', 'failed']),
   sha256: sha.nullable(),
   createdAt: z.iso.datetime(),
+  expiresAt: z.iso.datetime().nullable(),
   completedAt: z.iso.datetime().nullable(),
 });
 export const SalesReportPage = z.object({

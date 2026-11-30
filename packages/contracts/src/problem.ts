@@ -333,6 +333,12 @@ export const ERROR_CODES = {
     retryable: false,
     hint: 'A budgetary proposal cannot be accepted until gating is satisfied.',
   },
+  sales_report_expired: {
+    status: 410,
+    title: 'Sales export expired',
+    hint: 'Review the pipeline and queue a new export.',
+    retryable: false,
+  },
   portal_link_invalid: {
     status: 404,
     title: 'Link not available',

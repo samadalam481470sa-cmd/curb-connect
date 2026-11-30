@@ -30,6 +30,8 @@ afterEach(async () => {
   if (orgIds.length) {
     await ctx.owner.client.begin(async (tx) => {
       await tx`set local session_replication_role = replica`;
+      await tx`delete from enterprise_suite.sales_lead_interactions where org_id = any(${orgIds}::uuid[])
+`;
       await tx`delete from enterprise_suite.sales_lead_activities where org_id = any(${orgIds}::uuid[])`;
       await tx`delete from enterprise_suite.sales_lead_assignments where org_id = any(${orgIds}::uuid[])`;
       await tx`delete from enterprise_suite.sales_assignment_policy_revisions where org_id = any(${orgIds}::uuid[])`;
@@ -233,4 +235,100 @@ it('assigns one eligible salesperson, rejects a competing revision and routes a 
       { recipient_membership_id: otherId, channel: 'in_app', delivery_status: 'delivered' },
     ]),
   );
+}, 60_000);
+
+it('assigns a selected pipeline batch with independent stale, capacity and unavailable results', async () => {
+  const company = await createCompany(ctx, { roles: ['salesperson'] });
+  const owner = company.owner;
+  const rep = company.as('salesperson');
+  const enabled = await call(ctx, 'PUT', '/v1/enterprise/status', {
+    as: owner,
+    body: { enabled: true },
+  });
+  expect(enabled.statusCode, enabled.body).toBe(200);
+  const source = await call(ctx, 'POST', leads + '/sources', {
+    as: owner,
+    body: { name: 'Batch assignment source' },
+  });
+  expect(source.statusCode, source.body).toBe(201);
+  const territory = await call(ctx, 'PUT', settings + '/territories', {
+    as: owner,
+    headers: revision(0),
+    body: {
+      membershipId: rep.membershipId,
+      communityId: null,
+      capacity: 1,
+      active: true,
+      reason: 'One available salesperson slot.',
+      clientRequestId: randomUUID(),
+    },
+  });
+  expect(territory.statusCode, territory.body).toBe(200);
+  async function createLead(name: string) {
+    const input = { name, sourceId: source.json().id, contactMethod: 'none', consent: {} };
+    const pre = await call(ctx, 'POST', leads + '/preview', { as: owner, body: input });
+    expect(pre.statusCode, pre.body).toBe(200);
+    const created = await call(ctx, 'POST', leads, {
+      as: owner,
+      headers: revision(0),
+      body: {
+        ...input,
+        previewFingerprint: pre.json().previewFingerprint,
+        clientRequestId: randomUUID(),
+      },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    return created.json().id as string;
+  }
+  const fresh = await createLead('Current lead');
+  const stale = await createLead('Changed lead');
+  const overflow = await createLead('Capacity conflict');
+  const unavailable = randomUUID();
+  const interaction = await call(ctx, 'POST', leads + '/' + stale + '/interactions', {
+    as: owner,
+    headers: revision(1),
+    body: {
+      channel: 'call',
+      outcome: 'contacted',
+      notes: 'A new outreach record.',
+      occurredAt: new Date(Date.now() - 60_000).toISOString(),
+      clientRequestId: randomUUID(),
+    },
+  });
+  expect(interaction.statusCode, interaction.body).toBe(201);
+  const command = {
+    mode: 'direct',
+    ownerMembershipId: rep.membershipId,
+    reason: 'Assign the reviewed pipeline selection.',
+    rows: [fresh, stale, overflow, unavailable].map((leadId) => ({
+      leadId,
+      revision: 1,
+      clientRequestId: randomUUID(),
+    })),
+  };
+  const submit = (body: object, as = owner) =>
+    call(ctx, 'POST', '/v1/enterprise/sales/pipeline/assignments/batch', { as, body });
+  expect((await submit(command, rep)).statusCode).toBe(403);
+  expect((await submit({ ...command, rows: [...command.rows, command.rows[0]] })).statusCode).toBe(
+    400,
+  );
+  const entered = await submit(command);
+  expect(entered.statusCode, entered.body).toBe(200);
+  expect(entered.json().items).toMatchObject([
+    {
+      leadId: fresh,
+      status: 'assigned',
+      assignment: { revision: 2, owner: { id: rep.membershipId } },
+    },
+    { leadId: stale, status: 'stale' },
+    { leadId: overflow, status: 'ineligible' },
+    { leadId: unavailable, status: 'unavailable' },
+  ]);
+  expect((await submit(command)).json()).toEqual(entered.json());
+  const applied = await ctx.owner
+    .client`select lead_id from enterprise_suite.sales_lead_assignments where org_id = ${company.orgId}`;
+  expect(applied).toEqual([{ lead_id: fresh }]);
+  const events = await ctx.owner
+    .client`select aggregate_id from public.domain_events where org_id = ${company.orgId} and event_type = 'sales.lead_assigned'`;
+  expect(events).toEqual([{ aggregate_id: entered.json().items[0].assignment.id }]);
 }, 60_000);

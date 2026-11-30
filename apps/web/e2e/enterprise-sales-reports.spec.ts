@@ -68,7 +68,7 @@ test('exports the selected Sales pipeline and downloads only the consented conta
   await page.goto(pipeline + '?stage=new');
   await expect(page.getByRole('heading', { name: 'Sales pipeline', exact: true })).toBeVisible();
   await page.getByRole('searchbox', { name: 'Search lead names' }).fill(label);
-  await page.getByRole('button', { name: 'Search pipeline' }).click();
+  await expect(page).toHaveURL(/search=Report/);
   await expect(page.getByRole('link', { name: 'New (2)', exact: true })).toBeVisible();
   const sort = page.getByRole('navigation', { name: 'Sort opportunities' });
   await sort.getByRole('link', { name: 'Lead name', exact: true }).click();
@@ -99,8 +99,15 @@ test('exports the selected Sales pipeline and downloads only the consented conta
   ).toBeVisible();
 
   const history = page.getByRole('region', { name: 'Prior sales exports' });
-  const link = history.locator('a[href="/v1/enterprise/sales/reports/' + id + '/file"]');
+  const fileLink = 'a[href="/v1/enterprise/sales/reports/' + id + '/file"]';
+  const link = history.locator(fileLink);
   await expect(link).toBeVisible({ timeout: 30_000 });
+  await expect(
+    history
+      .getByRole('listitem')
+      .filter({ has: page.locator(fileLink) })
+      .getByText(/Available through/),
+  ).toBeVisible();
   const download = page.waitForEvent('download');
   await link.click();
   const saved = await download;

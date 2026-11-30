@@ -156,6 +156,8 @@ it('exports the exact pipeline view and rechecks permission and recorded channel
   );
   const first = await queue(command);
   expect(first.statusCode, first.body).toBe(201);
+  const { createdAt, expiresAt } = first.json();
+  expect(Date.parse(expiresAt) - Date.parse(createdAt)).toBe(7 * 86_400_000);
   const id = first.json().id as string;
   const replay = await queue(command);
   expect(replay.statusCode, replay.body).toBe(200);
@@ -236,5 +238,23 @@ it('exports the exact pipeline view and rechecks permission and recorded channel
   await ctx.owner
     .client`update enterprise_suite.sales_leads set consent = jsonb_set(consent, '{marketing,email}', '"declined"') where id = ${allowedId}`;
   expect((await download(id)).statusCode).toBe(409);
+  expect((await download(redacted.json().id, admin)).statusCode).toBe(200);
+  await ctx.owner.client`update enterprise_suite.sales_report_runs
+    set created_at = now() - interval '8 days', expires_at = now() - interval '1 day'
+    where id = ${id}`;
+  const expired = await download(id);
+  expect(expired.statusCode, expired.body).toBe(410);
+  expect(expired.json()).toMatchObject({ code: 'sales_report_expired' });
+  const history = await call(ctx, 'GET', reports, { as: company.owner });
+  expect(history.json().items).toMatchObject([
+    { id, status: 'expired', expiresAt: expect.any(String) },
+  ]);
+  expect((await queue(command)).json()).toMatchObject({ id, status: 'expired' });
+  const [preserved] = await ctx.owner
+    .client`select file_text from enterprise_suite.sales_report_runs where id = ${id}`;
+  expect(preserved?.file_text).toBe(csv.body);
+  // Rows created before the expiration policy remain available to their authorized owner.
+  await ctx.owner
+    .client`update enterprise_suite.sales_report_runs set expires_at = null where id = ${redacted.json().id}`;
   expect((await download(redacted.json().id, admin)).statusCode).toBe(200);
 }, 60_000);

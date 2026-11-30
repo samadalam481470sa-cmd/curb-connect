@@ -21,7 +21,12 @@ import { enqueue } from '../../jobs/outbox';
 import { auditRequest } from '../../services/audit';
 import { checkEnabled } from './access';
 import { leadDto, salesPipelineRows, salesPipelineScope } from './salesPipeline';
-import { permittedContact, reportContactFieldsMatch, reportHash } from './salesReportWorker';
+import {
+  permittedContact,
+  reportContactFieldsMatch,
+  reportExpired,
+  reportHash,
+} from './salesReportWorker';
 
 type Actor = ReturnType<typeof requireOrg>;
 type Input = z.infer<typeof PreviewSalesReport>;
@@ -49,9 +54,10 @@ function dto(run: Run) {
     omittedColumns: run.omittedColumns,
     format: run.format,
     rowCount: run.rowCount,
-    status: run.status,
+    status: reportExpired(run) ? ('expired' as const) : run.status,
     sha256: run.sha256,
     createdAt: run.createdAt.toISOString(),
+    expiresAt: run.expiresAt?.toISOString() ?? null,
     completedAt: run.completedAt?.toISOString() ?? null,
   };
 }
@@ -202,6 +208,7 @@ export const salesReports: FastifyPluginAsyncZod = async (app) => {
             contactPurpose,
             snapshot: rows,
             rowCount: summary.rowCount,
+            expiresAt: sql`now() + interval '7 days'`,
             clientRequestId,
             requestHash,
           })
@@ -290,6 +297,7 @@ export const salesReports: FastifyPluginAsyncZod = async (app) => {
           .from(reports)
           .where(and(reportScope(actor), eq(reports.id, request.params.reportId)));
         if (!found) throw problem('not_found');
+        if (reportExpired(found)) throw problem('sales_report_expired');
         if (found.status !== 'ready')
           throw problem('conflict', 'This export is not ready to download.');
         if (found.contactPurpose) {
