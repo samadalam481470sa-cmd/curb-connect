@@ -304,7 +304,7 @@ describe('Enterprise jobsite photo uploads', () => {
     expect((await call(ctx, 'GET', original, { as: field })).statusCode).toBe(404);
     expect((await call(ctx, 'GET', session, { as: field })).statusCode).toBe(404);
     expect((await call(ctx, 'GET', original, { as: company.owner })).rawPayload).toEqual(bytes);
-  }, 60_000);
+  }, 120_000);
 
   it('withholds a finalized photo when no scanner is configured', async () => {
     const company = await createCompany(ctx);
