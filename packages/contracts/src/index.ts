@@ -58,6 +58,7 @@ export * from './integrations';
 export * from './ads';
 export * from './steelFraming';
 export * from './assignments';
+export * from './fieldToday';
 export * from './assistant';
 export * from './aiSearch';
 export * from './enterpriseBlueprint';

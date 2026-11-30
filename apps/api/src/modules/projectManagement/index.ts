@@ -7,6 +7,7 @@
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
+import { chicagoDateString, FIELD_TIMEZONE, FieldTasksResponseSchema } from '@fieldline/contracts';
 import {
   checklistRuns, checklistTemplates, crewMembers, crews, customers, dailyLogs, dispatches,
   drawingMarkups, drawingVersions, drawings, fleetAssets, fleetCheckIns, jobs, pmRfis,
@@ -270,6 +271,69 @@ const projectManagementModule: FastifyPluginAsyncZod = async (app) => {
       progressPercent: r.progressPercent, predecessorTaskId: r.predecessorTaskId,
     })));
     return { items: rows.map(taskDto), gantt, deletedIds: [], serverTime: new Date().toISOString() };
+  });
+
+  // Field home feed: open schedule tasks across every job for the "Things to Do
+  // Today" + "Late Tasks" screen. Full sync returns open tasks only; delta sync
+  // (?updatedSince=) returns every changed task including newly completed ones so
+  // the offline cache can drop them. The client splits today vs late with the
+  // America/Chicago date — classification is never stored.
+  app.get('/pm/field-tasks', {
+    config: { permission: 'schedule:read' },
+    schema: {
+      tags: ['project-management'],
+      summary: 'Open schedule tasks across all jobs for the field home (today + late); ?updatedSince=<ISO> delta syncs for offline use',
+      querystring: z.object({
+        updatedSince: z.string().datetime().optional(),
+        jobId: UUID.optional(),
+      }),
+      response: { 200: FieldTasksResponseSchema },
+    },
+  }, async (request) => {
+    const { orgId } = requireOrg(request);
+    const since = request.query.updatedSince ? new Date(request.query.updatedSince) : null;
+    const rows = await tenantTx(request, (tx) =>
+      tx.select({
+        task: scheduleTasks,
+        jobNumber: jobs.number,
+        jobTitle: jobs.title,
+        crewName: crews.name,
+      }).from(scheduleTasks)
+        .innerJoin(jobs, and(eq(jobs.orgId, orgId), eq(jobs.id, scheduleTasks.jobId)))
+        .leftJoin(crews, and(eq(crews.orgId, orgId), eq(crews.id, scheduleTasks.crewId)))
+        .where(and(
+          eq(scheduleTasks.orgId, orgId),
+          request.query.jobId ? eq(scheduleTasks.jobId, request.query.jobId) : undefined,
+          since
+            ? sql`${scheduleTasks.updatedAt} > ${since}`
+            : sql`${scheduleTasks.status} <> 'complete'`,
+        ))
+        .orderBy(asc(scheduleTasks.endsOn), asc(scheduleTasks.startsOn))
+        .limit(500));
+    return {
+      items: rows.map(({ task: r, jobNumber, jobTitle, crewName }) => ({
+        id: r.id,
+        jobId: r.jobId,
+        jobNumber,
+        jobTitle,
+        title: r.title,
+        startsOn: r.startsOn,
+        endsOn: r.endsOn,
+        status: r.status as 'not_started' | 'in_progress' | 'complete' | 'on_hold',
+        progressPercent: r.progressPercent,
+        crewId: r.crewId,
+        crewName,
+        costCode: r.costCode,
+        assigneeDisplayName: r.assigneeDisplayName,
+        notes: r.notes,
+        revision: r.revision,
+        updatedAt: r.updatedAt.toISOString(),
+      })),
+      deletedIds: [],
+      serverTime: new Date().toISOString(),
+      todayDate: chicagoDateString(new Date()),
+      timezone: FIELD_TIMEZONE,
+    };
   });
 
   app.post('/pm/jobs/:jobId/schedule/tasks', {

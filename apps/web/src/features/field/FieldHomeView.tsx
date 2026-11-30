@@ -16,6 +16,8 @@ import { AssignmentCards } from './AssignmentCards';
 import { ChecklistRunner } from './ChecklistRunner';
 import { ClockCard } from './ClockCard';
 import { DeliveryCards } from './DeliveryCards';
+import { FieldExtraPo } from './FieldExtraPo';
+import { TodayTasks } from './TodayTasks';
 
 const Result = z.object({
   id: z.string(),
@@ -79,6 +81,7 @@ function FieldHomeContent() {
         </button>
       </div>
       <div style={{ display: 'grid', gap: 16, maxWidth: 640 }}>
+        {session.can('schedule:read') ? <TodayTasks lang={lang} /> : null}
         {session.can('time_entry:read') ? <ClockCard lang={lang} /> : null}
         {session.can('assignment:read') ? <AssignmentCards lang={lang} /> : null}
         {session.can('inspection_checklist:read') ? (
@@ -114,6 +117,7 @@ function FieldHomeContent() {
           </section>
         ) : null}
         {session.can('network_order:read') ? <DeliveryCards lang={lang} /> : null}
+        {session.can('requisition:read') ? <FieldExtraPo lang={lang} /> : null}
       </div>
     </main>
   );

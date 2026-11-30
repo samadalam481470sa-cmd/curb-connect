@@ -161,6 +161,64 @@ const requisitionsModule: FastifyPluginAsyncZod = async (app) => {
     },
   );
 
+  // Extra purchase order from the field: one call creates the requisition AND
+  // submits it for approval, so a crew member on site sends a single request
+  // (replay-safe through the offline outbox idempotency key) instead of a
+  // create-then-submit pair that could half-land. Approval and conversion to a
+  // draft PO stay on the existing office flow — nothing here approves itself.
+  app.post(
+    '/requisitions/field-extra',
+    {
+      config: { permission: WRITE, rateLimit: { max: 30, timeWindow: '1 minute' } },
+      schema: {
+        tags: ['requisitions'],
+        body: CreateRequisitionRequestSchema,
+        summary: 'Create a field extra purchase order and submit it for approval in one call.',
+        response: { 201: RequisitionSchema },
+      },
+    },
+    async (request, reply) => {
+      const { orgId, userId } = requireOrg(request);
+      const created = await tenantTx(request, async (tx) => {
+        const [job] = await tx
+          .select({ id: jobs.id })
+          .from(jobs)
+          .where(and(eq(jobs.orgId, orgId), eq(jobs.id, request.body.jobId)));
+        if (!job) throw problem('not_found');
+        const [row] = await tx
+          .insert(purchaseRequisitions)
+          .values({
+            orgId,
+            jobId: request.body.jobId,
+            costCode: request.body.costCode ?? null,
+            supplierName: request.body.supplierName ?? null,
+            items: request.body.items.map((i) => ({
+              label: i.label,
+              quantity: i.quantity,
+              unit: i.unit,
+              unitPriceMinor: i.unitPriceMinor ?? null,
+            })),
+            neededBy: request.body.neededBy ?? null,
+            requesterUserId: userId,
+            note: request.body.note ?? null,
+            status: 'submitted',
+          })
+          .returning();
+        if (!row) throw problem('internal');
+        await auditRequest(request, tx, {
+          orgId,
+          action: 'requisition.field_extra_created',
+          resourceType: 'purchase_requisition',
+          resourceId: row.id,
+          after: { status: 'submitted', jobId: row.jobId },
+        });
+        return row;
+      });
+      const dto = await tenantTx(request, (tx) => requisitionDto(tx, orgId, created));
+      return reply.code(201).send(dto);
+    },
+  );
+
   app.get(
     '/requisitions',
     {
