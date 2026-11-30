@@ -21,6 +21,7 @@ import {
   UuidSchema,
 } from './common';
 import * as E from './enums';
+import { DocumentEngagementSummarySchema } from './engagement';
 import { InvoiceEmailSchema, MailAddressSchema, MailboxRefSchema } from './mailboxes';
 import { defineStateMachine } from './state-machine';
 
@@ -305,6 +306,11 @@ export const IssuedInvoiceSchema = ResourceMetaSchema.extend({
   sentAt: IsoDateTimeSchema.nullable(),
   /** Email copy sent from the member's connected Gmail or Outlook; null when none was asked for. */
   email: InvoiceEmailSchema.nullable(),
+  /**
+   * Customer engagement with the view link (opened/clicked/signed), recorded only when the
+   * customer actually used the link. Null when no view link exists for this invoice.
+   */
+  engagement: DocumentEngagementSummarySchema.nullable().optional(),
 });
 export type IssuedInvoice = z.infer<typeof IssuedInvoiceSchema>;
 export const IssuedInvoiceListSchema = pageOf(IssuedInvoiceSchema);

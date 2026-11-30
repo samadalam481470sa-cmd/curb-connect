@@ -95,6 +95,18 @@ describe('invoice email', () => {
     expect(pdf.buffer.subarray(0, 5).toString()).toBe('%PDF-');
   });
 
+  it('includes the tracked view link when one exists, and omits it otherwise', () => {
+    const withLink = buildInvoiceEmail(invoice, lines, {
+      ...issuer,
+      viewUrl: 'https://api.example.com/v1/portal/document/click?t=tok123',
+    });
+    expect(withLink.text).toContain(
+      'View your invoice online: https://api.example.com/v1/portal/document/click?t=tok123',
+    );
+    const without = buildInvoiceEmail(invoice, lines, issuer);
+    expect(without.text).not.toContain('View your invoice online');
+  });
+
   it('makes safe attachment names', () => {
     expect(invoiceFilename('INV/2026 #7')).toBe('INV-2026-7.pdf');
     expect(invoiceFilename('///')).toBe('invoice.pdf');

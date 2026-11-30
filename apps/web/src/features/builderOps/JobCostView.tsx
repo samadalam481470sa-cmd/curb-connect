@@ -59,6 +59,30 @@ const Draw = z.object({
   createdAt: z.string(),
 });
 const DrawList = z.object({ items: z.array(Draw) });
+const MilestonePayment = z.object({
+  id: z.string(),
+  jobId: z.string(),
+  scheduleTaskId: z.string().nullable(),
+  milestoneTitle: z.string().nullable(),
+  title: z.string(),
+  amountMinor: z.number().nullable(),
+  currency: z.string(),
+  dueOn: z.string().nullable(),
+  status: z.enum(['planned', 'due', 'invoiced', 'paid', 'waived']),
+  drawRequestId: z.string().nullable(),
+  progressApplicationId: z.string().nullable(),
+  invoiceId: z.string().nullable(),
+  paidAt: z.string().nullable(),
+  note: z.string().nullable(),
+  sortOrder: z.number(),
+});
+const MilestonePaymentList = z.object({
+  items: z.array(MilestonePayment),
+  enteredTotalMinor: z.number().nullable(),
+  paidTotalMinor: z.number().nullable(),
+  currency: z.string(),
+});
+const MILESTONE_STATUSES = ['planned', 'due', 'invoiced', 'paid', 'waived'] as const;
 const Job = z.object({ id: z.string(), number: z.string(), title: z.string() });
 const JobsList = z.object({ items: z.array(Job) });
 
@@ -181,6 +205,61 @@ function JobCostContent() {
     onSuccess: invalidate,
     onError: (cause) => setError(errorHint(cause)),
   });
+
+  const milestonePayments = useQuery({
+    queryKey: orgKey(session.orgId, 'job-cost', 'milestone-payments', jobId),
+    queryFn: () =>
+      api.get(`/v1/job-cost/milestone-payments?jobId=${jobId}`, { schema: MilestonePaymentList }),
+    enabled: Boolean(jobId),
+  });
+  const [mpTitle, setMpTitle] = useState('');
+  const [mpAmount, setMpAmount] = useState('');
+  const [mpDue, setMpDue] = useState('');
+  const [mpDraw, setMpDraw] = useState('');
+  const [mpNote, setMpNote] = useState('');
+  const createMilestonePayment = useMutation({
+    mutationFn: () =>
+      api.post(
+        `/v1/job-cost/milestone-payments?jobId=${jobId}`,
+        {
+          title: mpTitle.trim(),
+          amountMinor: mpAmount.trim() ? parseDollarsToMinor(mpAmount) : null,
+          dueOn: mpDue || null,
+          drawRequestId: mpDraw || null,
+          note: mpNote.trim() || null,
+        },
+        { schema: MilestonePayment },
+      ),
+    onSuccess: () => {
+      setMpTitle('');
+      setMpAmount('');
+      setMpDue('');
+      setMpDraw('');
+      setMpNote('');
+      setError('');
+      invalidate();
+    },
+    onError: (cause) => setError(errorHint(cause)),
+  });
+  const updateMilestonePayment = useMutation({
+    mutationFn: (input: { id: string; status: string }) =>
+      api.patch(`/v1/job-cost/milestone-payments/${input.id}`, { status: input.status }, { schema: MilestonePayment }),
+    onSuccess: invalidate,
+    onError: (cause) => setError(errorHint(cause)),
+  });
+  const submitMilestonePayment = (event: FormEvent) => {
+    event.preventDefault();
+    if (!jobId || !mpTitle.trim()) {
+      setError('Pick a job, then give the milestone payment a title.');
+      return;
+    }
+    if (mpAmount.trim() && parseDollarsToMinor(mpAmount) === null) {
+      setError('Enter the amount as dollars (for example 12500 or 12500.50), or leave it blank.');
+      return;
+    }
+    setError('');
+    createMilestonePayment.mutate();
+  };
 
   const submitBudget = (event: FormEvent) => {
     event.preventDefault();
@@ -360,6 +439,90 @@ function JobCostContent() {
               </tbody>
             </table>
           </div>
+        )}
+      </section>
+
+      <section className="web-card" aria-labelledby="jobcost-milestone-payments-title">
+        <h2 id="jobcost-milestone-payments-title">Milestone payment schedule</h2>
+        <p className="web-muted">
+          Payments tied to this job&apos;s schedule milestones. Amounts and due dates are what you
+          enter — leave an amount blank until you know it; it shows as &ldquo;Insufficient
+          data&rdquo;, never $0. The customer sees this schedule on their job-status page.
+        </p>
+        {canDrawWrite && jobId && (
+          <form className="cc-work-board__form" onSubmit={submitMilestonePayment}>
+            <label>Title<input value={mpTitle} onChange={(e) => setMpTitle(e.target.value)} /></label>
+            <label>Amount ($, optional)<input inputMode="decimal" value={mpAmount} onChange={(e) => setMpAmount(e.target.value)} /></label>
+            <label>Due date (optional)<input type="date" value={mpDue} onChange={(e) => setMpDue(e.target.value)} /></label>
+            <label>
+              Linked draw (optional)
+              <select value={mpDraw} onChange={(e) => setMpDraw(e.target.value)}>
+                <option value="">None</option>
+                {(draws.data?.items ?? []).map((d) => (
+                  <option key={d.id} value={d.id}>Draw #{d.number} — {money(d.requestedMinor, d.currency)}</option>
+                ))}
+              </select>
+            </label>
+            <label>Note<input value={mpNote} onChange={(e) => setMpNote(e.target.value)} /></label>
+            <button type="submit" className="cc-btn cc-btn--primary" disabled={createMilestonePayment.isPending}>
+              Add milestone payment
+            </button>
+          </form>
+        )}
+        {milestonePayments.isError && (
+          <ErrorNotice error={milestonePayments.error} title="Could not load the payment schedule" />
+        )}
+        {milestonePayments.data && milestonePayments.data.items.length === 0 && (
+          <p className="web-muted">No milestone payments yet for this job.</p>
+        )}
+        {milestonePayments.data && milestonePayments.data.items.length > 0 && (
+          <>
+            <div className="cc-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Title</th><th>Milestone</th><th>Amount</th><th>Due</th><th>Status</th><th>Paid</th>
+                    {canDrawWrite && <th>Move to</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {milestonePayments.data.items.map((p) => (
+                    <tr key={p.id}>
+                      <td>{p.title}</td>
+                      <td>{p.milestoneTitle ?? '—'}</td>
+                      <td>{p.amountMinor !== null ? money(p.amountMinor, p.currency) : 'Insufficient data'}</td>
+                      <td>{p.dueOn ? dateOnly(p.dueOn) : '—'}</td>
+                      <td>{prettyStatus(p.status)}</td>
+                      <td>{p.paidAt ? dateOnly(p.paidAt) : '—'}</td>
+                      {canDrawWrite && (
+                        <td>
+                          <select
+                            aria-label={`Status for ${p.title}`}
+                            value={p.status}
+                            onChange={(e) => updateMilestonePayment.mutate({ id: p.id, status: e.target.value })}
+                          >
+                            {MILESTONE_STATUSES.map((s) => (
+                              <option key={s} value={s}>{prettyStatus(s)}</option>
+                            ))}
+                          </select>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="web-muted">
+              Entered total:{' '}
+              {milestonePayments.data.enteredTotalMinor !== null
+                ? money(milestonePayments.data.enteredTotalMinor, milestonePayments.data.currency)
+                : 'Insufficient data'}{' '}
+              · Paid so far:{' '}
+              {milestonePayments.data.paidTotalMinor !== null
+                ? money(milestonePayments.data.paidTotalMinor, milestonePayments.data.currency)
+                : 'Insufficient data'}
+            </p>
+          </>
         )}
       </section>
     </main>

@@ -19,6 +19,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { invoiceLines, invoices, memberships, networkProjects } from '../db/schema';
 import type { networkBills } from '../db/schema';
 import type { Tx } from '../db/runtime';
+import { loadEngagementSummary } from './engagement';
 import { notify } from './notifications';
 
 export type InvoiceRow = typeof invoices.$inferSelect;
@@ -47,6 +48,7 @@ export function issuedInvoiceDto(
   row: InvoiceRow,
   lines: readonly InvoiceLineRow[],
   projectName: string | null,
+  engagement: IssuedInvoice['engagement'] = null,
 ): IssuedInvoice {
   return {
     id: row.id,
@@ -75,6 +77,7 @@ export function issuedInvoiceDto(
     approvedAt: row.approvedAt?.toISOString() ?? null,
     sentAt: row.sentAt?.toISOString() ?? null,
     email: invoiceEmailDto(row),
+    engagement,
   };
 }
 
@@ -187,7 +190,8 @@ export async function loadIssuedInvoice(
       .limit(1);
     projectName = project?.name ?? null;
   }
-  return issuedInvoiceDto(row, lines, projectName);
+  const engagement = await loadEngagementSummary(tx, orgId, 'invoice', row.id);
+  return issuedInvoiceDto(row, lines, projectName, engagement);
 }
 
 export interface CompanyNotice {

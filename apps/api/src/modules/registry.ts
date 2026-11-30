@@ -65,6 +65,7 @@ import fieldOpsModule from './fieldOps';
 import assignmentsModule from './assignments';
 import devicesModule from './devices';
 import progressBillingModule from './progressBilling';
+import engagementModule from './engagement';
 import glModule from './gl';
 import threeWayMatchModule from './threeWayMatch';
 import concreteModule from './concrete';
@@ -406,6 +407,12 @@ export const apiModules: readonly ApiModule[] = [
     summary:
       'Progress billing / AR: schedules of values per job, periodic applications with contractor-entered percent complete and stored materials, approval with frozen totals, draft customer invoice generation, and AR aging from issued invoices.',
     plugin: progressBillingModule,
+  },
+  {
+    name: 'engagement',
+    summary:
+      'Document engagement: tracked customer view links for invoices, proposals and estimates (opened/clicked/signed, typed-name attestation), first-open notifications, and milestone payment schedules.',
+    plugin: engagementModule,
   },
   {
     name: 'gl',

@@ -16,6 +16,7 @@ import {
   auditEvents,
   contacts,
   devices,
+  documentEngagements,
   domainEvents,
   invitations,
   invoiceLines,
@@ -71,6 +72,7 @@ import {
 import type { MalwareScanner } from '../modules/media/processing';
 import { customerStageLabel, jobStatusUrl } from '../modules/portal/jobStatus';
 import { invitationAcceptUrl, unsealSecret } from '../modules/team/service';
+import { documentClickUrl } from '../services/engagement';
 import { buildInvoiceEmail } from '../services/invoice-email';
 import { pushConfigured, sendWebPush } from '../services/webPush';
 import { emailConfigured, partnerAdminEmails } from '../services/networkNotify';
@@ -432,10 +434,21 @@ const emailInvoice: Handler = async (payload, deps, helpers) => {
       .from(invoiceLines)
       .where(and(eq(invoiceLines.orgId, payload.orgId), eq(invoiceLines.invoiceId, p.invoiceId)))
       .orderBy(invoiceLines.sortOrder);
-    return { ...row, lines };
+    const [engagement] = await tx
+      .select()
+      .from(documentEngagements)
+      .where(
+        and(
+          eq(documentEngagements.orgId, payload.orgId),
+          eq(documentEngagements.subjectType, 'invoice'),
+          eq(documentEngagements.subjectId, p.invoiceId),
+        ),
+      )
+      .limit(1);
+    return { ...row, lines, engagement: engagement ?? null };
   });
   if (!found) return;
-  const { invoice, org, lines } = found;
+  const { invoice, org, lines, engagement } = found;
   if (invoice.emailAttempt !== p.attempt || invoice.emailStatus !== 'queued') return; // done or superseded
   const setOutcome = (patch: Partial<typeof invoices.$inferInsert>) =>
     inOrg(deps, payload.orgId, (tx) =>
@@ -462,10 +475,18 @@ const emailInvoice: Handler = async (payload, deps, helpers) => {
   const recipientEmail = invoice.recipientEmail;
   const senderUserId = invoice.emailSenderUserId;
   try {
+    const viewUrl =
+      engagement?.sealedToken && !engagement.revokedAt && engagement.expiresAt > new Date()
+        ? documentClickUrl(
+            deps.config.apiOrigin,
+            unsealSecret(deps.config.session.secret, engagement.sealedToken),
+          )
+        : null;
     const content = buildInvoiceEmail(invoice, lines, {
       displayName: org.displayName,
       timezone: org.timezone,
       locale: org.locale,
+      viewUrl,
     });
     const pdf = await renderToBuffer(content.snapshot);
     const result = await deps.mailer.send(
@@ -1088,10 +1109,22 @@ const emailProposal: Handler = async (payload, deps, helpers) => {
           .where(and(eq(contacts.orgId, payload.orgId), inArray(contacts.id, recipientIds)))
       : [];
     const emails = rows.map((r) => r.email).filter((e): e is string => Boolean(e));
-    return { ...row, emails };
+    const [engagement] = await tx
+      .select()
+      .from(documentEngagements)
+      .where(
+        and(
+          eq(documentEngagements.orgId, payload.orgId),
+          eq(documentEngagements.subjectType, 'proposal'),
+          eq(documentEngagements.subjectId, row.proposal.id),
+          eq(documentEngagements.subjectVersionId, p.proposalVersionId),
+        ),
+      )
+      .limit(1);
+    return { ...row, emails, engagement: engagement ?? null };
   });
   if (!found) return;
-  const { version, proposal, org, emails } = found;
+  const { version, proposal, org, emails, engagement } = found;
   if (version.emailState === 'sent') return; // idempotent: already delivered
 
   const setOutcome = (patch: Partial<typeof proposalVersions.$inferInsert>) =>
@@ -1120,6 +1153,13 @@ const emailProposal: Handler = async (payload, deps, helpers) => {
     style: 'currency',
     currency: proposal.currency,
   });
+  const viewUrl =
+    engagement?.sealedToken && !engagement.revokedAt && engagement.expiresAt > new Date()
+      ? documentClickUrl(
+          deps.config.apiOrigin,
+          unsealSecret(deps.config.session.secret, engagement.sealedToken),
+        )
+      : null;
   const subject = `Proposal ${proposal.number} from ${org.displayName}`;
   const text =
     `${org.displayName} sent you proposal ${proposal.number}: ${proposal.title}\n\n` +
@@ -1127,6 +1167,7 @@ const emailProposal: Handler = async (payload, deps, helpers) => {
     (content.scope ? `${content.scope}\n\n` : '') +
     `Total: ${total}\n` +
     (proposal.expiresOn ? `Valid through: ${proposal.expiresOn}\n` : '') +
+    (viewUrl ? `\nView your proposal online: ${viewUrl}\n` : '') +
     (content.terms ? `\nTerms:\n${content.terms}\n` : '') +
     `\nReply to this email or call ${org.displayName} to accept.\n`;
 

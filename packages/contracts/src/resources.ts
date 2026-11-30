@@ -21,6 +21,10 @@ import {
   RevisionSchema,
   UuidSchema,
 } from './common';
+import {
+  DocumentEngagementSummarySchema,
+  TypedSignatureInputSchema,
+} from './engagement';
 import * as E from './enums';
 import { MeasurementSchema, PitchSchema, UnknownValueSchema } from './measurement';
 import { ImageryPerspectiveSchema, ImageryQualitySchema } from './roof-analysis';
@@ -1090,6 +1094,11 @@ export const ProposalVersionSchema = z.object({
     .default('not_sent'),
   emailNote: z.string().nullable().default(null),
   emailSentAt: IsoDateTimeSchema.nullable().default(null),
+  /**
+   * Customer engagement with this version's view link (opened/clicked/signed), recorded only
+   * when the customer actually used the link. Null when no view link exists for this version.
+   */
+  engagement: DocumentEngagementSummarySchema.nullable().optional(),
 });
 export const ProposalSchema = ResourceMetaSchema.extend({
   number: z.string(),
@@ -1140,6 +1149,9 @@ export const ProposalSelectionSchema = ProposalSelectionRequestSchema.extend({
   total: MoneySchema,
   selectedVia: z.enum(['portal', 'staff']),
   selectedAt: IsoDateTimeSchema,
+  /** Set only when the customer actually signed (typed-name attestation); null otherwise. */
+  signedAt: IsoDateTimeSchema.nullable().default(null),
+  signerName: z.string().nullable().default(null),
 });
 
 /** Edit a draft version: content, options (full replace), entered tax/deposit. */
@@ -1155,6 +1167,11 @@ export type UpdateProposalVersionRequest = z.infer<typeof UpdateProposalVersionR
 export const AcceptProposalRequestSchema = ProposalSelectionRequestSchema.extend({
   createJob: z.boolean().default(true),
   productLine: E.ProductLineSchema.optional(),
+  /**
+   * The customer's typed-name signature, when they signed. Recorded as a signature
+   * attestation with the version's document hash; signedAt is set only when this is present.
+   */
+  signature: TypedSignatureInputSchema.optional(),
 });
 export type AcceptProposalRequest = z.infer<typeof AcceptProposalRequestSchema>;
 

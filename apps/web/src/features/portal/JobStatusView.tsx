@@ -80,7 +80,8 @@ export function JobStatusView() {
       </div>
     );
   } else if (status.data) {
-    const { company, job, updates, milestones, design, home, recipientName, expiresAt } = status.data;
+    const { company, job, updates, milestones, payments, design, home, recipientName, expiresAt } =
+      status.data;
     body = (
       <>
         <header className="js-public__hero">
@@ -158,6 +159,27 @@ export function JobStatusView() {
                       }}
                     />
                   </div>
+                </li>
+              ))}
+            </ol>
+          </section>
+        ) : null}
+        {payments.length > 0 ? (
+          <section className="js-public__updates" aria-labelledby="js-payments-title">
+            <h2 id="js-payments-title">Payment schedule</h2>
+            <ol className="js-timeline">
+              {payments.map((p) => (
+                <li key={p.id}>
+                  <span className="js-badge">{prettyStatus(p.status)}</span>
+                  <p>
+                    <strong>{p.title}</strong>
+                    {p.milestoneTitle ? ` — ${p.milestoneTitle}` : ''} ·{' '}
+                    {p.amountMinor !== null ? money(p.amountMinor, p.currency) : 'Amount not set yet'}
+                    {p.dueOn ? ` · due ${formatDate(p.dueOn, 'en-US')}` : ''}
+                    {p.status === 'paid' && p.paidAt
+                      ? ` · paid ${formatDate(p.paidAt, 'en-US')}`
+                      : ''}
+                  </p>
                 </li>
               ))}
             </ol>

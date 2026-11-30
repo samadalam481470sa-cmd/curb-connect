@@ -41,6 +41,18 @@ const Version = z.object({
   emailState: z.string().default('not_sent'),
   emailNote: z.string().nullable().default(null),
   emailSentAt: z.string().nullable().default(null),
+  /** Tracked view-link engagement; null timestamps mean "not recorded", never implied. */
+  engagement: z
+    .object({
+      firstOpenedAt: z.string().nullable(),
+      openCount: z.number(),
+      firstClickedAt: z.string().nullable(),
+      signedAt: z.string().nullable(),
+      signerName: z.string().nullable(),
+      linkRevoked: z.boolean(),
+    })
+    .nullable()
+    .default(null),
 });
 const Proposal = z.object({
   id: z.string(),
@@ -67,6 +79,8 @@ const Selection = z.object({
   total: Money,
   selectedVia: z.string(),
   selectedAt: z.string(),
+  signedAt: z.string().nullable().default(null),
+  signerName: z.string().nullable().default(null),
 });
 const Customer = z.object({ id: z.string(), displayName: z.string() }).passthrough();
 const CustomerList = z.object({ items: z.array(Customer) });
@@ -316,6 +330,10 @@ function ProposalDetail({
   );
   const [acceptPackage, setAcceptPackage] = useState('');
   const [acceptAddOns, setAcceptAddOns] = useState<string[]>([]);
+  const [signerName, setSignerName] = useState('');
+  const [typedSignature, setTypedSignature] = useState('');
+  const [signConsent, setSignConsent] = useState(false);
+  const [linkNote, setLinkNote] = useState('');
   const [productLine, setProductLine] = useState<string>('remodel');
 
   const selection = useQuery({
@@ -381,10 +399,37 @@ function ProposalDetail({
           addOnOptionIds: acceptAddOns,
           createJob: !proposal.jobId,
           productLine,
+          ...(signConsent && signerName.trim() && typedSignature.trim()
+            ? {
+                signature: {
+                  signerName: signerName.trim(),
+                  typedSignature: typedSignature.trim(),
+                  consent: true as const,
+                },
+              }
+            : {}),
         },
         { schema: Proposal },
       ),
     onSuccess: onChanged,
+    onError,
+  });
+  const viewLink = useMutation({
+    mutationFn: () =>
+      api.post(
+        `/v1/proposals/${proposal.id}/view-link`,
+        { versionId: version?.id },
+        { schema: z.object({ url: z.string() }) },
+      ),
+    onSuccess: async (link) => {
+      try {
+        await navigator.clipboard.writeText(link.url);
+        setLinkNote('Customer view link copied. Opening it records when the customer views this proposal.');
+      } catch {
+        setLinkNote(`Customer view link: ${link.url}`);
+      }
+      onChanged();
+    },
     onError,
   });
   const decline = useMutation({
@@ -410,11 +455,39 @@ function ProposalDetail({
         {emailStateLabel(version.emailState)}
         {version.emailNote ? ` — ${version.emailNote}` : ''}
       </p>
+      {version.engagement ? (
+        <p className="web-muted">
+          {version.engagement.linkRevoked
+            ? 'Customer view link revoked.'
+            : version.engagement.firstOpenedAt
+              ? `Opened ${new Date(version.engagement.firstOpenedAt).toLocaleString('en-US')}${version.engagement.openCount > 1 ? ` (${version.engagement.openCount} views)` : ''}`
+              : 'Not opened yet (opens count only when the view link is visited).'}
+          {version.engagement.signedAt
+            ? ` · Signed ${new Date(version.engagement.signedAt).toLocaleString('en-US')}${version.engagement.signerName ? ` by ${version.engagement.signerName}` : ''}`
+            : ''}
+        </p>
+      ) : null}
+      {canSend && version.status !== 'draft' ? (
+        <p>
+          <button
+            type="button"
+            className="cc-btn"
+            disabled={viewLink.isPending}
+            onClick={() => viewLink.mutate()}
+          >
+            Copy customer view link
+          </button>
+          {linkNote ? <span className="web-muted"> {linkNote}</span> : null}
+        </p>
+      ) : null}
       {proposal.jobId ? <p className="web-muted">Linked job: {proposal.jobId}</p> : null}
       {selection.data ? (
         <p>
           Accepted total: {money(selection.data.total.amountMinor, selection.data.total.currency)} (via{' '}
           {selection.data.selectedVia})
+          {selection.data.signedAt
+            ? ` · Signed ${new Date(selection.data.signedAt).toLocaleString('en-US')}${selection.data.signerName ? ` by ${selection.data.signerName}` : ''}`
+            : ''}
         </p>
       ) : null}
 
@@ -568,6 +641,33 @@ function ProposalDetail({
               </select>
             </label>
           ) : null}
+          <fieldset style={{ border: 'none', padding: 0, margin: '8px 0' }}>
+            <legend>Customer signature (optional)</legend>
+            <p className="web-muted">
+              If the customer signs by typing their name, record it here. Signed date is only set
+              when they actually sign.
+            </p>
+            <label>
+              Signer name
+              <input className="fl-input" value={signerName} onChange={(e) => setSignerName(e.target.value)} />
+            </label>
+            <label>
+              Type name to sign
+              <input
+                className="fl-input"
+                value={typedSignature}
+                onChange={(e) => setTypedSignature(e.target.value)}
+              />
+            </label>
+            <label style={{ display: 'block' }}>
+              <input
+                type="checkbox"
+                checked={signConsent}
+                onChange={(e) => setSignConsent(e.target.checked)}
+              />{' '}
+              The signer agrees typing their name counts as their signature.
+            </label>
+          </fieldset>
           <div style={{ display: 'flex', gap: 8 }}>
             <button
               type="button"

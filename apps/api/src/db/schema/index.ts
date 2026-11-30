@@ -64,6 +64,7 @@ export * from './assignments';
 export * from './integrations';
 export * from './devices';
 export * from './progressBilling';
+export * from './engagement';
 export * from './gl';
 export * from './threeWayMatch';
 export * from './concrete';

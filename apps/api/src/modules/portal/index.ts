@@ -7,6 +7,7 @@ import {
   landCommunities,
   landHouses,
   landLots,
+  milestonePayments,
   organizations,
   portalTokens,
   salesContracts,
@@ -117,6 +118,19 @@ const StatusResponse = z.object({
     }),
   ),
   milestones: z.array(Milestone),
+  /** Milestone payment schedule (contractor-entered amounts/dates; null = not entered). */
+  payments: z.array(
+    z.object({
+      id: z.string(),
+      title: z.string(),
+      milestoneTitle: z.string().nullable(),
+      amountMinor: z.number().nullable(),
+      currency: z.string(),
+      dueOn: z.string().nullable(),
+      status: z.enum(['planned', 'due', 'invoiced', 'paid', 'waived']),
+      paidAt: z.string().nullable(),
+    }),
+  ),
   design: DesignBlock,
   /** The land house behind this job (community/lot/plan), when one is linked. */
   home: HomeBlock,
@@ -221,6 +235,13 @@ async function loadMilestonesAndDesign(tx: Tx, orgId: string, jobId: string) {
         .orderBy(asc(salesOptions.category), asc(salesOptions.name))
         .limit(200)
     : [];
+  const paymentRows = await tx
+    .select()
+    .from(milestonePayments)
+    .where(and(eq(milestonePayments.orgId, orgId), eq(milestonePayments.jobId, jobId)))
+    .orderBy(asc(milestonePayments.sortOrder), asc(milestonePayments.createdAt))
+    .limit(200);
+  const taskTitleById = new Map(milestones.map((m) => [m.id, m.title]));
   return {
     milestones: milestones.map((m) => ({
       id: m.id,
@@ -229,6 +250,16 @@ async function loadMilestonesAndDesign(tx: Tx, orgId: string, jobId: string) {
       endsOn: m.endsOn,
       progressPercent: m.progressPercent,
       status: m.status,
+    })),
+    payments: paymentRows.map((p) => ({
+      id: p.id,
+      title: p.title,
+      milestoneTitle: p.scheduleTaskId ? (taskTitleById.get(p.scheduleTaskId) ?? null) : null,
+      amountMinor: p.amountMinor,
+      currency: p.currency,
+      dueOn: p.dueOn,
+      status: p.status,
+      paidAt: p.paidAt?.toISOString() ?? null,
     })),
     home,
     design: {
@@ -336,6 +367,7 @@ const portalModule: FastifyPluginAsyncZod = async (app) => {
           createdAt: u.createdAt.toISOString(),
         })),
         milestones: extra.milestones,
+        payments: extra.payments,
         design: extra.design,
         home: extra.home,
         recipientName: link.recipientName,

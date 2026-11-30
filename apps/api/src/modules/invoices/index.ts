@@ -43,6 +43,7 @@ import { beforeCursor, decodeCursor, pageResult } from '../../http/pagination';
 import { problem } from '../../http/problem';
 import { auditRequest } from '../../services/audit';
 import { upsertInvoiceClient } from '../../services/invoice-clients';
+import { ensureEngagement, loadEngagementSummaries } from '../../services/engagement';
 import {
   type InvoiceRow,
   issuedInvoiceDto,
@@ -182,6 +183,17 @@ async function deliverCustomerInvoice(
         senderUserId: org.userId,
       });
     }
+    // Tracked customer view link: opening it records the open (and notifies the sender).
+    await ensureEngagement(tx, {
+      orgId: org.orgId,
+      subjectType: 'invoice',
+      subjectId: invoice.id,
+      recipientName: invoice.recipientName,
+      recipientEmail: emailTo ?? invoice.recipientEmail,
+      createdByUserId: org.userId,
+      notifyUserId: org.userId,
+      sessionSecret: request.server.config.session.secret,
+    });
   }
   const dto = await loadIssuedInvoice(tx, org.orgId, invoice.id);
   if (!dto) throw problem('internal');
@@ -355,6 +367,17 @@ async function deliverInvoice(
           senderUserId: org.userId,
         });
       }
+      // Tracked customer view link: opening it records the open (and notifies the sender).
+      await ensureEngagement(tx, {
+        orgId: org.orgId,
+        subjectType: 'invoice',
+        subjectId: invoice.id,
+        recipientName: invoice.recipientName,
+        recipientEmail: emailTo ?? invoice.recipientEmail,
+        createdByUserId: org.userId,
+        notifyUserId: org.userId,
+        sessionSecret: request.server.config.session.secret,
+      });
       await notifyCompany(tx, {
         orgId: invoice.recipientOrgId,
         category: 'invoice_received',
@@ -901,12 +924,16 @@ const invoicesModule: FastifyPluginAsyncZod = async (app) => {
         bucket.push(line);
         byInvoice.set(line.invoiceId, bucket);
       }
+      const engagements = await tenantTx(request, (tx) =>
+        loadEngagementSummaries(tx, org.orgId, 'invoice', ids),
+      );
       return {
         items: page.items.map((row) =>
           issuedInvoiceDto(
             row,
             (byInvoice.get(row.id) ?? []).sort((a, b) => a.sortOrder - b.sortOrder),
             null,
+            engagements.get(row.id) ?? null,
           ),
         ),
         nextCursor: page.nextCursor,

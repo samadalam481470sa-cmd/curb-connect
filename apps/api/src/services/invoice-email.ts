@@ -8,6 +8,8 @@ export interface IssuerDetails {
   displayName: string;
   timezone: string;
   locale: string;
+  /** Tracked customer view link (click-tracked redirect); omitted when no link exists. */
+  viewUrl?: string | null;
 }
 
 export interface InvoiceEmailContent {
@@ -116,6 +118,7 @@ export function buildInvoiceEmail(
     `Subtotal: ${formatMoney(money(invoice.subtotalMinor))}`,
     ...(invoice.taxMinor > 0 ? [`Tax: ${formatMoney(money(invoice.taxMinor))}`] : []),
     `Total: ${total}`,
+    ...(issuer.viewUrl ? ['', `View your invoice online: ${issuer.viewUrl}`] : []),
     '',
     'The invoice is attached as a PDF.',
     '',

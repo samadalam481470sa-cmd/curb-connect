@@ -40,7 +40,7 @@ import { ErrorNotice, GuardedButton, PageHeader } from '../../components/common'
 import { RouteGate } from '../../components/RouteGate';
 import { errorHint, newIdempotencyKey } from '../../lib/api';
 import { useDisplay } from '../../lib/display';
-import { formatDate, formatMoney } from '../../lib/format';
+import { formatDate, formatDateTime, formatMoney } from '../../lib/format';
 import { orgKey, useApi, useSession } from '../../lib/session';
 
 /** Dollars typed by a person -> integer cents. Rounds once, at the boundary. */
@@ -544,6 +544,35 @@ function InvoiceEmailCell({ invoice }: { invoice: IssuedInvoice }) {
   );
 }
 
+/**
+ * What the customer actually did with the tracked view link. Nulls mean "not recorded" —
+ * an open is only claimed when the link was really visited.
+ */
+function InvoiceEngagementCell({ invoice }: { invoice: IssuedInvoice }) {
+  const display = useDisplay();
+  const engagement = invoice.engagement;
+  if (!engagement) return <span className="web-muted web-small">No view link yet</span>;
+  if (engagement.linkRevoked) return <span className="web-muted web-small">View link revoked</span>;
+  return (
+    <span className="web-small" style={{ display: 'grid', gap: 2 }}>
+      {engagement.firstOpenedAt ? (
+        <span>
+          Opened {formatDateTime(engagement.firstOpenedAt, display.locale, display.timeZone)}
+          {engagement.openCount > 1 ? ` (${engagement.openCount} views)` : ''}
+        </span>
+      ) : (
+        <span className="web-muted">Not opened yet</span>
+      )}
+      {engagement.signedAt ? (
+        <span>
+          Signed {formatDateTime(engagement.signedAt, display.locale, display.timeZone)}
+          {engagement.signerName ? ` by ${engagement.signerName}` : ''}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 function SentInvoiceTable({
   invoices,
   loading,
@@ -586,6 +615,25 @@ function SentInvoiceTable({
     },
     onError: (error) => toast.show({ tone: 'danger', message: errorHint(error) }),
   });
+  const viewLink = useMutation({
+    mutationFn: (invoice: IssuedInvoice) => endpoints.invoiceViewLink(invoice.id),
+    onSuccess: async (link, invoice) => {
+      try {
+        await navigator.clipboard.writeText(link.url);
+        toast.show({
+          tone: 'success',
+          message: `Customer view link for ${invoice.number} copied. Opening it records when the customer views the invoice.`,
+        });
+      } catch {
+        toast.show({
+          tone: 'success',
+          message: `Customer view link for ${invoice.number}: ${link.url}`,
+        });
+      }
+      onChanged();
+    },
+    onError: (error) => toast.show({ tone: 'danger', message: errorHint(error) }),
+  });
 
   const columns: DataTableColumn<IssuedInvoice>[] = [
     {
@@ -618,6 +666,12 @@ function SentInvoiceTable({
       header: 'Email',
       sortValue: (i) => i.email?.status ?? '',
       cell: (i) => <InvoiceEmailCell invoice={i} />,
+    },
+    {
+      id: 'engagement',
+      header: 'Customer viewed',
+      sortValue: (i) => i.engagement?.firstOpenedAt ?? '',
+      cell: (i) => <InvoiceEngagementCell invoice={i} />,
     },
     {
       id: 'due',
@@ -655,7 +709,21 @@ function SentInvoiceTable({
             {i.email.status === 'unknown' ? 'Email again (check Sent first)' : 'Email again'}
           </GuardedButton>
         ) : (
-          <span className="web-muted web-small">Delivered</span>
+          <span style={{ display: 'grid', gap: 4, justifyItems: 'start' }}>
+            <span className="web-muted web-small">Delivered</span>
+            <GuardedButton
+              size="sm"
+              variant="secondary"
+              deniedReason={issueCheck.allowed ? undefined : issueCheck.reason}
+              loading={viewLink.isPending && sendingId === i.id}
+              onClick={() => {
+                setSendingId(i.id);
+                viewLink.mutate(i);
+              }}
+            >
+              Copy customer view link
+            </GuardedButton>
+          </span>
         ),
     },
   ];

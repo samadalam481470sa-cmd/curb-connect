@@ -14,6 +14,7 @@ import {
   SendProposalRequestSchema,
   UpdateProposalVersionRequestSchema,
   type CreateProposalOptionInput,
+  type DocumentEngagementSummary,
 } from '@fieldline/contracts';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
@@ -35,6 +36,14 @@ import { requireOrg, tenantTx } from '../../http/context';
 import { problem } from '../../http/problem';
 import { enqueue } from '../../jobs/outbox';
 import { auditRequest } from '../../services/audit';
+import {
+  engagementSummary,
+  ensureEngagement,
+  loadEngagement,
+  loadEngagementSummaries,
+  proposalTermsHash,
+  signDocument,
+} from '../../services/engagement';
 import { EMAIL_NOT_CONNECTED_NOTE, emailConfigured } from '../../services/networkNotify';
 import { assertProposalRevisionWritable, assertSalesProposalAccess, proposalAccessFilter } from '../enterprise/salesProposalAccess';
 import { budgetLinesFromEstimateLines } from './budgetSeed';
@@ -67,7 +76,12 @@ function optionDto(row: OptionRow, currency: string) {
   };
 }
 
-function versionDto(row: VersionRow, options: OptionRow[], currency: string) {
+function versionDto(
+  row: VersionRow,
+  options: OptionRow[],
+  currency: string,
+  engagement: DocumentEngagementSummary | null = null,
+) {
   return {
     id: row.id,
     proposalId: row.proposalId,
@@ -84,6 +98,7 @@ function versionDto(row: VersionRow, options: OptionRow[], currency: string) {
     emailState: row.emailState,
     emailNote: row.emailNote,
     emailSentAt: row.emailSentAt?.toISOString() ?? null,
+    engagement,
   };
 }
 
@@ -143,7 +158,15 @@ async function loadProposalDetail(tx: Tx, orgId: string, id: string) {
         .orderBy(proposalOptions.sortOrder);
     }
   }
-  return proposalDto(proposal, current ? versionDto(current, options, proposal.currency) : null);
+  const engagement = current
+    ? await loadEngagement(tx, orgId, 'proposal', proposal.id, current.id).then((row) =>
+        row ? engagementSummary(row) : null,
+      )
+    : null;
+  return proposalDto(
+    proposal,
+    current ? versionDto(current, options, proposal.currency, engagement) : null,
+  );
 }
 
 const proposalsModule: FastifyPluginAsyncZod = async (app) => {
@@ -209,11 +232,25 @@ const proposalsModule: FastifyPluginAsyncZod = async (app) => {
           arr.push(o);
           optionsByVersion.set(o.proposalVersionId, arr);
         }
+        const engagements = await loadEngagementSummaries(
+          tx,
+          orgId,
+          'proposal',
+          list.map((p) => p.id),
+        );
         return list.map((p) => {
           const v = p.currentVersionId ? versionById.get(p.currentVersionId) : undefined;
+          const summary = engagements.get(p.id) ?? null;
           return proposalDto(
             p,
-            v ? versionDto(v, optionsByVersion.get(v.id) ?? [], p.currency) : null,
+            v
+              ? versionDto(
+                  v,
+                  optionsByVersion.get(v.id) ?? [],
+                  p.currency,
+                  summary && summary.subjectVersionId === v.id ? summary : null,
+                )
+              : null,
           );
         });
       });
@@ -611,6 +648,31 @@ const proposalsModule: FastifyPluginAsyncZod = async (app) => {
           .update(proposals)
           .set({ status: 'sent', currentVersionId: next.id, updatedAt: now })
           .where(eq(proposals.id, proposal.id));
+        // Tracked customer view link: opening it records the open (and notifies the sender).
+        {
+          let recipientName: string | null = null;
+          let recipientEmail: string | null = null;
+          if (proposal.contactId) {
+            const [contact] = await tx
+              .select()
+              .from(contacts)
+              .where(and(eq(contacts.orgId, org.orgId), eq(contacts.id, proposal.contactId)))
+              .limit(1);
+            recipientName = contact?.displayName ?? null;
+            recipientEmail = contact?.email ?? null;
+          }
+          await ensureEngagement(tx, {
+            orgId: org.orgId,
+            subjectType: 'proposal',
+            subjectId: proposal.id,
+            subjectVersionId: next.id,
+            recipientName,
+            recipientEmail,
+            createdByUserId: org.userId,
+            notifyUserId: org.userId,
+            sessionSecret: request.server.config.session.secret,
+          });
+        }
         if (connected) {
           await enqueue(tx, {
             orgId: org.orgId,
@@ -704,6 +766,46 @@ const proposalsModule: FastifyPluginAsyncZod = async (app) => {
           })
           .returning();
         if (!selection) throw problem('internal');
+
+        // Optional typed-name signature: recorded as an attestation with the version's
+        // document hash; signedAt is set only when the customer actually signed.
+        if (request.body.signature) {
+          const hash = proposalTermsHash(proposal, version, options);
+          const engagement = await loadEngagement(
+            tx,
+            org.orgId,
+            'proposal',
+            proposal.id,
+            version.id,
+          );
+          let signed: { envelopeId: string; signedAt: Date };
+          try {
+            signed = await signDocument(tx, {
+              orgId: org.orgId,
+              subjectType: 'proposal',
+              subjectId: proposal.id,
+              subjectVersionId: version.id,
+              signerName: request.body.signature.signerName,
+              typedSignature: request.body.signature.typedSignature,
+              documentSha256: hash,
+              engagement,
+            });
+          } catch (error) {
+            throw problem('validation_failed', (error as Error).message);
+          }
+          await tx
+            .update(proposalSelections)
+            .set({
+              signedAt: signed.signedAt,
+              signerName: request.body.signature.signerName,
+              documentSha256: hash,
+            })
+            .where(eq(proposalSelections.id, selection.id));
+          await tx
+            .update(proposalVersions)
+            .set({ documentSha256: hash, updatedAt: signed.signedAt })
+            .where(eq(proposalVersions.id, version.id));
+        }
 
         let jobId = proposal.jobId;
         let budgetLinesSeeded = 0;
@@ -931,6 +1033,8 @@ const proposalsModule: FastifyPluginAsyncZod = async (app) => {
           total: money(selection.totalMinor, proposal.currency),
           selectedVia: selection.selectedVia === 'portal' ? ('portal' as const) : ('staff' as const),
           selectedAt: selection.selectedAt.toISOString(),
+          signedAt: selection.signedAt?.toISOString() ?? null,
+          signerName: selection.signerName,
         };
       });
     },

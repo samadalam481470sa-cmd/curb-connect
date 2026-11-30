@@ -98,6 +98,7 @@ export const NOTIFICATION_CATEGORIES = [
   'signature_received',
   'payment_settled',
   'invoice_received',
+  'invoice_viewed',
   'invoice_approved',
   'invoice_disputed',
   'invoice_paid',

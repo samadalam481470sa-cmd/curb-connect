@@ -105,6 +105,11 @@ export const proposalSelections = tenantTable(
     selectedVia: text('selected_via').notNull(),
     selectedByContactId: uuid('selected_by_contact_id'),
     selectedAt: tsColumn('selected_at').notNull().defaultNow(),
+    /** Set only when the customer actually signed (typed-name attestation); null otherwise. */
+    signedAt: tsColumn('signed_at'),
+    signerName: text('signer_name'),
+    /** SHA-256 of the version terms that were signed. */
+    documentSha256: text('document_sha256'),
   },
   (_t, h) => [
     h.fk('proposalVersionId', () => proposalVersions),

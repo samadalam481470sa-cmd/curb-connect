@@ -29,6 +29,7 @@ import {
   CreatePaymentLinkRequestSchema,
   DisputeBillRequestSchema,
   EmailInvoiceRequestSchema,
+  DocumentViewLinkSchema,
   IssuedInvoiceListSchema,
   ImportInvoicesRequestSchema,
   ImportInvoicesResponseSchema,
@@ -266,6 +267,12 @@ export const API_PATHS = {
   invoice: (id: string) => `/v1/invoices/${encodeURIComponent(id)}`,
   invoiceSend: (id: string) => `/v1/invoices/${encodeURIComponent(id)}/send`,
   invoiceEmail: (id: string) => `/v1/invoices/${encodeURIComponent(id)}/email`,
+  invoiceViewLink: (id: string) => `/v1/invoices/${encodeURIComponent(id)}/view-link`,
+  proposalViewLink: (id: string) => `/v1/proposals/${encodeURIComponent(id)}/view-link`,
+  estimateViewLink: (id: string) => `/v1/estimates/${encodeURIComponent(id)}/view-link`,
+  documentLinkRevoke: (id: string) => `/v1/document-links/${encodeURIComponent(id)}/revoke`,
+  invoiceSign: (id: string) => `/v1/invoices/${encodeURIComponent(id)}/sign`,
+  estimateSign: (id: string) => `/v1/estimates/${encodeURIComponent(id)}/sign`,
   mailboxes: '/v1/mailboxes',
   mailboxConnect: '/v1/mailboxes/connect',
   mailboxConfirm: '/v1/mailboxes/confirm',
@@ -840,6 +847,12 @@ export function createEndpoints(api: ApiClient) {
       api.post(API_PATHS.invoiceEmail(id), EmailInvoiceRequestSchema.parse(input), {
         schema: IssuedInvoiceSchema,
       }),
+    invoiceViewLink: (id: string) =>
+      api.post(API_PATHS.invoiceViewLink(id), undefined, { schema: DocumentViewLinkSchema }),
+    proposalViewLink: (id: string) =>
+      api.post(API_PATHS.proposalViewLink(id), {}, { schema: DocumentViewLinkSchema }),
+    estimateViewLink: (id: string) =>
+      api.post(API_PATHS.estimateViewLink(id), undefined, { schema: DocumentViewLinkSchema }),
 
     mailboxes: () => api.get(API_PATHS.mailboxes, { schema: MailboxListSchema }),
     connectMailbox: (provider: MailboxProvider, loginHint?: string | null) =>

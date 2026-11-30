@@ -99,6 +99,21 @@ export const PublicJobStatusSchema = z.object({
       }),
     )
     .default([]),
+  /** Milestone payment schedule (contractor-entered amounts/dates; null = not entered). */
+  payments: z
+    .array(
+      z.object({
+        id: z.string(),
+        title: z.string(),
+        milestoneTitle: z.string().nullable(),
+        amountMinor: z.number().nullable(),
+        currency: z.string(),
+        dueOn: z.string().nullable(),
+        status: z.enum(['planned', 'due', 'invoiced', 'paid', 'waived']),
+        paidAt: z.string().nullable(),
+      }),
+    )
+    .default([]),
   design: z
     .object({
       contract: z

@@ -28,6 +28,7 @@ export const CATEGORY_LABELS: Record<NotificationCategory, string> = {
   signature_received: 'Signatures received',
   payment_settled: 'Payments settled',
   invoice_received: 'Invoices received from other companies',
+  invoice_viewed: 'Invoices viewed by customers',
   invoice_approved: 'Your invoices approved by the payer',
   invoice_disputed: 'Your invoices disputed',
   invoice_paid: 'Your invoices paid',

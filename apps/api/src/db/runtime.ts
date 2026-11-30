@@ -107,6 +107,24 @@ export const PLATFORM_OPERATIONS = [
    */
   'portal.warranty',
   /**
+   * POST /v1/portal/document: a customer without an account opens a document view link
+   * (invoice/proposal/estimate). Lookup is by token hash; every later query filters by the
+   * token's own org_id and subject id, and the only writes are the engagement row's open
+   * counters (plus a proposal's sent→viewed flip and the first-open notification).
+   */
+  'portal.document',
+  /**
+   * GET /v1/portal/document/click: the email call-to-action redirect. Lookup is by token
+   * hash; the only write is the engagement row's click counters.
+   */
+  'portal.document_click',
+  /**
+   * POST /v1/portal/document/sign: the customer signs the document from its view link.
+   * Lookup is by token hash; writes are the signature envelope/events for that document,
+   * the engagement row's signed stamp, and the signed notification.
+   */
+  'portal.document_sign',
+  /**
    * POST /v1/auth/account/delete: the signed-in user deletes their own account. Deletes the
    * user's auth records and memberships, deletes what can be deleted of the workspaces they
    * solely owned and closes those workspaces; shared workspaces only lose the membership.
