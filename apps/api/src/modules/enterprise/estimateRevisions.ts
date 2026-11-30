@@ -102,6 +102,7 @@ const estimateRevisions: FastifyPluginAsyncZod = async (app) => {
               unitPriceMinor: line.unitPriceMinor,
               lastChangeReason: line.lastChangeReason,
               sourceReviewId: line.sourceReviewId,
+              assemblySource: line.assemblySource,
               createdByUserId: userId,
               clientRequestId: randomUUID(),
               requestHash: hash,

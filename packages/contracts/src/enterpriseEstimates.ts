@@ -16,6 +16,8 @@ export const EnterpriseEstimateUnit = z.enum([
   'sq_cm',
   'sq_mm',
   'ea',
+  'hr',
+  'day',
 ]);
 export type EnterpriseEstimateUnit = z.infer<typeof EnterpriseEstimateUnit>;
 export const EnterpriseEstimateStatus = z.enum(['draft', 'approved', 'superseded']);
@@ -73,6 +75,22 @@ export const ApproveEnterpriseEstimate = z.object({ reason: Reason }).strict();
 export const ReviseEnterpriseEstimate = z
   .object({ reason: Reason, clientRequestId: z.uuid() })
   .strict();
+export const EstimateAssemblyLineSource = z.object({
+  applicationId: z.uuid(),
+  assemblyRevisionId: z.uuid(),
+  assemblyName: z.string(),
+  assemblyRevisionNumber: z.number().int().positive(),
+  componentCode: z.string(),
+  componentKind: z.enum(['material', 'labor', 'equipment']),
+  driverQuantity: z.string(),
+  driverUnit: EnterpriseEstimateUnit,
+  calculatedQuantity: z.string(),
+  savedQuantity: z.string(),
+  wastePercent: z.string(),
+  packageQuantity: z.string().optional(),
+  overrideReason: z.string().nullable(),
+});
+
 export const EnterpriseEstimateLine = z.object({
   id: z.uuid(),
   ordinal: Revision,
@@ -80,6 +98,7 @@ export const EnterpriseEstimateLine = z.object({
   unit: EnterpriseEstimateUnit,
   quantity: SavedQuantity.nullable(),
   sourceReviewId: z.uuid().nullable(),
+  assemblySource: EstimateAssemblyLineSource.optional(),
   unitPriceMinor: UnitPriceMinor.nullable(),
   extendedPriceMinor: z.string().regex(/^\d+$/).nullable(),
   lastChangeReason: Reason.nullable(),

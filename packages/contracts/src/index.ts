@@ -101,6 +101,7 @@ export * from './enterpriseTakeoffReview';
 export * from './enterpriseTakeoffComparison';
 export * from './enterpriseTakeoffMarkup';
 export * from './enterpriseEstimates';
+export * from './enterpriseEstimateAssemblies';
 export * from './enterpriseEstimateTransfer';
 export * from './enterpriseSalesLeads';
 export * from './enterpriseSalesAssignments';

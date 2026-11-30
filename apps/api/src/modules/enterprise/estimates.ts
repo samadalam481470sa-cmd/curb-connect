@@ -84,6 +84,7 @@ export function lineDto(row: typeof lines.$inferSelect) {
     unit: row.unit,
     quantity: row.quantity,
     sourceReviewId: row.sourceReviewId,
+    ...(row.assemblySource ? { assemblySource: row.assemblySource } : {}),
     unitPriceMinor: row.unitPriceMinor,
     extendedPriceMinor,
     lastChangeReason: row.lastChangeReason,

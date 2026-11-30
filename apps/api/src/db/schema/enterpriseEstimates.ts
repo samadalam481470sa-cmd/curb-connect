@@ -12,6 +12,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import type {
   EnterpriseEstimateLine,
+  EstimateAssemblyLineSource,
   EnterpriseEstimateStatus,
   EnterpriseEstimateUnit,
   EnterpriseTakeoffTransferResult,
@@ -71,6 +72,7 @@ export const enterpriseEstimateLines = suite.table('project_estimate_lines', {
   unit: text('unit').$type<EnterpriseEstimateUnit>().notNull(),
   quantity: numeric('quantity'),
   sourceReviewId: uuid('source_review_id'),
+  assemblySource: jsonb('assembly_source').$type<z.infer<typeof EstimateAssemblyLineSource>>(),
   lineageId: uuid('lineage_id'),
   unitPriceMinor: bigint('unit_price_minor', { mode: 'number' }),
   lastChangeReason: text('last_change_reason'),

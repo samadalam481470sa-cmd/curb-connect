@@ -742,6 +742,9 @@ export function EnterpriseSuiteView({
                 Select or create a commercial project to import plan sheets.
               </p>
             ))}
+          {area === 'estimating' && session.can('estimate:approve') && (
+            <a href="/enterprise/estimating/assemblies">Manage estimate assemblies</a>
+          )}
           {area === 'estimating' &&
             (projectId ? (
               <EnterpriseEstimating

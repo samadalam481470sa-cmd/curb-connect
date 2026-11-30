@@ -60,6 +60,8 @@ afterEach(async () => {
       await sql`delete from enterprise_suite.project_estimate_transfer_mappings where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.project_estimate_transfers where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.project_estimate_lines where org_id = any(${orgIds}::uuid[])`;
+      await sql`delete from enterprise_suite.project_estimate_assembly_applications where org_id = any(${orgIds}::uuid[])`;
+      await sql`delete from enterprise_suite.estimate_assembly_revisions where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.project_estimate_revisions where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.project_estimates where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.takeoff_measurement_reviews where org_id = any(${orgIds}::uuid[])`;
@@ -3418,6 +3420,150 @@ describe('Enterprise commercial estimate drafts', () => {
         actor_user_id: reviewer.userId,
         after_state: { approvalReason: reason.reason, revision: 3 },
       },
+    ]);
+  });
+});
+
+describe('Enterprise estimate assembly revisions', () => {
+  it('previews waste and inserts one immutable published assembly with a documented override', async () => {
+    const company = await createCompany(ctx, { roles: ['estimator', 'reviewer'] });
+    const outsider = await createCompany(ctx);
+    const projectId = await project(company, 'Assembly project');
+    await project(outsider, 'Unrelated assembly project');
+    const estimator = company.as('estimator');
+    const reviewer = company.as('reviewer');
+    const library = '/v1/enterprise/estimating/assemblies';
+    const root = projectRoute + '/' + projectId + '/estimates';
+    const post = (path: string, body: object, as = estimator, revision?: number) =>
+      call(ctx, 'POST', path, {
+        as, body, ...(revision === undefined ? {} : { headers: { 'if-match': '"' + revision + '"' } }),
+      });
+    const published = {
+      name: 'Flooring scope',
+      currency: 'USD',
+      driverUnit: 'ea',
+      components: [
+        { code: 'MAT', label: 'Flooring panel', kind: 'material', unit: 'ea', quantityPerDriver: '2', wastePercent: '10', unitPriceMinor: 1000 },
+        { code: 'LAB', label: 'Installer crew', kind: 'labor', unit: 'hr', quantityPerDriver: '0.75', wastePercent: '0', unitPriceMinor: 6000 },
+        { code: 'EQ', label: 'Panel lift', kind: 'equipment', unit: 'day', quantityPerDriver: '0.05', wastePercent: '0', unitPriceMinor: null },
+      ],
+      reason: 'Reviewed material allowances and hours.',
+      clientRequestId: randomUUID(),
+    };
+    expect((await post(library, published, estimator, 0)).statusCode).toBe(403);
+    const saved = await post(library, published, reviewer, 0);
+    expect(saved.statusCode, saved.body).toBe(201);
+    const source = saved.json();
+    const retry = await post(library, published, reviewer, 0);
+    expect(retry.statusCode, retry.body).toBe(200);
+    expect(retry.json()).toEqual(source);
+    const updated = {
+      ...published,
+      previousRevisionId: source.id,
+      components: [{ ...published.components[0], quantityPerDriver: '3', packageQuantity: '6' }, ...published.components.slice(1)],
+      clientRequestId: randomUUID(),
+    };
+    const second = await post(library, updated, reviewer, 1);
+    expect(second.statusCode, second.body).toBe(201);
+    expect(second.json()).toMatchObject({ previousRevisionId: source.id, revisionNumber: 2 });
+    expect((await post(library, { ...updated, clientRequestId: randomUUID() }, reviewer, 1)).statusCode).toBe(412);
+    expect((await post(library, updated, outsider.owner, 1)).statusCode).toBe(404);
+
+    const created = await post(root, {
+      title: 'Flooring estimate', currency: 'USD', clientRequestId: randomUUID(),
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const current = root + '/' + created.json().id;
+    const path = current + '/assemblies';
+    const choices = await call(ctx, 'GET', path, { as: estimator });
+    expect(choices.statusCode, choices.body).toBe(200);
+    expect(choices.json().items).toMatchObject([{ revisionNumber: 2 }, { revisionNumber: 1 }]);
+    expect((await call(ctx, 'GET', path, { as: outsider.owner })).statusCode).toBe(404);
+    const previewInput = {
+      assemblyRevisionId: source.id,
+      driverQuantity: '10',
+      unit: 'ea',
+      overrides: [{ componentCode: 'LAB', quantity: '8', reason: 'Allow a full crew shift.' }],
+    };
+    const preview = (body: object, revision: number, as = estimator) =>
+      post(path + '/preview', body, as, revision);
+    expect((await preview({ ...previewInput, unit: 'ft' }, 1)).statusCode).toBe(400);
+    expect((await preview({ ...previewInput, overrides: [{ componentCode: 'LAB', quantity: '8' }] }, 1)).statusCode).toBe(400);
+    expect((await preview(previewInput, 2)).statusCode).toBe(412);
+    expect((await preview(previewInput, 1, reviewer)).statusCode).toBe(403);
+    const drafted = await preview(previewInput, 1);
+    expect(drafted.statusCode, drafted.body).toBe(200);
+    const plan = drafted.json();
+    expect(plan.lines).toMatchObject([
+      { calculatedQuantity: '22', quantity: '22', overrideReason: null },
+      { calculatedQuantity: '7.5', quantity: '8', overrideReason: 'Allow a full crew shift.' },
+      { calculatedQuantity: '0.5', quantity: '0.5', overrideReason: null },
+    ]);
+    expect((await preview(previewInput, 1)).json()).toEqual(plan);
+    const packaged = await preview({ ...previewInput, assemblyRevisionId: second.json().id }, 1);
+    expect(packaged.statusCode, packaged.body).toBe(200);
+    expect(packaged.json().lines[0]).toMatchObject({
+      calculatedQuantity: '33', quantity: '36', component: { packageQuantity: '6' },
+    });
+
+    expect((await call(ctx, 'GET', current, { as: estimator })).json().lines).toEqual([]);
+    const request = { ...previewInput, fingerprint: plan.fingerprint, clientRequestId: randomUUID() };
+    expect((await post(path, { ...request, fingerprint: '0'.repeat(64) }, estimator, 1)).statusCode).toBe(412);
+    const results = await Promise.all([post(path, request, estimator, 1), post(path, request, estimator, 1)]);
+    expect(results.map(({ statusCode }) => statusCode).sort(), results.map(({ body }) => body).join('\n')).toEqual([200, 201]);
+    const [first, replay] = results;
+    expect(first!.json()).toEqual(replay!.json());
+    const draft = first!.json();
+    expect(draft).toMatchObject({
+      revision: 2,
+      lines: [
+        { quantity: '22', extendedPriceMinor: '22000', assemblySource: { assemblyRevisionId: source.id, componentKind: 'material' } },
+        { quantity: '8', unit: 'hr', assemblySource: { calculatedQuantity: '7.5', overrideReason: 'Allow a full crew shift.' } },
+        { quantity: '0.5', unit: 'day', unitPriceMinor: null, assemblySource: { componentKind: 'equipment' } },
+      ],
+    });
+    expect((await post(path, { ...request, driverQuantity: '11' }, estimator, 1)).statusCode).toBe(409);
+    const revised = await post(current + '/revise', {
+      reason: 'Carry forward approved assembly components.', clientRequestId: randomUUID(),
+    }, estimator, 2);
+    expect(revised.statusCode, revised.body).toBe(201);
+    expect(revised.json().lines.map((line: { assemblySource: object }) => line.assemblySource))
+      .toEqual(draft.lines.map((line: { assemblySource: object }) => line.assemblySource));
+    const applications = await ctx.owner.client`
+      select assembly_revision_id from enterprise_suite.project_estimate_assembly_applications where org_id = ${company.orgId}
+    `;
+    expect(applications).toEqual([{ assembly_revision_id: source.id }]);
+    const tasks = buildTaskList({
+      platformDb: ctx.platformDb.db, mail: ctx.mail, mailer: createMailerClient(null), config: ctx.config,
+    });
+    await runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      taskList: {
+        'estimating.assembly_published': tasks['estimating.assembly_published']!,
+        'estimating.assembly_applied': tasks['estimating.assembly_applied']!,
+      },
+      noHandleSignals: true,
+      logger: new Logger(() => () => {}),
+    });
+    const events = await ctx.owner.client`
+      select event_type, status from public.domain_events where org_id = ${company.orgId}
+        and event_type in ('estimating.assembly_published', 'estimating.assembly_applied')
+      order by event_type, created_at
+    `;
+    expect(events).toEqual([
+      { event_type: 'estimating.assembly_applied', status: 'dispatched' },
+      { event_type: 'estimating.assembly_published', status: 'dispatched' },
+      { event_type: 'estimating.assembly_published', status: 'dispatched' },
+    ]);
+    const notifications = await ctx.owner.client`
+      select title from public.notifications where org_id = ${company.orgId}
+        and dedupe_key like 'estimating.assembly_%'
+      order by title
+    `;
+    expect(notifications).toEqual([
+      { title: 'Estimate assembly lines added' },
+      { title: 'Estimate assembly published' },
+      { title: 'Estimate assembly published' },
     ]);
   });
 });

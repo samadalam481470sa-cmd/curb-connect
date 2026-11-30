@@ -23,6 +23,7 @@ type Preview = z.infer<typeof EnterpriseTakeoffTransferPreview>;
 type Prepared = { data: Preview; input: Input; requestId: string };
 
 function unitsMatch(kind: Source['measurementKind'], unit: EnterpriseEstimateUnit) {
+  if (unit === 'hr' || unit === 'day') return false;
   if (kind === 'count') return unit === 'ea';
   if (kind === 'area') return unit.startsWith('sq_');
   return unit !== 'ea' && !unit.startsWith('sq_');

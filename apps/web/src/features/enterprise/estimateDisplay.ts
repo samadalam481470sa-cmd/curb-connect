@@ -2,6 +2,8 @@ import { dec } from '@fieldline/pricing';
 import type { EnterpriseEstimateUnit } from '@fieldline/contracts';
 
 export function estimateUnitLabel(unit: EnterpriseEstimateUnit) {
+  if (unit === 'hr') return 'hours';
+  if (unit === 'day') return 'days';
   return unit === 'ea' ? 'each' : unit.replace('_', ' ');
 }
 

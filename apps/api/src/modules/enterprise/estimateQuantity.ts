@@ -32,6 +32,9 @@ export function estimateQuantity(
   const quantity = dec(source.quantity);
   const kind = source.measurementKind;
   const isArea = Object.hasOwn(areaBaseUnit, estimateUnit);
+  if (estimateUnit === 'hr' || estimateUnit === 'day') {
+    throw problem('validation_failed', 'Choose a target line with a compatible measurement unit.');
+  }
   if (kind === 'count' && estimateUnit === 'ea') {
     return { unrounded: quantity.toFixed(), rounded: quantity.toFixed() };
   }

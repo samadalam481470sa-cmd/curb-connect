@@ -20,6 +20,7 @@ import { z } from 'zod';
 import { errorHint, isApiError } from '../../lib/api';
 import { orgKey, useApi, useSession } from '../../lib/session';
 import { EstimateTakeoffImport } from './EstimateTakeoffImport';
+import { EstimateAssemblyPicker } from './EstimateAssemblyPicker';
 import { EstimateRevisionComparison } from './EstimateRevisionComparison';
 import {
   estimatePrice,
@@ -453,6 +454,15 @@ function EstimateDetail({
       {draft.pricingSnapshot && <EstimatePricingSources snapshot={draft.pricingSnapshot} />}
       {draft.approvalReason && <p>Approval reason · {draft.approvalReason}</p>}
       {draft.revisionReason && <p>Revision reason · {draft.revisionReason}</p>}
+      {canEdit && (
+        <EstimateAssemblyPicker
+          path={path}
+          keyPrefix={key}
+          revision={draft.revision}
+          onReload={() => get.refetch()}
+          onApplied={() => client.invalidateQueries({ queryKey: selectionKey })}
+        />
+      )}
       {draft.lines.length > 0 && (
         <div className="enterprise-scroll">
           <table>
@@ -488,6 +498,10 @@ function EstimateDetail({
                     {line.sourceReviewId ? (
                       <span title={'Measurement review ' + line.sourceReviewId}>
                         Reviewed takeoff
+                      </span>
+                    ) : line.assemblySource ? (
+                      <span title={line.assemblySource.componentCode + ' · ' + line.assemblySource.componentKind}>
+                        Assembly · {line.assemblySource.assemblyName} · revision {line.assemblySource.assemblyRevisionNumber}
                       </span>
                     ) : line.quantity === null ? (
                       '—'

@@ -78,6 +78,7 @@ import type { MailAdapter } from '../services/mail';
 import { MailerError, type MailerClient } from '../services/mailer-client';
 import { createStorage, type StorageAdapter } from '../storage';
 import { notifyProjectEstimateDraft } from '../modules/enterprise/projectEstimateNotifications';
+import { notifyAssemblyEvent, ProjectAssemblyEvent } from '../modules/enterprise/estimateAssemblyNotifications';
 import { JOB_TASKS, type JobTask } from './outbox';
 import { outreachTasks } from './outreach';
 import { permitSourcesTasks } from './permitSources';
@@ -671,6 +672,16 @@ const notifyPipelineStage: Handler = async (payload, deps) => {
   );
 };
 
+function notifyEstimateAssembly(kind: 'published' | 'applied'): Handler {
+  return async (payload, deps) => {
+    const event = ProjectAssemblyEvent.parse(payload);
+    if (event.kind !== kind) throw new Error('The assembly event does not match the worker task.');
+    await inOrg(deps, payload.orgId, (tx) =>
+      notifyAssemblyEvent(tx, payload.orgId, payload.eventId, event),
+    );
+  };
+}
+
 const notifySalesEstimate: Handler = async (payload, deps) => {
   const scope = z.object({ opportunityId: z.uuid(), estimateId: z.uuid() }).parse(payload);
   await inOrg(deps, payload.orgId, (tx) =>
@@ -1148,6 +1159,8 @@ const HANDLERS: Record<JobTask, Handler> = {
       notifyProjectEstimateDraft(tx, { ...scope, orgId: payload.orgId, eventId: payload.eventId }),
     );
   },
+  'estimating.assembly_published': notifyEstimateAssembly('published'),
+  'estimating.assembly_applied': notifyEstimateAssembly('applied'),
   'sales.estimate_created': notifySalesEstimate,
   'sales.estimate_pricing_approved': notifyApprovedSalesEstimate,
   'sales.proposal_generated': notifyGeneratedSalesProposal,

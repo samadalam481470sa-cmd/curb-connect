@@ -834,6 +834,13 @@
       "when": 1796601600085,
       "tag": "0118_enterprise_project_estimate_sources",
       "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "7",
+      "when": 1796601600086,
+      "tag": "0119_enterprise_estimate_assemblies",
+      "breakpoints": true
     }
   ]
 }

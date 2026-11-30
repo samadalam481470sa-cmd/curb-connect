@@ -383,3 +383,99 @@ test('opens the saved estimate template and labor assumptions after a newer appr
     if (!status.enabled) await api('PUT', '/enterprise/status', 200, { enabled: false });
   }
 });
+
+test('publishes a flooring assembly and records its waste-adjusted lines in a draft', async ({
+  page,
+  baseURL,
+}) => {
+  test.skip(process.env.E2E_ENTERPRISE_DEV !== '1', 'Requires the seeded development company.');
+  test.setTimeout(80_000);
+  const origin = new URL(baseURL ?? 'http://localhost:3000').origin;
+  await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise%2Festimating');
+  if (process.env.FIELDPRO_E2E_EVIDENCE_ACTORS === '1') {
+    await chooseDevIdentity(page, 'demo-roof-owner');
+  }
+  await page.waitForURL('**/enterprise/estimating');
+  await expect(page.getByRole('navigation', { name: 'Enterprise Suite modules' })).toBeVisible();
+  const status = await page.request.get('/v1/enterprise/status');
+  expect(status.status()).toBe(200);
+  const wasEnabled = (await status.json()).enabled === true;
+  if (!wasEnabled) {
+    await page.getByRole('button', { name: 'Enable isolated Enterprise Suite' }).click();
+  }
+  await expect(page.getByRole('button', { name: 'Disable access', exact: true })).toBeVisible();
+  try {
+    const token = randomUUID().slice(0, 8);
+    const project = await page.request.post('/v1/enterprise/projects', {
+      headers: { origin },
+      data: { name: 'Assembly project ' + token, originalContractMinor: 250_000 },
+    });
+    expect(project.status(), await project.text()).toBe(201);
+    const { id } = await project.json();
+    const name = 'Flooring crew ' + token;
+    await page.getByRole('link', { name: 'Manage estimate assemblies' }).click();
+    const assembly = page.getByRole('form', { name: 'Publish immutable assembly revision' });
+    await assembly.getByLabel('Assembly name').fill(name);
+    const first = assembly.getByRole('group', { name: 'Component 1' });
+    await first.getByLabel('Component code').fill('MAT');
+    await first.getByLabel('Component name').fill('Floor panel');
+    await first.getByLabel('Quantity per driver').fill('2');
+    await first.getByLabel('Waste percent').fill('10');
+    await first.getByLabel('Units per material package (optional)').fill('5');
+    await first.getByLabel('Unit price (optional)').fill('10');
+    await assembly.getByRole('button', { name: 'Add component' }).click();
+    const second = assembly.getByRole('group', { name: 'Component 2' });
+    await second.getByLabel('Component code').fill('LAB');
+    await second.getByLabel('Component name').fill('Installation');
+    await second.getByRole('combobox', { name: 'Component kind' }).selectOption('labor');
+    await second.getByRole('combobox', { name: 'Component unit' }).selectOption('hr');
+    await second.getByLabel('Quantity per driver').fill('0.75');
+    await assembly.getByLabel('Publication reason').fill('Includes measured panel waste.');
+    await assembly.getByRole('button', { name: 'Publish assembly revision' }).click();
+    await expect(
+      assembly.getByText(name + ' · Published revision 1', { exact: true }),
+    ).toBeVisible();
+
+    const route = '/enterprise/projects/' + id + '/estimate';
+    await page.goto(route);
+    const workspace = page.getByRole('region', { name: 'Commercial estimates' });
+    await workspace.getByLabel('Estimate title').fill('Floor installation');
+    await workspace.getByRole('button', { name: 'Create blank draft' }).click();
+    const estimate = workspace.getByRole('region', { name: 'Estimate detail' });
+    await estimate.getByText('Add published assembly', { exact: true }).click();
+    const fill = estimate.getByRole('form', { name: 'Preview an assembly' });
+    await fill
+      .getByRole('combobox', { name: 'Published assembly' })
+      .selectOption({ label: name + ' · revision 1' });
+    await fill.getByLabel('Driver quantity (each)').fill('10');
+    await fill.getByRole('checkbox', { name: 'Override Installation quantity' }).check();
+    await fill.getByLabel('Override quantity (hours)').fill('8');
+    await fill.getByLabel('Reason for override').fill('Reserve one full installation shift.');
+    await fill.getByRole('button', { name: 'Preview assembly lines' }).click();
+    const review = estimate.getByRole('region', { name: 'Assembly preview' });
+    await expect(
+      review.getByRole('row', { name: /Floor panel.*22 each.*25 each.*Package of 5/ }),
+    ).toBeVisible();
+    await expect(
+      review.getByRole('row', {
+        name: /Installation.*7.5 hours.*8 hours.*full installation shift/,
+      }),
+    ).toBeVisible();
+    await review.getByRole('button', { name: 'Confirm assembly lines' }).click();
+    await expect(estimate.getByText('Assembly lines added.')).toBeVisible();
+    await page.reload();
+    const lines = estimate.getByRole('table', { name: 'Estimate lines' });
+    await expect(
+      lines.getByRole('row', { name: /Floor panel.*25.*USD 250\.00.*revision 1/ }),
+    ).toBeVisible();
+    await expect(
+      lines.getByRole('row', { name: /Installation.*8.*hours.*Unpriced.*revision 1/ }),
+    ).toBeVisible();
+  } finally {
+    if (!wasEnabled)
+      await page.request.put('/v1/enterprise/status', {
+        headers: { origin },
+        data: { enabled: false },
+      });
+  }
+});
