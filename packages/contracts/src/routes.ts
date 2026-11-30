@@ -796,6 +796,19 @@ export const PRIMARY_ROUTES = [
     icon: 'truck',
     requirementIds: ['OPS-074'],
   },
+  {
+    id: 'ads',
+    path: '/ads',
+    label: 'Ads',
+    permission: 'ads:read',
+    analyticsEvent: 'ads_viewed',
+    nav: 'primary',
+    navOrder: 85,
+    section: 'sales',
+    subsection: 'selling',
+    icon: 'chart',
+    requirementIds: ['OPS-079'],
+  },
 ] as const satisfies readonly RouteDefinition[];
 
 /** Deep-linkable detail and flow routes. `:param` segments are filled by routePath(). */

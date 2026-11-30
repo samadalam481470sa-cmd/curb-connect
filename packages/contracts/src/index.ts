@@ -55,6 +55,7 @@ export * from './criticalPath';
 export * from './templates';
 export * from './reports';
 export * from './integrations';
+export * from './ads';
 export * from './assignments';
 export * from './assistant';
 export * from './aiSearch';

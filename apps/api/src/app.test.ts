@@ -115,6 +115,6 @@ describe('buildApp (no database)', () => {
         'telematics',
       ]),
     );
-    expect(names).toHaveLength(77);
+    expect(names).toHaveLength(78);
   });
 });

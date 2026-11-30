@@ -86,6 +86,7 @@ describe('navigation (PLT-011)', () => {
       'dispatchPilot',
       'truckTelematics',
       'concreteQuality',
+      'ads',
       'team',
       'supplierOrders',
       'settings',

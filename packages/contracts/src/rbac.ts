@@ -240,6 +240,11 @@ export const POLICY = {
   'portal_capture:read': ['owner', 'admin', 'estimator', 'finance', 'read_only'],
   'portal_capture:write': ['owner', 'admin', 'estimator', 'crew_manager', 'finance'],
   'portal_capture:manage': ['owner', 'admin'],
+  // Facebook Ads section: ad spend is real money, so connection steps and
+  // campaign activation stay owner/admin; reads and local drafts follow sales.
+  'ads:read': ['owner', 'admin', 'salesperson', 'estimator', 'finance', 'read_only'],
+  'ads:write': ['owner', 'admin', 'salesperson', 'estimator', 'finance'],
+  'ads:manage': ['owner', 'admin'],
   'lien_release:read': ['owner', 'admin', 'finance', 'read_only', 'reviewer'],
   'lien_release:write': ['owner', 'admin', 'finance'],
   'sales:read': ALL,

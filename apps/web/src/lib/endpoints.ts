@@ -124,6 +124,21 @@ import {
   PlanImportSyncResponseSchema,
   GovDraftRequestSchema,
   GovDraftResponseSchema,
+  ActivateAdCampaignDraftSchema,
+  AdCampaignDraftListSchema,
+  AdCampaignDraftResultSchema,
+  AdCampaignDraftSchema,
+  AdLeadIntakeResultSchema,
+  AdLeadIntakeSchema,
+  AdsExplainRequestSchema,
+  AdsExplainResponseSchema,
+  AdsLeadsSummarySchema,
+  AdsPerformanceSchema,
+  AdsRecordStepRequestSchema,
+  AdsSetAccountRequestSchema,
+  AdsStatusSchema,
+  AdsSuggestionsResponseSchema,
+  CreateAdCampaignDraftSchema,
   GovOpportunitiesResponseSchema,
   GovRefreshResponseSchema,
   GovStatusResponseSchema,
@@ -239,6 +254,17 @@ export const API_PATHS = {
   govOpportunitiesStatus: '/v1/gov-opportunities/status',
   govOpportunitiesRefresh: '/v1/gov-opportunities/refresh',
   govOpportunitiesDraft: '/v1/gov-opportunities/draft',
+  adsStatus: '/v1/ads/status',
+  adsConnectionStep: '/v1/ads/connection/step',
+  adsConnectionAccount: '/v1/ads/connection/account',
+  adsPerformance: '/v1/ads/performance',
+  adsSuggestions: '/v1/ads/suggestions',
+  adsExplain: '/v1/ads/suggestions/explain',
+  adsDrafts: '/v1/ads/drafts',
+  adsDraftCreateInMeta: (id: string) => `/v1/ads/drafts/${encodeURIComponent(id)}/create-in-meta`,
+  adsDraftActivate: (id: string) => `/v1/ads/drafts/${encodeURIComponent(id)}/activate`,
+  adsLeadIntake: '/v1/ads/leads/intake',
+  adsLeads: '/v1/ads/leads',
   mediaUploads: '/v1/media/uploads',
 
   // cross-company network (workstreams 06-09)
@@ -685,6 +711,88 @@ export function createEndpoints(api: ApiClient) {
         schema: GovDraftResponseSchema,
         signal,
       }),
+
+    adsStatus: (signal?: AbortSignal) =>
+      api.get(API_PATHS.adsStatus, { schema: AdsStatusSchema, signal }),
+
+    adsRecordStep: (step: 'facebook_linked' | 'consent_approved', signal?: AbortSignal) =>
+      api.post(API_PATHS.adsConnectionStep, AdsRecordStepRequestSchema.parse({ step }), {
+        schema: AdsStatusSchema,
+        signal,
+      }),
+
+    adsSetAccount: (
+      input: { adAccountId: string; adAccountName?: string },
+      signal?: AbortSignal,
+    ) =>
+      api.post(API_PATHS.adsConnectionAccount, AdsSetAccountRequestSchema.parse(input), {
+        schema: AdsStatusSchema,
+        signal,
+      }),
+
+    adsPerformance: (signal?: AbortSignal) =>
+      api.get(API_PATHS.adsPerformance, { schema: AdsPerformanceSchema, signal }),
+
+    adsSuggestions: (signal?: AbortSignal) =>
+      api.get(API_PATHS.adsSuggestions, { schema: AdsSuggestionsResponseSchema, signal }),
+
+    adsExplain: (suggestionId: string, signal?: AbortSignal) =>
+      api.post(API_PATHS.adsExplain, AdsExplainRequestSchema.parse({ suggestionId }), {
+        schema: AdsExplainResponseSchema,
+        signal,
+      }),
+
+    adsDrafts: (signal?: AbortSignal) =>
+      api.get(API_PATHS.adsDrafts, { schema: AdCampaignDraftListSchema, signal }),
+
+    adsCreateDraft: (
+      input: {
+        name: string;
+        objective?: string;
+        dailyBudgetMinor?: number | null;
+        targetZips?: string[];
+        suggestionKind?:
+          | 'storm_response'
+          | 'lead_source_mix'
+          | 'permit_pipeline'
+          | 'meta_opportunity_score'
+          | null;
+      },
+      signal?: AbortSignal,
+    ) =>
+      api.post(API_PATHS.adsDrafts, CreateAdCampaignDraftSchema.parse(input), {
+        schema: AdCampaignDraftSchema,
+        signal,
+      }),
+
+    adsCreateDraftInMeta: (id: string, signal?: AbortSignal) =>
+      api.post(API_PATHS.adsDraftCreateInMeta(id), {}, { schema: AdCampaignDraftResultSchema, signal }),
+
+    adsActivateDraft: (id: string, dailyBudgetMinor: number, signal?: AbortSignal) =>
+      api.post(
+        API_PATHS.adsDraftActivate(id),
+        ActivateAdCampaignDraftSchema.parse({ confirm: true, dailyBudgetMinor }),
+        { schema: AdCampaignDraftResultSchema, signal },
+      ),
+
+    adsLeadIntake: (
+      input: {
+        name: string;
+        email?: string;
+        phone?: string;
+        contactMethod?: 'none' | 'email' | 'phone';
+        inboundEventId?: string;
+        campaignName?: string;
+      },
+      signal?: AbortSignal,
+    ) =>
+      api.post(API_PATHS.adsLeadIntake, AdLeadIntakeSchema.parse(input), {
+        schema: AdLeadIntakeResultSchema,
+        signal,
+      }),
+
+    adsLeads: (signal?: AbortSignal) =>
+      api.get(API_PATHS.adsLeads, { schema: AdsLeadsSummarySchema, signal }),
 
     notificationPreferences: () =>
       api.get(API_PATHS.meNotificationPreferences, {
