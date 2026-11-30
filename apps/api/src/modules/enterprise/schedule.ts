@@ -34,7 +34,7 @@ type Task = typeof tasks.$inferSelect;
 type Baseline = typeof baselines.$inferSelect;
 type Template = typeof templates.$inferSelect;
 
-function prepareTemplate(
+export function prepareTemplate(
   template: Template,
   existing: Task[],
   startsOn: string,
@@ -86,7 +86,7 @@ function prepareTemplate(
   };
 }
 
-async function getTemplate(tx: Tx, orgId: string, templateId: string) {
+export async function getTemplate(tx: Tx, orgId: string, templateId: string) {
   const [row] = await tx
     .select()
     .from(templates)
@@ -95,7 +95,7 @@ async function getTemplate(tx: Tx, orgId: string, templateId: string) {
   return row;
 }
 
-function projectTasks(tx: Tx, orgId: string, projectId: string) {
+export function projectTasks(tx: Tx, orgId: string, projectId: string) {
   return tx
     .select()
     .from(tasks)

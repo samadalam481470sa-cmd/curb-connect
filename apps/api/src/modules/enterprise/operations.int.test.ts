@@ -50,6 +50,7 @@ afterEach(async () => {
       await sql`delete from enterprise_suite.bid_packages where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.daily_logs where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.schedule_template_applications where org_id = any(${orgIds}::uuid[])`;
+      await sql`delete from enterprise_suite.project_estimate_schedule_drafts where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.schedule_templates where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.schedule_baselines where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.schedule_tasks where org_id = any(${orgIds}::uuid[])`;
@@ -3693,6 +3694,145 @@ describe('Enterprise estimate recalculation', () => {
     `;
     expect(receiptsInApp).toEqual([{ title: 'Estimate pricing calculation saved' }]);
 
+  });
+});
+
+describe('Enterprise estimate schedule drafts', () => {
+  it('pins mapped estimate scope and keeps the schedule private until authorized publication', async () => {
+    const company = await createCompany(ctx, { roles: ['estimator', 'crew_manager'] });
+    const outsider = await createCompany(ctx);
+    const sourceProject = await project(company, 'Schedule template source');
+    const targetProject = await project(company, 'Schedule estimate target');
+    await project(outsider, 'Unrelated schedule target');
+    const owner = company.owner;
+    const estimator = company.as('estimator');
+    const manager = company.as('crew_manager');
+    const post = (path: string, body: object, as = owner, revision?: number) =>
+      call(ctx, 'POST', path, {
+        as, body, ...(revision === undefined ? {} : { headers: { 'if-match': '"' + revision + '"' } }),
+      });
+    const source = projectRoute + '/' + sourceProject + '/schedule';
+    const first = await post(source + '/tasks', {
+      title: 'Prepare framing', phase: 'Framing', startsOn: '2030-01-02', endsOn: '2030-01-03',
+      predecessorId: null, lagDays: 0, progressPercent: 0, clientRequestId: randomUUID(),
+    });
+    expect(first.statusCode, first.body).toBe(201);
+    const firstKey = first.json().id;
+    const second = await post(source + '/tasks', {
+      title: 'Install framing', phase: 'Framing', startsOn: '2030-01-03', endsOn: '2030-01-04',
+      predecessorId: firstKey, lagDays: 2, progressPercent: 0, clientRequestId: randomUUID(),
+    });
+    expect(second.statusCode, second.body).toBe(201);
+    const secondKey = second.json().id;
+    const template = await post(source + '/templates', {
+      label: 'Framing scope template', clientRequestId: randomUUID(),
+    });
+    expect(template.statusCode, template.body).toBe(201);
+
+    const target = projectRoute + '/' + targetProject;
+    const saved = await post(target + '/estimates', {
+      title: 'Framing estimate', currency: 'USD', clientRequestId: randomUUID(),
+    }, estimator);
+    expect(saved.statusCode, saved.body).toBe(201);
+    const estimate = target + '/estimates/' + saved.json().id;
+    const prepared = await post(estimate + '/lines', {
+      description: 'Framing materials', unit: 'ea', quantity: '2.5', unitPriceMinor: 4000, clientRequestId: randomUUID(),
+    }, estimator, 1);
+    expect(prepared.statusCode, prepared.body).toBe(201);
+    const lineId = prepared.json().lines[0].id;
+    const path = estimate + '/schedule-drafts';
+    const choices = await call(ctx, 'GET', path + '/options', { as: estimator });
+    expect(choices.statusCode, choices.body).toBe(200);
+    expect(choices.json().items).toMatchObject([{ id: template.json().id, tasks: [
+      { key: firstKey, predecessorKey: null }, { key: secondKey, predecessorKey: firstKey },
+    ] }]);
+    const input = {
+      templateRevisionId: template.json().id, plannedStart: '2031-02-03',
+      mappings: [{ taskKey: firstKey, estimateLineIds: [lineId] }, { taskKey: secondKey, estimateLineIds: [lineId] }],
+      clientRequestId: randomUUID(),
+    };
+    expect((await post(path, { ...input, mappings: input.mappings.slice(1) }, estimator, 2)).statusCode).toBe(400);
+    const cycle = [
+      { key: firstKey, title: 'First task', phase: 'Framing', startOffset: 0, endOffset: 0, predecessorKey: secondKey, lagDays: 0 },
+      { key: secondKey, title: 'Second task', phase: 'Framing', startOffset: 0, endOffset: 0, predecessorKey: firstKey, lagDays: 0 },
+    ];
+    const [malformed] = await ctx.owner.client`
+      insert into enterprise_suite.schedule_templates
+        (org_id, source_project_id, label, tasks, client_request_id, created_by_user_id)
+      values (${company.orgId}, ${sourceProject}, 'Cyclic legacy fixture', ${JSON.stringify(cycle)}::jsonb,
+        ${randomUUID()}, ${owner.userId}) returning id
+    `;
+    expect((await post(path, { ...input, templateRevisionId: malformed!.id }, estimator, 2)).statusCode).toBe(409);
+
+    expect((await post(path, input, estimator, 1)).statusCode).toBe(412);
+    expect((await post(path, input, outsider.owner, 2)).statusCode).toBe(404);
+    const quotes = await Promise.all([post(path, input, estimator, 2), post(path, input, estimator, 2)]);
+    expect(quotes.map(({ statusCode }) => statusCode).sort(), quotes.map(({ body }) => body).join('\n')).toEqual([200, 201]);
+    const draft = quotes[0]!.json();
+    expect(quotes[1]!.json()).toEqual(draft);
+    expect(draft).toMatchObject({
+      estimateVersion: 2, status: 'draft', templateRevisionId: template.json().id,
+      tasks: [
+        { title: 'Prepare framing', startOn: '2031-02-03', endOn: '2031-02-04', durationDays: 2,
+          sources: [{ estimateLineId: lineId, extendedPriceMinor: '10000' }] },
+        { title: 'Install framing', startOn: '2031-02-07', endOn: '2031-02-08', predecessorKey: firstKey },
+      ],
+    });
+    const before = await call(ctx, 'GET', target + '/schedule', { as: manager });
+    expect(before.statusCode, before.body).toBe(200);
+    expect(before.json().items).toEqual([]);
+    const tasks = buildTaskList({
+      platformDb: ctx.platformDb.db, mail: ctx.mail, mailer: createMailerClient(null), config: ctx.config,
+    });
+    const worker = () => runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      taskList: {
+        'estimating.schedule_drafted': tasks['estimating.schedule_drafted']!,
+        'estimating.schedule_published': tasks['estimating.schedule_published']!,
+      },
+      noHandleSignals: true,
+      logger: new Logger(() => () => {}),
+    });
+    await worker();
+    const notices = await ctx.owner.client`
+      select recipient_membership_id, channel, title from public.notifications where org_id = ${company.orgId}
+        and dedupe_key like 'estimating.schedule_%'
+    `;
+    expect(notices).toEqual([{
+      recipient_membership_id: estimator.membershipId, channel: 'in_app', title: 'Estimate schedule draft saved',
+    }]);
+
+    const publishPath = path + '/' + draft.id + '/publish';
+    const decision = { reason: 'Review complete and framing scope is ready.', clientRequestId: randomUUID() };
+    expect((await post(publishPath, decision, estimator, 1)).statusCode).toBe(403);
+    expect((await post(publishPath, decision, manager, 2)).statusCode).toBe(412);
+    const publication = await Promise.all([post(publishPath, decision, manager, 1), post(publishPath, decision, manager, 1)]);
+    expect(publication.map(({ statusCode }) => statusCode), publication.map(({ body }) => body).join('\n')).toEqual([200, 200]);
+    expect(publication[0]!.json()).toEqual(publication[1]!.json());
+    expect(publication[0]!.json()).toMatchObject({ status: 'published', publicationReason: decision.reason });
+    await worker();
+    const events = await ctx.owner.client`
+      select event_type, status from public.domain_events where org_id = ${company.orgId}
+        and aggregate_id = ${draft.id} order by event_type
+    `;
+    expect(events).toEqual([
+      { event_type: 'estimating.schedule_drafted', status: 'dispatched' },
+      { event_type: 'estimating.schedule_published', status: 'dispatched' },
+    ]);
+
+    const live = await call(ctx, 'GET', target + '/schedule', { as: manager });
+    expect(live.json().items).toMatchObject([
+      { title: 'Prepare framing', forecastStartOn: '2031-02-03', forecastEndOn: '2031-02-04' },
+      { title: 'Install framing', forecastStartOn: '2031-02-07', forecastEndOn: '2031-02-08' },
+    ]);
+    const afterReview = await post(path, { ...input, clientRequestId: randomUUID() }, estimator, 2);
+    expect(afterReview.statusCode, afterReview.body).toBe(201);
+    const updateEstimate = await post(estimate + '/lines', {
+      description: 'Different scope', unit: 'ea', quantity: '1', clientRequestId: randomUUID(),
+    }, estimator, 2);
+    expect(updateEstimate.statusCode, updateEstimate.body).toBe(201);
+    expect((await post(path + '/' + afterReview.json().id + '/publish', decision, manager, 1)).statusCode)
+      .toBe(412);
   });
 });
 

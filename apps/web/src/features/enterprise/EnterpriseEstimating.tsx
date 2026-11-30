@@ -20,6 +20,7 @@ import { z } from 'zod';
 import { errorHint, isApiError } from '../../lib/api';
 import { orgKey, useApi, useSession } from '../../lib/session';
 import { EstimateTakeoffImport } from './EstimateTakeoffImport';
+import { EstimateScheduleDraftsView } from './EstimateScheduleDraftsView';
 import { EstimatePricingReview } from './EstimatePricingReview';
 import { EstimateAssemblyPicker } from './EstimateAssemblyPicker';
 import { EstimateRevisionComparison } from './EstimateRevisionComparison';
@@ -455,6 +456,10 @@ function EstimateDetail({
       {draft.pricingSnapshot && <EstimatePricingSources snapshot={draft.pricingSnapshot} />}
       {draft.approvalReason && <p>Approval reason · {draft.approvalReason}</p>}
       {draft.revisionReason && <p>Revision reason · {draft.revisionReason}</p>}
+      <EstimateScheduleDraftsView path={path} keyPrefix={key} estimateVersion={draft.revision}
+        currency={draft.currency} lines={draft.lines}
+        canGenerate={draft.status !== 'superseded' && session.can('estimate:write')}
+        canPublish={session.can('schedule:write')} reload={() => get.refetch()} />
       <EstimatePricingReview path={path} selectionKey={selectionKey} revision={draft.revision}
         editable={canEdit} onRefresh={() => get.refetch()} />
       {canEdit && (

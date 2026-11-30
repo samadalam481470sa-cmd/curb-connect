@@ -48,6 +48,8 @@ export const JOB_TASKS = {
   'estimating.assembly_published': { maxAttempts: 4 },
   'estimating.assembly_applied': { maxAttempts: 4 },
   'estimating.price_calculated': { maxAttempts: 4 },
+  'estimating.schedule_drafted': { maxAttempts: 4 },
+  'estimating.schedule_published': { maxAttempts: 4 },
   'sales.estimate_created': { maxAttempts: 4 },
   'sales.estimate_pricing_approved': { maxAttempts: 4 },
   'sales.proposal_generated': { maxAttempts: 4 },

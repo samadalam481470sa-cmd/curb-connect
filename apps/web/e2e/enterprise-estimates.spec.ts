@@ -549,3 +549,110 @@ test('previews estimate rounding and retains the reviewed price after reload', a
       });
   }
 });
+
+test('reviews mapped estimate scope and publishes its schedule from the draft', async ({
+  page,
+  baseURL,
+}) => {
+  test.skip(process.env.E2E_ENTERPRISE_DEV !== '1', 'Requires the seeded development company.');
+  test.setTimeout(80_000);
+  const origin = new URL(baseURL ?? 'http://localhost:3000').origin;
+  await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise%2Festimating');
+  if (process.env.FIELDPRO_E2E_EVIDENCE_ACTORS === '1') {
+    await chooseDevIdentity(page, 'demo-roof-owner');
+  }
+  await page.waitForURL('**/enterprise/estimating');
+  await expect(page.getByRole('navigation', { name: 'Enterprise Suite modules' })).toBeVisible();
+
+  async function api(
+    method: string,
+    path: string,
+    expected: number,
+    data?: object,
+    revision?: number,
+  ) {
+    const response = await page.request.fetch('/v1' + path, {
+      method,
+      data,
+      headers: { origin, ...(revision === undefined ? {} : { 'if-match': '"' + revision + '"' }) },
+    });
+    expect(response.status(), await response.text()).toBe(expected);
+    return response.json();
+  }
+  const suite = await api('GET', '/enterprise/status', 200);
+  if (!suite.enabled)
+    await page.getByRole('button', { name: 'Enable isolated Enterprise Suite' }).click();
+  await expect(page.getByRole('button', { name: 'Disable access', exact: true })).toBeVisible();
+  try {
+    const token = randomUUID().slice(0, 8);
+    const source = await api('POST', '/enterprise/projects', 201, {
+      name: 'Template source ' + token,
+      originalContractMinor: 200_000,
+    });
+    const target = await api('POST', '/enterprise/projects', 201, {
+      name: 'Estimate schedule ' + token,
+      originalContractMinor: 220_000,
+    });
+    const sourcePath = '/enterprise/projects/' + source.id + '/schedule';
+    await api('POST', sourcePath + '/tasks', 201, {
+      title: 'Install flooring',
+      phase: 'Finish',
+      startsOn: '2030-01-01',
+      endsOn: '2030-01-03',
+      predecessorId: null,
+      lagDays: 0,
+      progressPercent: 0,
+      clientRequestId: randomUUID(),
+    });
+    const templateName = 'Floors ' + token;
+    const template = await api('POST', sourcePath + '/templates', 201, {
+      label: templateName,
+      clientRequestId: randomUUID(),
+    });
+    const root = '/enterprise/projects/' + target.id;
+    const estimate = await api('POST', root + '/estimates', 201, {
+      title: 'Floor finish scope',
+      currency: 'USD',
+      clientRequestId: randomUUID(),
+    });
+    const priced = await api(
+      'POST',
+      root + '/estimates/' + estimate.id + '/lines',
+      201,
+      {
+        description: 'Floor boards',
+        unit: 'ea',
+        quantity: '6',
+        unitPriceMinor: 1025,
+        clientRequestId: randomUUID(),
+      },
+      1,
+    );
+    await page.goto(root + '/estimate');
+    const detail = page.getByRole('region', { name: 'Estimate detail' });
+    await detail.getByText('Schedule drafts', { exact: true }).click();
+    const form = detail.getByRole('form', { name: 'Generate estimate schedule' });
+    await form.getByRole('combobox', { name: 'Schedule template' }).selectOption(template.id);
+    await form.getByLabel('Planned start').fill('2032-07-05');
+    await form
+      .getByRole('listbox', { name: 'Install flooring estimate scope' })
+      .selectOption(priced.lines[0].id);
+    await form.getByRole('button', { name: 'Generate schedule draft' }).click();
+    const draft = detail.getByRole('region', { name: templateName + ' schedule' });
+    await expect(draft.getByText(/Awaiting schedule review/)).toBeVisible();
+    await expect(
+      draft.getByRole('row', {
+        name: /Install flooring.*2032-07-05.*2032-07-07.*Floor boards.*USD 61\.50/,
+      }),
+    ).toBeVisible();
+    expect((await api('GET', root + '/schedule', 200)).items).toHaveLength(0);
+    await draft.getByLabel('Schedule review reason').fill('Dates and flooring scope verified.');
+    await draft.getByRole('button', { name: 'Approve and publish schedule' }).click();
+    await expect(draft.getByText(/Published · Start/)).toBeVisible();
+    expect((await api('GET', root + '/schedule', 200)).items).toMatchObject([
+      { title: 'Install flooring', forecastStartOn: '2032-07-05', forecastEndOn: '2032-07-07' },
+    ]);
+  } finally {
+    if (!suite.enabled) await api('PUT', '/enterprise/status', 200, { enabled: false });
+  }
+});

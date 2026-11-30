@@ -80,6 +80,7 @@ import { createStorage, type StorageAdapter } from '../storage';
 import { notifyProjectEstimateDraft } from '../modules/enterprise/projectEstimateNotifications';
 import { notifyAssemblyEvent, ProjectAssemblyEvent } from '../modules/enterprise/estimateAssemblyNotifications';
 import { EstimatePricingSavedEvent, notifyEstimatePricingSaved } from '../modules/enterprise/estimatePricingNotification';
+import { EstimateScheduleEvent, notifyEstimateSchedule } from '../modules/enterprise/estimateScheduleNotifications';
 import { JOB_TASKS, type JobTask } from './outbox';
 import { outreachTasks } from './outreach';
 import { permitSourcesTasks } from './permitSources';
@@ -683,6 +684,15 @@ function notifyEstimateAssembly(kind: 'published' | 'applied'): Handler {
   };
 }
 
+function notifyEstimateScheduleChange(phase: 'drafted' | 'published'): Handler {
+  return async (payload, deps) => {
+    const event = EstimateScheduleEvent.parse(payload);
+    await inOrg(deps, payload.orgId, (tx) =>
+      notifyEstimateSchedule(tx, payload.orgId, payload.eventId, event, phase),
+    );
+  };
+}
+
 const notifySalesEstimate: Handler = async (payload, deps) => {
   const scope = z.object({ opportunityId: z.uuid(), estimateId: z.uuid() }).parse(payload);
   await inOrg(deps, payload.orgId, (tx) =>
@@ -1168,6 +1178,8 @@ const HANDLERS: Record<JobTask, Handler> = {
       notifyEstimatePricingSaved(tx, payload.orgId, payload.eventId, event),
     );
   },
+  'estimating.schedule_drafted': notifyEstimateScheduleChange('drafted'),
+  'estimating.schedule_published': notifyEstimateScheduleChange('published'),
   'sales.estimate_created': notifySalesEstimate,
   'sales.estimate_pricing_approved': notifyApprovedSalesEstimate,
   'sales.proposal_generated': notifyGeneratedSalesProposal,
