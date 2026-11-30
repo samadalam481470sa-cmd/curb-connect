@@ -56,6 +56,7 @@ export * from './reports';
 export * from './integrations';
 export * from './assignments';
 export * from './assistant';
+export * from './aiSearch';
 export * from './enterpriseBlueprint';
 export * from './enterpriseControlAddendum';
 export * from './enterpriseControlCompliance';

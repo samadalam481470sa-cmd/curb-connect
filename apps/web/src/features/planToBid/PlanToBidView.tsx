@@ -93,7 +93,9 @@ function PlanToBidContent() {
   const [takeoffDone, setTakeoffDone] = useState(false);
   const [livePrice, setLivePrice] = useState<Record<string, { busy: boolean; note: string | null; offer: { price: number; seller: string; link: string | null } | null }>>({});
   const [exportNote, setExportNote] = useState<string | null>(null);
-  const [noteText, setNoteText] = useState('');
+  const [scopeNotes, setScopeNotes] = useState('');
+  const [assumptions, setAssumptions] = useState('');
+  const [exclusions, setExclusions] = useState('');
   const [rateForm, setRateForm] = useState<{ trade: PlanToBidTrade; label: string; dollars: string; note: string }>({
     trade: 'framing',
     label: '',
@@ -184,7 +186,9 @@ function PlanToBidContent() {
           approved: l.approved,
         })),
         tradeCosts: costs,
-        notes: noteText.trim() ? [noteText.trim()] : [],
+        scopeNotes,
+        assumptions,
+        exclusions,
       };
       return endpoints.planToBidBidPackage(input);
     },
@@ -303,7 +307,8 @@ function PlanToBidContent() {
 
   return (
     <div className="cc-stack" style={{ gap: '1rem' }}>
-      <PageHeader title="Plan to Bid" />
+      <PageHeader title="Plan to Bid" description="Upload plans, review quantities and pricing, and export a draft takeoff, estimate, scope of work, and assumptions." />
+      <p><a href="/ai-search">Open AI Search for estimating questions and calculations</a></p>
       <p className="web-muted web-small">
         Upload a construction plan and Field Pro reads the drawings and specs into a takeoff, estimate and bid package,
         organized by trade in build sequence. Review and approve every line before anything is priced into a total — the
@@ -746,8 +751,16 @@ function PlanToBidContent() {
               <input className="cc-input" value={orgName} maxLength={160} onChange={(e) => setOrgName(e.target.value)} placeholder="Your company name" />
             </label>
             <label className="cc-field">
-              Notes, exclusions & assumptions
-              <input className="cc-input" value={noteText} maxLength={300} onChange={(e) => setNoteText(e.target.value)} placeholder="e.g. Excludes permits and utility connection fees." />
+              Scope notes
+              <textarea className="cc-input" value={scopeNotes} maxLength={2000} onChange={(e) => setScopeNotes(e.target.value)} placeholder="Describe what the approved takeoff covers." />
+            </label>
+            <label className="cc-field">
+              Assumptions
+              <textarea className="cc-input" value={assumptions} maxLength={2000} onChange={(e) => setAssumptions(e.target.value)} placeholder="Example: Pricing assumes normal site access." />
+            </label>
+            <label className="cc-field">
+              Exclusions
+              <textarea className="cc-input" value={exclusions} maxLength={2000} onChange={(e) => setExclusions(e.target.value)} placeholder="Example: Permit and utility connection fees." />
             </label>
             <button
               className="cc-btn"

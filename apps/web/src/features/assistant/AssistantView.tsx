@@ -108,6 +108,7 @@ function AssistantContent() {
         title="Ask Field Pro"
         description="Ask about jobs, trades, building a home, or where to find things. AI can be wrong, so check prices, codes and anything about safety."
       />
+      <p><a href="/ai-search">Open AI Search for questions and calculations</a></p>
       <div className="web-section">
         <div
           role="radiogroup"

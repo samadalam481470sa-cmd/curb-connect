@@ -4,6 +4,8 @@
 // (Phase F item 28: the assistant is embedded inside tools and falls back to help, never to a
 // made-up answer).
 import {
+  AiSearchRequestSchema,
+  AiSearchResponseSchema,
   AssistantAskRequestSchema,
   AssistantAskResponseSchema,
   AssistantHelpResponseSchema,
@@ -26,9 +28,36 @@ import {
   pickBusinessTools,
   runBusinessTools,
 } from './businessTools';
+import { runAiSearch } from './aiSearch';
 import { searchHelp } from './help';
 
 const assistantModule: FastifyPluginAsyncZod = async (app) => {
+  app.post(
+    '/assistant/ai-search',
+    {
+      bodyLimit: 768 * 1024,
+      config: { permission: 'search:read', rateLimit: { max: 12, timeWindow: '1 minute' } },
+      schema: {
+        tags: ['assistant'],
+        summary: 'Ask an open model questions and calculate from pasted data',
+        body: AiSearchRequestSchema,
+        response: { 200: AiSearchResponseSchema },
+      },
+    },
+    async (request) => {
+      requireOrg(request);
+      const { homeAi, openModel } = request.server.config;
+      try {
+        return await runAiSearch([homeAi, openModel], request.body);
+      } catch (error) {
+        if (error instanceof AssistantUnavailable) {
+          throw problem('dependency_unavailable', 'AI Search is unavailable. Try again when the model is online.', { retryable: true });
+        }
+        throw error;
+      }
+    },
+  );
+
   app.post(
     '/assistant/ask',
     {

@@ -389,6 +389,9 @@ export interface BidPackageSnapshot {
   totalCents: number | null;
   unpricedLines: number;
   approvedLines: number;
+  scopeNotes?: string;
+  assumptions?: string;
+  exclusions?: string;
   notes: string[];
 }
 

@@ -1116,6 +1116,15 @@ export const DETAIL_ROUTES = [
     requirementIds: ['PLT-016'],
   },
   {
+    id: 'aiSearch',
+    path: '/ai-search',
+    label: 'AI Search',
+    permission: 'search:read',
+    analyticsEvent: 'ai_search_viewed',
+    nav: 'hidden',
+    requirementIds: ['PLT-016'],
+  },
+  {
     id: 'assistant',
     path: '/ask',
     label: 'Ask Field Pro',

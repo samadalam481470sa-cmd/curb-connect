@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { Document, Text } from '@react-pdf/renderer';
 import { formatDate, formatMoney } from '../format';
 import { Banner, Bullets, DocPage, KeyValue, Table, s } from '../layout';
@@ -36,7 +37,20 @@ export function BidPackageDocument({ snapshot }: { snapshot: BidPackageSnapshot 
           no price is not included in any total.
         </Banner>
 
-        <Text style={s.h2}>Approved lines by trade</Text>
+        <Text style={s.h2}>Scope of work</Text>
+        {snapshot.scopeNotes && <Text>{snapshot.scopeNotes}</Text>}
+        {[...new Set(approved.map((line) => line.tradeLabel))].map((trade) => (
+          <Fragment key={trade}>
+            <Text>{trade}</Text>
+            <Bullets items={approved.filter((line) => line.tradeLabel === trade).map((line) => line.label)} />
+          </Fragment>
+        ))}
+        {snapshot.exclusions && <>
+          <Text style={s.h2}>Exclusions</Text>
+          <Text>{snapshot.exclusions}</Text>
+        </>}
+
+        <Text style={s.h2}>Itemized takeoff and estimate</Text>
         <Table
           columns={[
             { header: 'Trade', width: '20%', cell: (r) => r.tradeLabel },
@@ -85,6 +99,13 @@ export function BidPackageDocument({ snapshot }: { snapshot: BidPackageSnapshot 
           </Text>
         ) : null}
 
+        <Text style={s.h2}>Assumptions</Text>
+        <Bullets items={[
+          'Quantities and costs apply only to the reviewed plan scope shown above.',
+          'Verify dimensions, field conditions, and pricing before submitting the bid.',
+          ...(snapshot.unpricedLines > 0 ? ['Items without a confirmed quantity or unit price are omitted from the total.'] : []),
+        ]} />
+        {snapshot.assumptions && <Text>{snapshot.assumptions}</Text>}
         {snapshot.notes.length > 0 ? (
           <>
             <Text style={s.h2}>Notes, exclusions & assumptions</Text>

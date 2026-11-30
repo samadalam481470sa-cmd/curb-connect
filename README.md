@@ -33,6 +33,23 @@ Security is documented and checkable: **[docs/security.md](docs/security.md)** c
 handling (payment keys are never committed; `npm run security:secrets` enforces it in CI), brute
 force, SQL injection, cross-site and supply-chain defenses, and the limits that remain.
 
+## Plan estimates and AI Search
+
+Open **Plan to Bid** in the contractor app to upload a plan, review the takeoff and prices,
+and export one draft PDF with the itemized estimate, scope of work, assumptions, and exclusions.
+Scope items come from the approved takeoff. Confirm quantities and prices before submitting a bid.
+
+**AI Search** is available from Plan to Bid, Search, and Ask Field Pro. It accepts questions and
+pasted text, keeps recent conversation context while the page is open, and shows the calculations
+performed by its decimal calculator. The model sees the submitted text and recent conversation.
+It has no live web or company-record access in this section.
+
+For a local Ollama Qwen deployment, run `ollama pull qwen3:8b` on your model host and point the
+API's existing `HOME_AI_BASE_URL` at its OpenAI-compatible endpoint (for example
+`http://localhost:11434/v1` when the API and Ollama share a host). Set `HOME_AI_MODEL=qwen3:8b`.
+These settings apply to features using the home model. Keep a vision model configured as the
+backup for plan image analysis if needed. Direct arithmetic in AI Search works without a model.
+
 ## Technology stack
 
 Field Pro is built as a full-stack, modular contractor platform. The repository uses **TypeScript, JavaScript, Python, HTML, CSS, and SQL**.

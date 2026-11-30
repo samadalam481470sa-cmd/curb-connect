@@ -39,7 +39,10 @@ const fixture: BidPackageSnapshot = {
   totalCents: null,
   unpricedLines: 1,
   approvedLines: 2,
-  notes: ['Excludes permits and utility connection fees.'],
+  scopeNotes: 'Pour the slab after excavation.',
+  assumptions: 'Use the reviewed foundation dimensions.',
+  exclusions: 'Utility connections.',
+  notes: ['Legacy bid note.'],
 };
 
 describe('plan-to-bid draft bid package PDF', () => {
@@ -47,6 +50,11 @@ describe('plan-to-bid draft bid package PDF', () => {
     const text = collectText(documentFor(fixture));
     expect(text).toContain('Bid package — DRAFT');
     expect(text).toContain('Maple St Residence');
+    expect(text).toContain('Scope of work');
+    expect(text).toContain('Pour the slab after excavation.');
+    expect(text).toContain('Use the reviewed foundation dimensions.');
+    expect(text).toContain('Utility connections.');
+    expect(text).toContain('Legacy bid note.');
     expect(text).toContain('DRAFT — review-ready, not a sent proposal');
     expect(text).toContain('Slab on grade (measured footprint)');
     expect(text).toContain('Price missing');

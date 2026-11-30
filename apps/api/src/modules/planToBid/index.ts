@@ -310,7 +310,7 @@ const planToBidModule: FastifyPluginAsyncZod = async (app) => {
     },
     async (request) => {
       requireOrg(request);
-      const { projectName, organizationName, lines, tradeCosts, notes } = request.body;
+      const { projectName, organizationName, lines, tradeCosts, notes, scopeNotes, assumptions, exclusions } = request.body;
       const totals = bidTotals(lines, tradeCosts);
       const now = new Date();
       const documentId = `BID-${now.toISOString().slice(0, 10)}-${String(Math.floor(Math.random() * 9000) + 1000)}`;
@@ -351,6 +351,9 @@ const planToBidModule: FastifyPluginAsyncZod = async (app) => {
         unpricedLines: totals.unpriced,
         approvedLines: totals.approved,
         notes: notes ?? [],
+        ...(scopeNotes && { scopeNotes }),
+        ...(assumptions && { assumptions }),
+        ...(exclusions && { exclusions }),
       };
       const rendered = await renderToBuffer(snapshot);
       return {

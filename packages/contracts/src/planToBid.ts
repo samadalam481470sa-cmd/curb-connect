@@ -159,6 +159,9 @@ export const PlanToBidBidPackageRequestSchema = z.object({
   organizationName: z.string().trim().min(1).max(160),
   lines: z.array(PlanToBidBidLineSchema).min(1).max(500),
   tradeCosts: z.array(PlanToBidTradeCostSchema).max(14),
+  scopeNotes: z.string().trim().max(2000).optional(),
+  assumptions: z.string().trim().max(2000).optional(),
+  exclusions: z.string().trim().max(2000).optional(),
   /** Free-text notes printed on the package (exclusions, assumptions). */
   notes: z.array(z.string().max(300)).max(20).optional(),
 });
