@@ -38,14 +38,20 @@ interface OrgTable {
   table_name: string;
 }
 
-/** Tables with an org_id column, in the schemas the app owns tenant data in. */
+/**
+ * Base tables with an org_id column, in the schemas the app owns tenant data in. Views are left
+ * out: they hold no rows of their own and cannot be deleted from.
+ */
 async function tenantTables(tx: Tx): Promise<OrgTable[]> {
   const rows = (await tx.execute(sql`
-    select table_schema, table_name from information_schema.columns
-    where table_schema in ('public', 'enterprise_suite')
-      and column_name = 'org_id'
-    group by table_schema, table_name
-    order by table_schema, table_name
+    select c.table_schema, c.table_name from information_schema.columns c
+    join information_schema.tables t
+      on t.table_schema = c.table_schema and t.table_name = c.table_name
+    where c.table_schema in ('public', 'enterprise_suite')
+      and c.column_name = 'org_id'
+      and t.table_type = 'BASE TABLE'
+    group by c.table_schema, c.table_name
+    order by c.table_schema, c.table_name
   `)) as unknown as OrgTable[];
   return rows;
 }
@@ -90,16 +96,17 @@ async function deleteTenantRows(tx: Tx, tables: OrgTable[], orgId: string): Prom
     if (before === 0) return;
     for (const table of deletable) {
       if (failed.has(table.table_name)) continue;
+      // A nested transaction is a savepoint. It must be one: postgres.js remembers the first
+      // failed query of a transaction and rethrows it at commit even when the caller caught it,
+      // so a raw SAVEPOINT / ROLLBACK TO pair still fails the whole account deletion.
       try {
-        await tx.execute(sql`SAVEPOINT account_delete_table`);
-        await tx.execute(sql`
-          delete from ${sql.identifier('public')}.${sql.identifier(table.table_name)}
-          where org_id = ${orgId}
-        `);
-        await tx.execute(sql`RELEASE SAVEPOINT account_delete_table`);
+        await tx.transaction(async (sp) => {
+          await sp.execute(sql`
+            delete from ${sql.identifier('public')}.${sql.identifier(table.table_name)}
+            where org_id = ${orgId}
+          `);
+        });
       } catch {
-        await tx.execute(sql`ROLLBACK TO SAVEPOINT account_delete_table`);
-        await tx.execute(sql`RELEASE SAVEPOINT account_delete_table`);
         failed.add(table.table_name);
       }
     }
@@ -111,13 +118,16 @@ async function deleteTenantRows(tx: Tx, tables: OrgTable[], orgId: string): Prom
 /** Queued worker jobs for a closed workspace carry its data in their payload; drop them. */
 async function deleteWorkerJobs(tx: Tx, orgId: string): Promise<void> {
   try {
-    const rows = (await tx.execute(sql`
-      select has_table_privilege('graphile_worker._private_jobs', 'DELETE') as allowed
-    `)) as unknown as { allowed: boolean }[];
-    if (!rows[0]?.allowed) return;
-    await tx.execute(sql`
-      delete from graphile_worker._private_jobs where payload ->> 'orgId' = ${orgId}
-    `);
+    // Savepoint for the same reason as deleteTenantRows: a caught failure must not fail the commit.
+    await tx.transaction(async (sp) => {
+      const rows = (await sp.execute(sql`
+        select has_table_privilege('graphile_worker._private_jobs', 'DELETE') as allowed
+      `)) as unknown as { allowed: boolean }[];
+      if (!rows[0]?.allowed) return;
+      await sp.execute(sql`
+        delete from graphile_worker._private_jobs where payload ->> 'orgId' = ${orgId}
+      `);
+    });
   } catch {
     // Job cleanup is best-effort: a leftover job fails harmlessly once its workspace is closed.
   }
@@ -157,8 +167,22 @@ export async function deleteAccountForUser(tx: Tx, userId: string): Promise<Dele
   const organizationsClosed: { id: string; displayName: string }[] = [];
   const membershipsRemoved: { id: string; displayName: string }[] = [];
   const closeOrgIds: string[] = [];
+  // Everyone's memberships in those workspaces, not only the person's own: the guard and the
+  // close-or-leave choice depend on who else is in each workspace.
+  const orgMembers =
+    orgIds.length > 0
+      ? await tx
+          .select({
+            membershipId: memberships.id,
+            orgId: memberships.orgId,
+            role: memberships.role,
+            status: memberships.status,
+          })
+          .from(memberships)
+          .where(inArray(memberships.orgId, orgIds))
+      : [];
   for (const orgId of orgIds) {
-    const members = memberRows.filter((m) => m.orgId === orgId && m.status !== 'revoked');
+    const members = orgMembers.filter((m) => m.orgId === orgId && m.status !== 'revoked');
     const myRow = memberRows.find((m) => m.orgId === orgId);
     const activeMembers = members.filter((m) => m.status === 'active');
     const activeOwners = activeMembers.filter((m) => m.role === 'owner');
