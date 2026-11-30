@@ -16,6 +16,9 @@
 4. **[2026-11-22] New primary nav routes are listed in two tests**
    Do instead: update packages/contracts/src/rbac.test.ts and apps/web/src/lib/navigation.test.ts with the new label and id.
 
+5. **[2026-11-30] App is moving from Render to Vercel (projects curb-connect-web/-api/-mailer/-swath)**
+   Do instead: Vercel deploys each push to main by itself; Hobby builds one at a time, so wait. Never set a `memory` key in vercel.json (ignored), and keep `functions` non-empty.
+
 ## Shell & Command Reliability
 1. **[2026-11-22] `prettier --write` on a whole folder reformats unrelated files**
    Do instead: run prettier only on the files you changed; `git checkout --` anything else it touched.
