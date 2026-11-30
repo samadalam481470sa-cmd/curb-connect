@@ -39,6 +39,7 @@ test('creates an account with a username and password, then signs back in', asyn
   await page.getByLabel(/^Email/).fill(`e2e-${id}@example.test`);
   await page.getByLabel(/^Password/).fill('curbs-and-roofs-2026');
   await page.getByLabel(/^Confirm password/).fill('curbs-and-roofs-2026');
+  await page.getByLabel('I confirm I am 18 or older').check();
   const created = page.waitForResponse((r) => r.url().includes('/v1/auth/password/sign-up'));
   await page.getByRole('button', { name: 'Create account' }).click();
   expect((await created).status()).toBe(200);
