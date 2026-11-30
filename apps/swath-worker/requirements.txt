@@ -1,4 +1,6 @@
 eccodes>=2.40
+# ecCodes C library as a wheel (eccodes finds it through ECCODES_HOME on Vercel).
+eccodeslib
 shapely>=2.0
 psycopg[binary]>=3.2
 # Vercel function only (api/index.py): verifies the GitHub Actions timer token.
