@@ -479,3 +479,73 @@ test('publishes a flooring assembly and records its waste-adjusted lines in a dr
       });
   }
 });
+
+test('previews estimate rounding and retains the reviewed price after reload', async ({
+  page,
+  baseURL,
+}) => {
+  test.skip(process.env.E2E_ENTERPRISE_DEV !== '1', 'Requires the seeded development company.');
+  test.setTimeout(80_000);
+  const origin = new URL(baseURL ?? 'http://localhost:3000').origin;
+  await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise%2Festimating');
+  if (process.env.FIELDPRO_E2E_EVIDENCE_ACTORS === '1') {
+    await chooseDevIdentity(page, 'demo-roof-owner');
+  }
+  await page.waitForURL('**/enterprise/estimating');
+  await expect(page.getByRole('navigation', { name: 'Enterprise Suite modules' })).toBeVisible();
+  const status = await page.request.get('/v1/enterprise/status');
+  expect(status.status()).toBe(200);
+  const wasEnabled = (await status.json()).enabled === true;
+  if (!wasEnabled) {
+    await page.getByRole('button', { name: 'Enable isolated Enterprise Suite' }).click();
+  }
+  await expect(page.getByRole('button', { name: 'Disable access', exact: true })).toBeVisible();
+  try {
+    const projectResponse = await page.request.post('/v1/enterprise/projects', {
+      headers: { origin },
+      data: { name: 'Pricing project ' + randomUUID(), originalContractMinor: 100_000 },
+    });
+    expect(projectResponse.status(), await projectResponse.text()).toBe(201);
+    const project = await projectResponse.json();
+    await page.goto('/enterprise/projects/' + project.id + '/estimate');
+    const workspace = page.getByRole('region', { name: 'Commercial estimates' });
+    await workspace.getByLabel('Estimate title').fill('Floor finish price');
+    await workspace.getByRole('button', { name: 'Create blank draft' }).click();
+
+    const estimate = workspace.getByRole('region', { name: 'Estimate detail' });
+    await estimate.getByLabel('Line description').fill('Floor panel');
+    await estimate.getByRole('combobox', { name: 'Measurement unit' }).selectOption('ea');
+    await estimate.getByLabel('Manual quantity (optional)').fill('2.5');
+    await estimate.getByLabel('Unit price (USD, optional)').fill('1.01');
+    await estimate.getByRole('button', { name: 'Add estimate line' }).click();
+    await expect(estimate.getByRole('row', { name: /Floor panel.*USD 2\.53/ })).toBeVisible();
+
+    await estimate.getByText('Estimate pricing calculation', { exact: true }).click();
+    const form = estimate.getByRole('form', { name: 'Preview estimate pricing' });
+    await form.getByLabel('Overhead percent').fill('10');
+    await form.getByRole('combobox', { name: 'Pricing method' }).selectOption('markup');
+    await form.getByLabel('Markup percent').fill('20');
+    await form.getByRole('combobox', { name: 'Tax treatment' }).selectOption('whole_subtotal');
+    await form.getByLabel('Tax percent').fill('7.5');
+    await form.getByLabel('Tax rule reference').fill('Test rule 17');
+    await form.getByRole('button', { name: 'Preview pricing calculation' }).click();
+    const preview = estimate.getByRole('region', { name: 'Estimate pricing preview' });
+    await expect(preview.getByText('USD 3.59', { exact: true })).toBeVisible();
+    await expect(preview.getByText(/Floor panel · 252.5 to 253 minor units/)).toBeVisible();
+    await expect(preview.getByRole('row', { name: /Floor panel.*added.*USD 2\.53/ })).toBeVisible();
+    await preview.getByRole('button', { name: 'Save reviewed calculation' }).click();
+    await expect(estimate.getByText('Pricing calculation saved.')).toBeVisible();
+    await page.reload();
+    await estimate.getByText('Estimate pricing calculation', { exact: true }).click();
+    const saved = estimate.getByRole('region', { name: 'Saved estimate calculation' });
+    await expect(saved.getByText('USD 3.59', { exact: true })).toBeVisible();
+    await saved.getByText('Saved rounding details', { exact: true }).click();
+    await expect(saved.getByText(/Floor panel · 252.5 to 253 minor units/)).toBeVisible();
+  } finally {
+    if (!wasEnabled)
+      await page.request.put('/v1/enterprise/status', {
+        headers: { origin },
+        data: { enabled: false },
+      });
+  }
+});

@@ -62,6 +62,7 @@ afterEach(async () => {
       await sql`delete from enterprise_suite.project_estimate_lines where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.project_estimate_assembly_applications where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.estimate_assembly_revisions where org_id = any(${orgIds}::uuid[])`;
+      await sql`delete from enterprise_suite.project_estimate_pricing_calculations where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.project_estimate_revisions where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.project_estimates where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.takeoff_measurement_reviews where org_id = any(${orgIds}::uuid[])`;
@@ -3565,6 +3566,133 @@ describe('Enterprise estimate assembly revisions', () => {
       { title: 'Estimate assembly published' },
       { title: 'Estimate assembly published' },
     ]);
+  });
+});
+
+describe('Enterprise estimate recalculation', () => {
+  it('rounds each calculation stage deterministically and saves a reviewed estimate once', async () => {
+    const company = await createCompany(ctx, { roles: ['estimator', 'reviewer'] });
+    const outsider = await createCompany(ctx);
+    const projectId = await project(company, 'Pricing project');
+    await project(outsider, 'Unrelated pricing project');
+    const estimator = company.as('estimator');
+    const reviewer = company.as('reviewer');
+    const root = projectRoute + '/' + projectId + '/estimates';
+    const post = (path: string, body: object, as = estimator, revision?: number) =>
+      call(ctx, 'POST', path, {
+        as, body, ...(revision === undefined ? {} : { headers: { 'if-match': '"' + revision + '"' } }),
+      });
+
+    const created = await post(root, {
+      title: 'Finish pricing', currency: 'USD', clientRequestId: randomUUID(),
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const estimate = root + '/' + created.json().id;
+    const path = estimate + '/recalculation';
+    const policy = {
+      overheadPercent: '10',
+      pricingMode: { kind: 'markup', percent: '20.0000' },
+      tax: { kind: 'whole_subtotal', percent: '7.50', ruleReference: 'Fixture rule 17' },
+    };
+    const preview = (body: object, revision: number, as = estimator) =>
+      post(path + '/preview', body, as, revision);
+    expect((await preview(policy, 1)).statusCode).toBe(400);
+    expect((await preview(policy, 1, reviewer)).statusCode).toBe(403);
+    expect((await preview(policy, 1, outsider.owner)).statusCode).toBe(404);
+    const panel = await post(estimate + '/lines', {
+      description: 'Panel material', unit: 'ea', quantity: '2.5', unitPriceMinor: 101,
+      clientRequestId: randomUUID(),
+    }, estimator, 1);
+    expect(panel.statusCode, panel.body).toBe(201);
+    const hardware = await post(estimate + '/lines', {
+      description: 'Fastener pack', unit: 'ea', quantity: '1', clientRequestId: randomUUID(),
+    }, estimator, 2);
+    expect(hardware.statusCode, hardware.body).toBe(201);
+    const hardwareId = hardware.json().lines[1].id;
+    const missingRate = await preview(policy, 3);
+    expect(missingRate.statusCode, missingRate.body).toBe(400);
+    expect(missingRate.json().detail).toContain('Fastener pack');
+
+    function edit(quantity: string, revision: number) {
+      return call(ctx, 'PATCH', estimate + '/lines/' + hardwareId, {
+        as: estimator, headers: { 'if-match': '"' + revision + '"' },
+        body: {
+          description: 'Fastener pack', unit: 'ea', quantity, unitPriceMinor: 299,
+          reason: 'Confirmed quantity and current material cost.', clientRequestId: randomUUID(),
+        },
+      });
+    }
+    const updated = await edit('1', 3);
+    expect(updated.statusCode, updated.body).toBe(200);
+    expect((await preview({ ...policy, tax: { kind: 'tiered_by_region' } }, 4)).statusCode).toBe(400);
+    expect((await preview(policy, 3)).statusCode).toBe(412);
+    const first = await preview(policy, 4);
+    expect(first.statusCode, first.body).toBe(200);
+    const exact = first.json();
+    expect(exact).toMatchObject({
+      estimateVersion: 4,
+      calculation: {
+        currency: 'USD',
+        totals: {
+          directMinor: '552', overheadMinor: '55', costBasisMinor: '607',
+          markupMinor: '121', subtotalMinor: '728', taxMinor: '55', totalMinor: '783',
+          grossMarginPercent: '16.6209',
+        },
+        rounding: [
+          { operation: 'line_extension', exactMinor: '252.5', roundedMinor: '253' },
+          { operation: 'overhead', exactMinor: '55.2', roundedMinor: '55' },
+          { operation: 'sell_subtotal', exactMinor: '728.4', roundedMinor: '728' },
+          { operation: 'tax', exactMinor: '54.6', roundedMinor: '55' },
+        ],
+      },
+      changes: [{ change: 'added' }, { change: 'added' }],
+    });
+    expect((await preview({ ...policy, overheadPercent: '10.00' }, 4)).json()).toEqual(exact);
+    const input = { ...policy, fingerprint: exact.calculation.fingerprint, clientRequestId: randomUUID() };
+    expect((await post(path, { ...input, fingerprint: '0'.repeat(64) }, estimator, 4)).statusCode).toBe(412);
+    const receipts = await Promise.all([post(path, input, estimator, 4), post(path, input, estimator, 4)]);
+    expect(receipts.map(({ statusCode }) => statusCode).sort(), receipts.map(({ body }) => body).join('\n')).toEqual([200, 201]);
+    expect(receipts[0]!.json()).toEqual(receipts[1]!.json());
+    const saved = receipts[0]!.json();
+    expect(saved.calculation).toEqual(exact.calculation);
+    const again = await preview(policy, 5);
+    expect(again.json()).toMatchObject({ calculation: exact.calculation, changes: [] });
+    const changed = await edit('2', 5);
+    expect(changed.statusCode, changed.body).toBe(200);
+    const next = await preview(policy, 6);
+    expect(next.statusCode, next.body).toBe(200);
+    expect(next.json().changes).toMatchObject([
+      { lineId: hardwareId, change: 'edited', before: { extensionMinor: '299' }, after: { extensionMinor: '598' } },
+    ]);
+    expect((await post(path, { ...input, clientRequestId: randomUUID() }, estimator, 6)).statusCode).toBe(412);
+    const reopened = await call(ctx, 'GET', path, { as: reviewer });
+    expect(reopened.statusCode, reopened.body).toBe(200);
+    expect(reopened.json()).toEqual({ estimateVersion: 6, current: saved });
+    const rows = await ctx.owner.client`
+      select saved_estimate_version from enterprise_suite.project_estimate_pricing_calculations
+      where org_id = ${company.orgId}
+    `;
+    expect(rows).toEqual([{ saved_estimate_version: 5 }]);
+    const tasks = buildTaskList({
+      platformDb: ctx.platformDb.db, mail: ctx.mail, mailer: createMailerClient(null), config: ctx.config,
+    });
+    await runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      taskList: { 'estimating.price_calculated': tasks['estimating.price_calculated']! },
+      noHandleSignals: true,
+      logger: new Logger(() => () => {}),
+    });
+    const events = await ctx.owner.client`
+      select status from public.domain_events where org_id = ${company.orgId}
+        and event_type = 'estimating.price_calculated'
+    `;
+    expect(events).toEqual([{ status: 'dispatched' }]);
+    const receiptsInApp = await ctx.owner.client`
+      select title from public.notifications where org_id = ${company.orgId}
+        and dedupe_key = ${'estimating.price_calculated:' + saved.id + ':in_app'}
+    `;
+    expect(receiptsInApp).toEqual([{ title: 'Estimate pricing calculation saved' }]);
+
   });
 });
 

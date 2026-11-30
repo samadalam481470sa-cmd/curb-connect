@@ -79,6 +79,7 @@ import { MailerError, type MailerClient } from '../services/mailer-client';
 import { createStorage, type StorageAdapter } from '../storage';
 import { notifyProjectEstimateDraft } from '../modules/enterprise/projectEstimateNotifications';
 import { notifyAssemblyEvent, ProjectAssemblyEvent } from '../modules/enterprise/estimateAssemblyNotifications';
+import { EstimatePricingSavedEvent, notifyEstimatePricingSaved } from '../modules/enterprise/estimatePricingNotification';
 import { JOB_TASKS, type JobTask } from './outbox';
 import { outreachTasks } from './outreach';
 import { permitSourcesTasks } from './permitSources';
@@ -1161,6 +1162,12 @@ const HANDLERS: Record<JobTask, Handler> = {
   },
   'estimating.assembly_published': notifyEstimateAssembly('published'),
   'estimating.assembly_applied': notifyEstimateAssembly('applied'),
+  'estimating.price_calculated': async (payload, deps) => {
+    const event = EstimatePricingSavedEvent.parse(payload);
+    await inOrg(deps, payload.orgId, (tx) =>
+      notifyEstimatePricingSaved(tx, payload.orgId, payload.eventId, event),
+    );
+  },
   'sales.estimate_created': notifySalesEstimate,
   'sales.estimate_pricing_approved': notifyApprovedSalesEstimate,
   'sales.proposal_generated': notifyGeneratedSalesProposal,

@@ -20,6 +20,7 @@ import { z } from 'zod';
 import { errorHint, isApiError } from '../../lib/api';
 import { orgKey, useApi, useSession } from '../../lib/session';
 import { EstimateTakeoffImport } from './EstimateTakeoffImport';
+import { EstimatePricingReview } from './EstimatePricingReview';
 import { EstimateAssemblyPicker } from './EstimateAssemblyPicker';
 import { EstimateRevisionComparison } from './EstimateRevisionComparison';
 import {
@@ -454,6 +455,8 @@ function EstimateDetail({
       {draft.pricingSnapshot && <EstimatePricingSources snapshot={draft.pricingSnapshot} />}
       {draft.approvalReason && <p>Approval reason · {draft.approvalReason}</p>}
       {draft.revisionReason && <p>Revision reason · {draft.revisionReason}</p>}
+      <EstimatePricingReview path={path} selectionKey={selectionKey} revision={draft.revision}
+        editable={canEdit} onRefresh={() => get.refetch()} />
       {canEdit && (
         <EstimateAssemblyPicker
           path={path}
