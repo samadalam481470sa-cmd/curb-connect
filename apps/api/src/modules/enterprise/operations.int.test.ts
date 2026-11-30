@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Logger, runOnce } from 'graphile-worker';
+import sharp from 'sharp';
 import { sha256Hex } from '@fieldline/pdf';
 import { withPlanDocument } from '../../services/plan-pdf';
 import { pdfFromContent, pdfFromPages } from '../../../test/fixtures/plan-pdf';
@@ -58,6 +59,8 @@ afterEach(async () => {
       await sql`delete from enterprise_suite.schedule_templates where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.schedule_baselines where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.schedule_tasks where org_id = any(${orgIds}::uuid[])`;
+      await sql`delete from enterprise_suite.takeoff_raster_source_requests where org_id = any(${orgIds}::uuid[])`;
+      await sql`delete from enterprise_suite.takeoff_raster_sources where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.document_reviews where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.takeoff_markup_exports where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.takeoff_comparison_notes where org_id = any(${orgIds}::uuid[])`;
@@ -4825,6 +4828,109 @@ describe('Enterprise project estimate budget baseline conversion', () => {
       });
       await delivery.close();
     }
+  });
+});
+
+describe('Enterprise takeoff raster plan sources', () => {
+  it('scans, deduplicates and converts one scoped raster source into a measurable Vault sheet', async () => {
+    const company = await createCompany(ctx, { roles: ['estimator', 'reviewer'] });
+    const outsider = await createCompany(ctx);
+    await project(outsider, 'Outside company raster source');
+    const projectId = await project(company, 'Raster takeoff project');
+    const estimator = company.as('estimator');
+    const reviewer = company.as('reviewer');
+    const root = projectRoute + '/' + projectId;
+    const path = root + '/takeoff/image-sources';
+    const post = (url: string, body: object, as = estimator, expected?: number) => call(ctx, 'POST', url, {
+      as, body, ...(expected === undefined ? {} : { headers: { 'if-match': '"' + expected + '"' } }),
+    });
+    const list = async () => (await call(ctx, 'GET', path, { as: estimator })).json().items;
+    const image = await sharp({ create: { width: 480, height: 320, channels: 3, background: '#e7e5e4' } }).png().toBuffer();
+    const input = { title: 'Fixture raster plan', filename: 'field plan.png', contentBase64: image.toString('base64'), clientRequestId: randomUUID() };
+    expect((await post(path, input, outsider.owner)).statusCode).toBe(404);
+    expect((await post(path, input, reviewer)).statusCode).toBe(403);
+    const pdf = pdfFromPages([{ width: 300, height: 300 }]);
+    expect((await post(path, { ...input, contentBase64: Buffer.from(pdf).toString('base64') })).statusCode).toBe(415);
+    const first = await Promise.all([post(path, input), post(path, input)]);
+    expect(first.map(({ statusCode }) => statusCode).sort(), first.map(({ body }) => body).join('\n')).toEqual([200, 201]);
+    const source = first[0]!.json();
+    expect(first[1]!.json()).toEqual(source);
+    expect(source).toMatchObject({ state: 'queued', revision: 1, filename: 'field_plan.png', documentVersionId: null });
+    const duplicate = { ...input, title: 'Same image elsewhere on the plan', clientRequestId: randomUUID() };
+    expect((await post(path, duplicate)).json()).toEqual(source);
+    expect((await post(path, { ...duplicate, title: 'Changed upload request' })).statusCode).toBe(409);
+    const initialVault = await call(ctx, 'GET', root + '/takeoff/sources', { as: estimator });
+    expect(initialVault.json().items).toEqual([]);
+    const runWorker = async (scanner: { name: string; scan: (bytes: Buffer) => Promise<'clean' | 'infected'> } | null) => {
+      const tasks = buildTaskList({ platformDb: ctx.platformDb.db, mail: ctx.mail,
+        mailer: createMailerClient(null), config: ctx.config, jobsiteMedia: { storage: ctx.storage, scanner } });
+      await runOnce({ connectionString: workerConnectionString(platformTestUrl()),
+        taskList: { 'takeoff.image_source_process': tasks['takeoff.image_source_process']! },
+        noHandleSignals: true, logger: new Logger(() => () => {}),
+      });
+    };
+    await runWorker(null);
+    expect(await list()).toMatchObject([{ id: source.id, state: 'failed', errorCode: 'scanner_unavailable', revision: 3, documentVersionId: null }]);
+    const retry = { clientRequestId: randomUUID() };
+    expect((await post(path + '/' + source.id + '/retry', retry, estimator, 2)).statusCode).toBe(412);
+    const retried = await post(path + '/' + source.id + '/retry', retry, estimator, 3);
+    expect(retried.statusCode, retried.body).toBe(200);
+    expect(retried.json()).toMatchObject({ state: 'queued', revision: 4 });
+    expect((await post(path + '/' + source.id + '/retry', retry, estimator, 3)).json()).toEqual(retried.json());
+    const scanned: string[] = [];
+    await runWorker({ name: 'fixture-scan', async scan(bytes) { scanned.push(sha256Hex(bytes)); return 'clean'; } });
+    expect(scanned).toEqual([sha256Hex(image)]);
+    expect(await list()).toMatchObject([{ id: source.id, state: 'ready', errorCode: null, widthPixels: 480, heightPixels: 320, revision: 6, documentVersionId: source.id }]);
+    const ready = await call(ctx, 'GET', root + '/takeoff/sources', { as: estimator });
+    expect(ready.json().items).toMatchObject([{ versionId: source.id, filename: 'field_plan.pdf', scanStatus: 'clean' }]);
+    const plan = await post(root + '/takeoff/plan-sets', {
+      title: 'One raster sheet', revisionLabel: 'Scan A', versionIds: [source.id], clientRequestId: randomUUID(),
+    });
+    expect(plan.statusCode, plan.body).toBe(201);
+    expect(plan.json()).toMatchObject({ sheetCount: 1, revisionLabel: 'Scan A' });
+    const detail = await call(ctx, 'GET', root + '/takeoff/plan-sets/' + plan.json().id, { as: estimator });
+    expect(detail.json().sheets).toMatchObject([{ sourceVersionId: source.id, pageNumber: 1, widthPoints: 480, heightPoints: 320 }]);
+    const reject = await sharp({ create: { width: 12, height: 12, channels: 3, background: '#ef4444' } }).png().toBuffer();
+    const untrusted = await post(path, { ...input, title: 'Rejected fixture raster', contentBase64: reject.toString('base64'), clientRequestId: randomUUID() });
+    expect(untrusted.statusCode, untrusted.body).toBe(201);
+    await runWorker({ name: 'fixture-scan', async scan() { return 'infected'; } });
+    expect((await list()).find((row: { id: string }) => row.id === untrusted.json().id)).toMatchObject({ state: 'rejected', errorCode: 'infected', documentVersionId: null });
+    expect((await call(ctx, 'GET', root + '/takeoff/sources', { as: estimator })).json().items).toHaveLength(1);
+    expect((await post(path + '/' + untrusted.json().id + '/retry', { clientRequestId: randomUUID() }, estimator, 3)).statusCode).toBe(409);
+    const jobs = await ctx.owner.client`
+      select status from public.domain_events where org_id = ${company.orgId}
+        and aggregate_id = ${source.id} and event_type = 'takeoff.image_source_process'
+    `;
+    expect(jobs).toEqual([{ status: 'dispatched' }, { status: 'dispatched' }]);
+
+    const jpeg = await sharp({ create: { width: 640, height: 480, channels: 3, background: '#f5f5f4' } })
+      .jpeg()
+      .withMetadata({ orientation: 6 })
+      .toBuffer();
+    const imageResult = await post(path, {
+      title: 'Rotated JPEG plan', filename: 'elevation.jpg', contentBase64: jpeg.toString('base64'),
+      clientRequestId: randomUUID(),
+    });
+    expect(imageResult.statusCode, imageResult.body).toBe(201);
+    await runWorker({
+      name: 'fixture-scan',
+      async scan(bytes) {
+        return bytes.equals(jpeg) ? 'clean' : 'infected';
+      },
+    });
+    const jpegSourceId = imageResult.json().id;
+    const scannedJpeg = (await list()).find((row: { id: string }) => row.id === jpegSourceId);
+    expect(scannedJpeg).toMatchObject({
+      state: 'ready', widthPixels: 480, heightPixels: 640, documentVersionId: jpegSourceId,
+    });
+    const jpegPlan = await post(root + '/takeoff/plan-sets', {
+      title: 'JPEG plan set', revisionLabel: 'JPEG A', versionIds: [jpegSourceId], clientRequestId: randomUUID(),
+    });
+    expect(jpegPlan.statusCode, jpegPlan.body).toBe(201);
+    const jpegDetail = await call(ctx, 'GET', root + '/takeoff/plan-sets/' + jpegPlan.json().id, { as: estimator });
+    expect(jpegDetail.json().sheets).toMatchObject([
+      { sourceVersionId: jpegSourceId, widthPoints: 480, heightPoints: 640 },
+    ]);
   });
 });
 

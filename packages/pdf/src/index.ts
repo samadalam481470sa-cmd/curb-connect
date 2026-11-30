@@ -3,6 +3,7 @@
 export * from './snapshots';
 export * from './format';
 export { collectText } from './text';
+export { renderRasterPlanSheet } from './render-raster-plan';
 export {
   PDF_TEMPLATES_VERSION,
   canonicalJson,

@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { chooseDevIdentity } from './dev-identity';
 
@@ -474,4 +476,126 @@ test('selects and preserves a saved project delivery address on the awarded orde
   } finally {
     if (!suite.enabled) await api('PUT', '/enterprise/status', 200, { enabled: false });
   }
+});
+
+test('prepares and freezes a reviewed RFQ with the original plan revision', async ({
+  page,
+  baseURL,
+}) => {
+  const fixtureDirectory = process.env.E2E_RFQ_SCANNER_FIXTURES;
+  test.skip(
+    process.env.E2E_ENTERPRISE_DEV !== '1' || !fixtureDirectory,
+    'Requires a seeded workspace and the isolated plan scanner fixtures.',
+  );
+  test.setTimeout(120_000);
+  const origin = new URL(baseURL ?? 'http://localhost:3000').origin;
+
+  async function api(
+    method: string,
+    path: string,
+    status: number,
+    data?: object,
+    revision?: number,
+  ) {
+    const response = await page.request.fetch('/v1' + path, {
+      method,
+      data,
+      headers: { origin, ...(revision === undefined ? {} : { 'if-match': String(revision) }) },
+    });
+    expect(response.status(), await response.text()).toBe(status);
+    return response.json();
+  }
+
+  await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise');
+  if (process.env.FIELDPRO_E2E_EVIDENCE_ACTORS === '1')
+    await chooseDevIdentity(page, 'demo-roof-owner');
+  await page.waitForURL('**/enterprise');
+  await expect(page.getByRole('heading', { name: 'Commercial Construction Suite' })).toBeVisible();
+  if (!(await api('GET', '/enterprise/status', 200)).enabled)
+    await api('PUT', '/enterprise/status', 200, { enabled: true });
+  const marker = randomUUID().slice(0, 8);
+  const project = await api('POST', '/enterprise/projects', 201, { name: 'RFQ project ' + marker });
+  const root = '/enterprise/projects/' + project.id;
+  const [first, second] = await Promise.all([
+    readFile(join(fixtureDirectory!, 'plan-a.pdf')),
+    readFile(join(fixtureDirectory!, 'plan-b.pdf')),
+  ]);
+  const plan = await api('POST', root + '/documents', 201, {
+    title: 'Finish floor plan',
+    category: 'plans',
+    filename: 'Original floor.pdf',
+    contentBase64: first.toString('base64'),
+    clientRequestId: randomUUID(),
+  });
+  expect(plan.scanStatus).toBe('clean');
+  const approve = (versionId: string) =>
+    api('POST', root + '/document-versions/' + versionId + '/review', 200, {
+      decision: 'approved',
+      note: 'Reviewed the exact RFQ plan.',
+    });
+  await approve(plan.id);
+  await api('POST', root + '/purchase-cost-codes', 201, { code: '09', label: 'Flooring' });
+
+  await page.goto('/enterprise/bids');
+  await page
+    .getByRole('combobox', { name: 'Commercial project', exact: true })
+    .selectOption(project.id);
+  await page.getByText('Reviewed RFQs', { exact: true }).click();
+  await page.getByText('Approve scope templates', { exact: true }).click();
+  const template = page.getByRole('form', { name: 'Publish RFQ scope template' });
+  await template.getByLabel('Approved trade name').fill('Flooring ' + marker);
+  await template.getByLabel('Scope template name').fill('Approved floor scope');
+  await template
+    .getByLabel('Template scope')
+    .fill('Provide floor installation labor and material.');
+  await template
+    .getByLabel('Template approval reason')
+    .fill('Reviewed the complete flooring scope.');
+  await template.getByRole('button', { name: 'Publish scope template' }).click();
+
+  const title = 'Floor finish RFQ ' + marker;
+  const draft = page.getByRole('form', { name: 'Prepare reviewed RFQ' });
+  await draft.getByLabel('RFQ title').fill(title);
+  await draft.getByLabel('Approved trade scope').selectOption({
+    label: 'Flooring ' + marker + ' · Approved floor scope · Revision 1',
+  });
+  await expect(draft.getByLabel('Work scope')).toHaveValue(
+    'Provide floor installation labor and material.',
+  );
+  await draft.getByLabel('Response deadline').fill('2099-07-10T15:35');
+  await draft.getByRole('checkbox', { name: /Original_floor\.pdf/ }).check();
+  await draft.getByRole('checkbox', { name: '09 · Flooring', exact: true }).check();
+  await draft.getByRole('button', { name: 'Prepare reviewed draft' }).click();
+  const saved = page.getByRole('region', { name: title + ' reviewed RFQ' });
+  await expect(saved.getByText(/Draft prepared/)).toBeVisible();
+
+  const newer = await api(
+    'POST',
+    root + '/documents/' + plan.documentSetId + '/versions',
+    201,
+    {
+      filename: 'New floor.pdf',
+      revisionNote: 'Updated after the reviewed RFQ draft.',
+      contentBase64: second.toString('base64'),
+      clientRequestId: randomUUID(),
+    },
+    1,
+  );
+  await approve(newer.id);
+  await saved
+    .getByLabel('Issue review reason')
+    .fill('Approved for issue with the original pinned plan.');
+  await saved.getByRole('button', { name: 'Freeze reviewed issue' }).click();
+  await expect(saved.getByText(/Issue frozen/)).toBeVisible();
+  const pinned = saved.getByRole('link', { name: /Revision 1 · Original_floor\.pdf/ });
+  await expect(pinned).toHaveAttribute(
+    'href',
+    root.replace('/enterprise', '/v1/enterprise') + '/document-versions/' + plan.id + '/download',
+  );
+  const download = page.waitForEvent('download');
+  await pinned.click();
+  const downloadedPath = await (await download).path();
+  expect(await readFile(downloadedPath)).toEqual(first);
+  await expect(saved.getByRole('link', { name: /New_floor\.pdf/ })).toHaveCount(0);
+  await expect(saved.getByText(/Cost codes 09 · Flooring/)).toBeVisible();
 });

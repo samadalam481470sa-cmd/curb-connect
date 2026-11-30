@@ -23,6 +23,8 @@ import { beforeCursor, decodeCursor, msTrunc, pageResult } from '../../http/pagi
 import { problem } from '../../http/problem';
 import { assertRevision, parseIfMatch } from '../../http/revision';
 import { orgIdFromKey, safeFileName } from '../../storage';
+import { NoopScanner } from '../media/processing';
+import { ClamdJobsitePhotoScanner } from './jobsitePhotoScanner';
 import { audit, checkEnabled, checkProject } from './access';
 import { readVerifiedEnterpriseDocument } from './documentStorage';
 
@@ -141,7 +143,11 @@ async function upload(
       const kind = await fileTypeFromBuffer(bytes).catch(() => undefined);
       if (kind?.mime !== 'application/pdf')
         throw problem('unsupported_media_type', 'Select a valid PDF document.');
-      const scanStatus = await scanner.scan(bytes);
+      const configuredScanner =
+        scanner instanceof NoopScanner && config.jobsitePhotoScanner
+          ? new ClamdJobsitePhotoScanner(config.jobsitePhotoScanner)
+          : scanner;
+      const scanStatus = await configuredScanner.scan(bytes);
       if (scanStatus === 'infected')
         throw problem('media_rejected', 'The file scan rejected this PDF.');
       if (scanStatus !== 'clean' && scanStatus !== 'not_scanned')

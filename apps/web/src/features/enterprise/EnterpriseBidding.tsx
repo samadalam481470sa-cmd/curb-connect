@@ -10,6 +10,7 @@ import {
   EnterpriseBidQuoteInput,
 } from '@fieldline/contracts';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ReviewedRfqWorkspace } from './ReviewedRfqWorkspace';
 import { useRef, useState, type FormEvent } from 'react';
 import { z } from 'zod';
 import { errorHint, isApiError } from '../../lib/api';
@@ -98,6 +99,7 @@ export function EnterpriseBidding({ projectId }: { projectId: string }) {
           {message(list.error)}
         </p>
       )}
+      {list.isSuccess && <ReviewedRfqWorkspace projectId={projectId} keyPrefix={key} onMutated={invalidate} />}
       {list.isSuccess && !items.length && (
         <p className="enterprise-empty">This project has no bid packages.</p>
       )}

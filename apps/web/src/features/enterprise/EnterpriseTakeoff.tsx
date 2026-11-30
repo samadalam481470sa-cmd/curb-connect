@@ -20,6 +20,7 @@ import { errorHint, isApiError } from '../../lib/api';
 import { orgKey, useApi, useSession } from '../../lib/session';
 
 import { TakeoffResourceError, takeoffAccessDenied } from './TakeoffResourceError';
+import { TakeoffImageSources } from './TakeoffImageSources';
 import { TakeoffSymbolBetaSetting } from './TakeoffSymbolDetection';
 
 type Sheet = z.infer<typeof EnterpriseTakeoffPlanDetail>['sheets'][number];
@@ -145,6 +146,7 @@ export function EnterpriseTakeoff({
           }}
         />
       )}
+      {adding && canEdit && <TakeoffImageSources path={path} sourcesKey={[...key, 'sources']} />}
       {adding && canEdit && (
         <PlanImportForm
           path={path}

@@ -87,6 +87,8 @@ import { PurchaseDeliveryLinkEvent, notifySavedPurchaseDelivery } from '../modul
 import { ProjectProposalApprovalEvent, notifyProjectProposalApproval } from '../modules/enterprise/estimateProposalApprovalNotifications';
 import { ProjectProposalPacketEvent, deliverProjectProposalPacket, notifyAcceptedProjectProposal } from '../modules/enterprise/estimateProposalPacketEvents';
 import { EstimateBudgetConversionEvent, notifyEstimateBudgetConversion } from '../modules/enterprise/estimateBudgetConversionEvents';
+import { processTakeoffImageSource, TakeoffRasterEvent } from '../modules/enterprise/takeoffRasterProcessing';
+import { ReviewedRfqEvent, notifyReviewedRfq } from '../modules/enterprise/reviewedRfqNotifications';
 import { JOB_TASKS, type JobTask } from './outbox';
 import { outreachTasks } from './outreach';
 import { permitSourcesTasks } from './permitSources';
@@ -1162,6 +1164,11 @@ const emailProposal: Handler = async (payload, deps, helpers) => {
   }
 };
 
+const notifyRfq: Handler = async (payload, deps) => {
+  const event = ReviewedRfqEvent.parse(payload);
+  await inOrg(deps, payload.orgId, (tx) => notifyReviewedRfq(tx, payload.orgId, payload.eventId, event));
+};
+
 const HANDLERS: Record<JobTask, Handler> = {
   'notification.deliver': deliverNotification,
   'invitation.send': sendInvitation,
@@ -1224,6 +1231,16 @@ const HANDLERS: Record<JobTask, Handler> = {
       notifyProjectProposalApproval(tx, payload.orgId, payload.eventId, event),
     );
   },
+  'takeoff.image_source_process': async (payload, deps, helpers) => {
+    const event = TakeoffRasterEvent.parse(payload);
+    const endpoint = deps.config.jobsitePhotoScanner;
+    const adapters = deps.jobsiteMedia ?? { storage: createStorage(deps.config), scanner: endpoint ? new ClamdJobsitePhotoScanner(endpoint) : null };
+    await processTakeoffImageSource((fn) => inOrg(deps, payload.orgId, fn), payload.orgId, event, {
+      ...adapters, lastAttempt: helpers.job.attempts >= helpers.job.max_attempts,
+    });
+  },
+  'bid.rfq_prepared': notifyRfq,
+  'bid.rfq_issue_frozen': notifyRfq,
   'estimating.price_calculated': async (payload, deps) => {
     const event = EstimatePricingSavedEvent.parse(payload);
     await inOrg(deps, payload.orgId, (tx) =>

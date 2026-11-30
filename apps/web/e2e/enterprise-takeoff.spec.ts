@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { pdfFromPages } from '../../api/test/fixtures/plan-pdf';
 
+import { chooseDevIdentity } from './dev-identity';
+
 async function withRejectedPreferenceWrite(page: Page, key: string, check: () => Promise<void>) {
   const setter = await page.evaluateHandle(() => Storage.prototype.setItem);
   try {
@@ -1003,5 +1005,70 @@ test('opens a prior private plan revision, renders the selected sheet, and resto
     if (!wasEnabled) {
       await page.request.put('/v1/enterprise/status', { headers, data: { enabled: false } });
     }
+  }
+});
+
+test('uploads a scanned PNG and opens the converted sheet in the takeoff viewer', async ({
+  page,
+  baseURL,
+}) => {
+  const imagePath = process.env.E2E_TAKEOFF_IMAGE_FIXTURE;
+  test.skip(
+    process.env.E2E_ENTERPRISE_DEV !== '1' || !imagePath,
+    'Requires a seeded workspace and its isolated image scanner fixture.',
+  );
+  test.setTimeout(120_000);
+  const origin = new URL(baseURL ?? 'http://localhost:3000').origin;
+  const headers = { origin };
+  await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise%2Ftakeoff');
+  if (process.env.FIELDPRO_E2E_EVIDENCE_ACTORS === '1') {
+    await chooseDevIdentity(page, 'demo-roof-owner');
+  }
+  await page.waitForURL('**/enterprise/takeoff');
+  await expect(page.getByRole('heading', { name: 'Digital Takeoff', exact: true })).toBeVisible({
+    timeout: 15_000,
+  });
+  const status = await page.request.get('/v1/enterprise/status');
+  expect(status.status()).toBe(200);
+  const wasEnabled = (await status.json()).enabled === true;
+  if (!wasEnabled) {
+    const enabled = await page.request.put('/v1/enterprise/status', {
+      headers,
+      data: { enabled: true },
+    });
+    expect(enabled.status()).toBe(200);
+  }
+  try {
+    const marker = randomUUID().slice(0, 8);
+    const owner = await page.request.post('/v1/enterprise/projects', {
+      headers,
+      data: { name: 'Raster plan ' + marker },
+    });
+    expect(owner.status(), await owner.text()).toBe(201);
+    const projectId = (await owner.json()).id;
+    await page.goto('/enterprise/projects/' + projectId + '/takeoff');
+    await page.getByRole('button', { name: 'Import plan set' }).click();
+    await page.getByText('Add a plan image', { exact: true }).click();
+    const upload = page.getByRole('form', { name: 'Upload a plan image' });
+    await upload.getByLabel('Image title').fill('Scanned elevation ' + marker);
+    await upload.getByLabel('PNG or JPEG plan image').setInputFiles(imagePath!);
+    await upload.getByRole('button', { name: 'Queue image for scanning' }).click();
+    const processing = page.getByRole('list', { name: 'Plan image processing' });
+    await expect(processing.getByText('480 × 320 pixels', { exact: true })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(processing.getByText(/Ready to select as a plan PDF/)).toBeVisible();
+    await page.getByLabel('Plan set name').fill('Elevation scan set');
+    await page.getByLabel('Revision label').fill('Scan A');
+    await page.getByRole('checkbox', { name: new RegExp('Scanned elevation ' + marker) }).check();
+    await page.getByRole('button', { name: 'Create plan set' }).click();
+    await expect(page.getByRole('heading', { name: 'Elevation scan set' })).toBeVisible();
+    await expect(page.getByText('480 × 320', { exact: true })).toBeVisible();
+    await expect(page.getByText(/Scan passed/)).toBeVisible();
+    await page.getByRole('button', { name: 'Open sheet 1', exact: true }).click();
+    await expect(page.locator('canvas').first()).toBeVisible();
+  } finally {
+    if (!wasEnabled)
+      await page.request.put('/v1/enterprise/status', { headers, data: { enabled: false } });
   }
 });
