@@ -20,11 +20,17 @@ import {
   AdCampaignDraftSchema,
   AdLeadIntakeResultSchema,
   AdLeadIntakeSchema,
+  AdsAdAccountsResponseSchema,
+  AdsConnectorStatusSchema,
+  AdsCreateAccountRequestSchema,
+  AdsCreateAccountResultSchema,
   AdsExplainRequestSchema,
   AdsExplainResponseSchema,
   AdsLeadsSummarySchema,
+  AdsOAuthStartResponseSchema,
   AdsPerformanceSchema,
   AdsRecordStepRequestSchema,
+  AdsSelectAccountRequestSchema,
   AdsSetAccountRequestSchema,
   AdsStatusSchema,
   AdsSuggestionsResponseSchema,
@@ -46,6 +52,25 @@ import { problem } from '../../http/problem';
 import { enqueue } from '../../jobs/outbox';
 import { auditRequest } from '../../services/audit';
 import { askOpenModelWithFallback } from '../../services/open-model';
+import { sealPortalSecret, unsealPortalSecret, vaultKeyFromConfig } from '../portalCapture/vault';
+import {
+  buildAuthorizeUrl,
+  connectorStatus,
+  META_CREATE_ACCOUNT_URL,
+  metaAppConfig,
+  metaPaymentMethodUrl,
+  newOAuthState,
+  oauthStateValid,
+} from './connector';
+import {
+  createAdAccount as metaCreateAdAccount,
+  debugToken,
+  exchangeCodeForToken,
+  exchangeForLongLivedToken,
+  listAdAccounts,
+  listCampaignPerformance,
+  MetaApiError,
+} from './metaClient';
 import { adsStatus, deriveConnectionState, metaAdsLiveConfigured } from './status';
 import { buildSuggestions, type SwathFact } from './suggestions';
 
@@ -125,6 +150,32 @@ async function loadConnection(tx: Tx, orgId: string) {
     .limit(1);
   return row ?? null;
 }
+
+type ConnectionRow = NonNullable<Awaited<ReturnType<typeof loadConnection>>>;
+
+/**
+ * Unseal the company's Meta token for a server-side Meta call. Returns null
+ * when there is no usable token (not connected, vault unconfigured, or the
+ * sealed value cannot be opened) — callers answer with the honest
+ * not-connected state instead of guessing.
+ */
+function companyToken(encryptionKey: string | undefined, row: ConnectionRow | null): string | null {
+  if (!row?.sealedAccessToken) return null;
+  const key = vaultKeyFromConfig(encryptionKey);
+  if (!key) return null;
+  try {
+    return unsealPortalSecret(key, row.sealedAccessToken);
+  } catch {
+    return null;
+  }
+}
+
+const CallbackQuerySchema = z.object({
+  code: z.string().optional(),
+  state: z.string().optional(),
+  error: z.string().optional(),
+  error_description: z.string().optional(),
+});
 
 const adsModule: FastifyPluginAsyncZod = async (app) => {
   app.get(
@@ -251,6 +302,439 @@ const adsModule: FastifyPluginAsyncZod = async (app) => {
     },
   );
 
+  // ---------------------------------------------------------- connector
+  // Per-company Meta connection: OAuth start/callback, encrypted token
+  // storage, ad-account picker and guided creation. Env-gated on the Meta
+  // app (META_APP_ID / META_APP_SECRET / META_OAUTH_REDIRECT_URI) and the
+  // storage encryption key; every unconfigured surface says so plainly.
+
+  app.get(
+    '/ads/connector/status',
+    {
+      config: { permission: READ, rateLimit: { max: 60, timeWindow: '1 minute' } },
+      schema: {
+        tags: ['ads'],
+        summary: 'Per-company Meta connector state (and exactly what is missing)',
+        response: { 200: AdsConnectorStatusSchema },
+      },
+    },
+    async (request) => {
+      const { orgId } = requireOrg(request);
+      const row = await tenantTx(request, (tx) => loadConnection(tx, orgId));
+      return connectorStatus(row, process.env);
+    },
+  );
+
+  app.post(
+    '/ads/connector/start',
+    {
+      config: { permission: MANAGE, rateLimit: { max: 20, timeWindow: '1 minute' } },
+      schema: {
+        tags: ['ads'],
+        summary: 'Start Facebook sign-in for this company (returns the Meta authorize URL)',
+        response: { 200: AdsOAuthStartResponseSchema },
+      },
+    },
+    async (request) => {
+      const { orgId } = requireOrg(request);
+      const config = metaAppConfig(process.env);
+      if (!config) {
+        return {
+          state: 'not_configured' as const,
+          authorizeUrl: null,
+          message:
+            'The Meta app is not configured yet on this deployment. The owner setup steps are on the connector status card. Nothing was started.',
+        };
+      }
+      if (!vaultKeyFromConfig(app.config.storage.encryptionKey)) {
+        throw problem(
+          'dependency_unavailable',
+          'Token storage is not configured (STORAGE_ENCRYPTION_KEY), so Field Pro will not start a connection it cannot store safely.',
+          { retryable: false },
+        );
+      }
+      const { state, stateHash, expiresAt } = newOAuthState();
+      // The org id rides in the state so the session-less callback can find
+      // the right company row; the stored hash is what actually validates.
+      const presentedState = `${orgId}.${state}`;
+      await tenantTx(request, async (tx) => {
+        const existing = await loadConnection(tx, orgId);
+        const values = { oauthStateHash: stateHash, oauthStateExpiresAt: expiresAt, lastError: null };
+        if (existing) {
+          await tx.update(adConnections).set(values).where(eq(adConnections.id, existing.id));
+        } else {
+          await tx.insert(adConnections).values({ orgId, ...values });
+        }
+        await auditRequest(request, tx, {
+          orgId,
+          action: 'ads.connector_start',
+          resourceType: 'ad_connection',
+          resourceId: existing?.id ?? orgId,
+          after: { started: true },
+        });
+      });
+      return {
+        state: 'ok' as const,
+        authorizeUrl: buildAuthorizeUrl(config, presentedState),
+        message: 'Sign in with Facebook and approve Ads access. You will come back here when Meta is done.',
+      };
+    },
+  );
+
+  app.get(
+    '/ads/connector/callback',
+    {
+      config: { auth: 'none', rateLimit: { max: 30, timeWindow: '1 minute' } },
+      schema: {
+        tags: ['ads'],
+        summary: 'Meta OAuth callback (state-validated; stores the sealed token)',
+        querystring: CallbackQuerySchema,
+      },
+    },
+    async (request, reply) => {
+      const webOrigin = process.env.WEB_APP_ORIGIN?.trim();
+      const done = (result: string) =>
+        webOrigin
+          ? reply.redirect(`${webOrigin}/ads?meta=${result}`, 302)
+          : reply.send({ state: result });
+      const config = metaAppConfig(process.env);
+      if (!config) return done('not_configured');
+      const { code, state: presented, error } = request.query;
+      if (error || !code || !presented) return done('denied');
+      const dot = presented.indexOf('.');
+      const orgId = dot > 0 ? presented.slice(0, dot) : '';
+      const stateValue = dot > 0 ? presented.slice(dot + 1) : '';
+      if (!UuidSchema.safeParse(orgId).success) return done('invalid_state');
+      const row = await platformTx(request, 'ads.oauth_callback', (tx) => loadConnection(tx, orgId), {
+        orgId,
+        userId: null,
+      });
+      if (!oauthStateValid(stateValue, row?.oauthStateHash ?? null, row?.oauthStateExpiresAt ?? null)) {
+        return done('invalid_state');
+      }
+      const key = vaultKeyFromConfig(app.config.storage.encryptionKey);
+      if (!key) return done('not_configured');
+      try {
+        const short = await exchangeCodeForToken(fetch, config, code);
+        const long = await exchangeForLongLivedToken(fetch, config, short.accessToken).catch(() => short);
+        const info = await debugToken(fetch, config, long.accessToken).catch(() => null);
+        const expiresAt = info?.expiresAt ?? long.expiresAt;
+        const now = new Date();
+        await platformTx(
+          request,
+          'ads.oauth_callback',
+          async (tx) => {
+            await tx
+              .update(adConnections)
+              .set({
+                sealedAccessToken: sealPortalSecret(key, long.accessToken),
+                tokenExpiresAt: expiresAt,
+                tokenScopes: info?.scopes ?? [],
+                metaUserId: info?.userId ?? null,
+                status: row?.adAccountId ? 'connected' : 'no_ad_account',
+                facebookLinkedAt: row?.facebookLinkedAt ?? now,
+                consentApprovedAt: row?.consentApprovedAt ?? now,
+                connectedAt: row?.connectedAt ?? now,
+                oauthStateHash: null,
+                oauthStateExpiresAt: null,
+                lastCheckedAt: now,
+                lastError: null,
+              })
+              .where(eq(adConnections.orgId, orgId));
+          },
+          { orgId, userId: null },
+        );
+        return done('connected');
+      } catch (cause) {
+        const message = cause instanceof MetaApiError ? cause.message : 'Meta sign-in could not be completed.';
+        await platformTx(
+          request,
+          'ads.oauth_callback',
+          async (tx) => {
+            await tx
+              .update(adConnections)
+              .set({ oauthStateHash: null, oauthStateExpiresAt: null, lastError: message, lastCheckedAt: new Date() })
+              .where(eq(adConnections.orgId, orgId));
+          },
+          { orgId, userId: null },
+        ).catch(() => undefined);
+        return done('error');
+      }
+    },
+  );
+
+  app.post(
+    '/ads/connector/disconnect',
+    {
+      config: { permission: MANAGE, rateLimit: { max: 20, timeWindow: '1 minute' } },
+      schema: {
+        tags: ['ads'],
+        summary: 'Disconnect this company from Meta (token destroyed)',
+        response: { 200: AdsConnectorStatusSchema },
+      },
+    },
+    async (request) => {
+      const { orgId } = requireOrg(request);
+      const row = await tenantTx(request, async (tx) => {
+        const existing = await loadConnection(tx, orgId);
+        if (!existing) return null;
+        const [saved] = await tx
+          .update(adConnections)
+          .set({
+            sealedAccessToken: null,
+            tokenExpiresAt: null,
+            tokenScopes: [],
+            metaUserId: null,
+            status: 'revoked',
+            oauthStateHash: null,
+            oauthStateExpiresAt: null,
+            lastCheckedAt: new Date(),
+            lastError: null,
+          })
+          .where(eq(adConnections.id, existing.id))
+          .returning();
+        if (!saved) throw problem('internal');
+        await auditRequest(request, tx, {
+          orgId,
+          action: 'ads.connector_disconnected',
+          resourceType: 'ad_connection',
+          resourceId: saved.id,
+          after: { status: saved.status },
+        });
+        return saved;
+      });
+      return connectorStatus(row, process.env);
+    },
+  );
+
+  app.get(
+    '/ads/connector/accounts',
+    {
+      config: { permission: READ, rateLimit: { max: 30, timeWindow: '1 minute' } },
+      schema: {
+        tags: ['ads'],
+        summary: 'Ad accounts this company can reach in Meta',
+        response: { 200: AdsAdAccountsResponseSchema },
+      },
+    },
+    async (request) => {
+      const { orgId } = requireOrg(request);
+      const row = await tenantTx(request, (tx) => loadConnection(tx, orgId));
+      const status = connectorStatus(row, process.env);
+      if (status.state === 'not_configured') {
+        return { state: 'not_configured' as const, message: status.message, accounts: [], selectedAccountId: null };
+      }
+      const token = companyToken(app.config.storage.encryptionKey, row);
+      if (!token) {
+        return {
+          state: 'not_connected' as const,
+          message: 'Connect your Facebook account first — ad accounts are read from Meta with your own access.',
+          accounts: [],
+          selectedAccountId: row?.adAccountId ?? null,
+        };
+      }
+      try {
+        const accounts = await listAdAccounts(fetch, token);
+        return {
+          state: 'ok' as const,
+          message:
+            accounts.length > 0
+              ? 'Pick the ad account this company advertises from.'
+              : 'Meta returned no ad accounts for this sign-in. Create one below, or check that the right Facebook account signed in.',
+          accounts: accounts.map(({ businessId: _businessId, ...a }) => a),
+          selectedAccountId: row?.adAccountId ?? null,
+        };
+      } catch (cause) {
+        if (cause instanceof MetaApiError && cause.tokenDead) {
+          await tenantTx(request, async (tx) => {
+            await tx
+              .update(adConnections)
+              .set({ status: 'token_expired', lastError: cause.message, lastCheckedAt: new Date() })
+              .where(eq(adConnections.orgId, orgId));
+          });
+          return {
+            state: 'not_connected' as const,
+            message: 'Your Facebook access expired. Sign in again to reconnect.',
+            accounts: [],
+            selectedAccountId: row?.adAccountId ?? null,
+          };
+        }
+        throw problem('dependency_unavailable', cause instanceof MetaApiError ? cause.message : 'Meta could not be read.', {
+          retryable: true,
+        });
+      }
+    },
+  );
+
+  app.post(
+    '/ads/connector/accounts/select',
+    {
+      config: { permission: MANAGE, rateLimit: { max: 30, timeWindow: '1 minute' } },
+      schema: {
+        tags: ['ads'],
+        summary: 'Choose the active ad account for this company',
+        body: AdsSelectAccountRequestSchema,
+        response: { 200: AdsConnectorStatusSchema },
+      },
+    },
+    async (request) => {
+      const { orgId } = requireOrg(request);
+      const adAccountId = request.body.adAccountId.replace(/^act_/, '');
+      const row = await tenantTx(request, async (tx) => {
+        const existing = await loadConnection(tx, orgId);
+        const token = companyToken(app.config.storage.encryptionKey, existing);
+        if (!token) {
+          throw problem('conflict', 'Connect your Facebook account first, then pick an ad account.');
+        }
+        const accounts = await listAdAccounts(fetch, token).catch((cause: unknown) => {
+          throw problem(
+            'dependency_unavailable',
+            cause instanceof MetaApiError ? cause.message : 'Meta could not be read.',
+            { retryable: true },
+          );
+        });
+        const picked = accounts.find((a) => a.id === adAccountId);
+        if (!picked) {
+          throw problem('not_found', 'That ad account is not reachable with this Facebook sign-in.');
+        }
+        const now = new Date();
+        const [saved] = await tx
+          .update(adConnections)
+          .set({
+            adAccountId: picked.id,
+            adAccountName: picked.name,
+            adAccountCurrency: picked.currency,
+            adAccountTimezone: picked.timezone,
+            adAccountStatus: picked.status,
+            metaBusinessId: picked.businessId,
+            status: 'connected',
+            connectedAt: existing?.connectedAt ?? now,
+            lastCheckedAt: now,
+            lastError: null,
+          })
+          .where(eq(adConnections.orgId, orgId))
+          .returning();
+        if (!saved) throw problem('internal');
+        await auditRequest(request, tx, {
+          orgId,
+          action: 'ads.connector_account_selected',
+          resourceType: 'ad_connection',
+          resourceId: saved.id,
+          after: { adAccountId: saved.adAccountId },
+        });
+        return saved;
+      });
+      return connectorStatus(row, process.env);
+    },
+  );
+
+  app.post(
+    '/ads/connector/accounts/create',
+    {
+      config: { permission: MANAGE, rateLimit: { max: 10, timeWindow: '1 minute' } },
+      schema: {
+        tags: ['ads'],
+        summary: 'Create an ad account for this company (payment method stays on Meta screens)',
+        body: AdsCreateAccountRequestSchema,
+        response: { 200: AdsCreateAccountResultSchema },
+      },
+    },
+    async (request) => {
+      const { orgId } = requireOrg(request);
+      const config = metaAppConfig(process.env);
+      if (!config) {
+        return {
+          state: 'not_configured' as const,
+          message: 'The Meta app is not configured yet on this deployment, so ad accounts cannot be created here.',
+          account: null,
+          metaUrl: null,
+        };
+      }
+      const row = await tenantTx(request, (tx) => loadConnection(tx, orgId));
+      const token = companyToken(app.config.storage.encryptionKey, row);
+      if (!token) {
+        return {
+          state: 'not_connected' as const,
+          message: 'Connect your Facebook account first — the new ad account is created under your own Meta business.',
+          account: null,
+          metaUrl: null,
+        };
+      }
+      try {
+        const accounts = await listAdAccounts(fetch, token);
+        const businessId = row?.metaBusinessId ?? accounts.find((a) => a.businessId)?.businessId ?? null;
+        if (!businessId) {
+          return {
+            state: 'manual_required' as const,
+            message:
+              'Meta did not report a business this sign-in can create accounts under. Create the ad account on Meta\'s own screens, then come back and pick it here.',
+            account: null,
+            metaUrl: META_CREATE_ACCOUNT_URL,
+          };
+        }
+        const created = await metaCreateAdAccount(fetch, token, {
+          businessId,
+          name: request.body.businessName,
+          currency: request.body.currency,
+          timezone: request.body.timezone,
+        });
+        const now = new Date();
+        await tenantTx(request, async (tx) => {
+          await tx
+            .update(adConnections)
+            .set({
+              adAccountId: created.id,
+              adAccountName: request.body.businessName,
+              adAccountCurrency: request.body.currency,
+              adAccountTimezone: request.body.timezone,
+              adAccountStatus: null,
+              metaBusinessId: businessId,
+              status: 'connected',
+              connectedAt: row?.connectedAt ?? now,
+              lastCheckedAt: now,
+              lastError: null,
+            })
+            .where(eq(adConnections.orgId, orgId));
+          await auditRequest(request, tx, {
+            orgId,
+            action: 'ads.connector_account_created',
+            resourceType: 'ad_connection',
+            resourceId: row?.id ?? orgId,
+            after: { adAccountId: created.id },
+          });
+        });
+        return {
+          state: 'created' as const,
+          message:
+            'Ad account created and selected. Add a payment method on Meta\'s own screens before anything can run — Field Pro never sees card data.',
+          account: {
+            id: created.id,
+            name: request.body.businessName,
+            currency: request.body.currency,
+            timezone: request.body.timezone,
+            status: null,
+          },
+          metaUrl: metaPaymentMethodUrl(created.id),
+        };
+      } catch (cause) {
+        if (cause instanceof MetaApiError && cause.permissionDenied) {
+          return {
+            state: 'manual_required' as const,
+            message: `${cause.message} Create the ad account on Meta's own screens, then come back and pick it here.`,
+            account: null,
+            metaUrl: META_CREATE_ACCOUNT_URL,
+          };
+        }
+        return {
+          state: 'error' as const,
+          message: cause instanceof MetaApiError ? cause.message : 'The ad account could not be created.',
+          account: null,
+          metaUrl: null,
+        };
+      }
+    },
+  );
+
   app.get(
     '/ads/performance',
     {
@@ -264,11 +748,54 @@ const adsModule: FastifyPluginAsyncZod = async (app) => {
     async (request) => {
       const { orgId } = requireOrg(request);
       const row = await tenantTx(request, (tx) => loadConnection(tx, orgId));
+      const connector = connectorStatus(row, process.env);
+      const token = companyToken(app.config.storage.encryptionKey, row);
+      if (connector.state === 'connected' && token && row?.adAccountId) {
+        try {
+          const read = await listCampaignPerformance(fetch, token, row.adAccountId);
+          const until = new Date();
+          const since = new Date(until.getTime() - 30 * 24 * 60 * 60 * 1000);
+          return {
+            state: 'ok' as const,
+            message: 'Campaign figures read from your ad account exactly as Meta returned them. Nothing is estimated.',
+            period: {
+              label: 'Last 30 days',
+              since: since.toISOString().slice(0, 10),
+              until: until.toISOString().slice(0, 10),
+            },
+            campaigns: read.campaigns,
+            deliveryErrors: [],
+          };
+        } catch (cause) {
+          if (cause instanceof MetaApiError && cause.tokenDead) {
+            await tenantTx(request, async (tx) => {
+              await tx
+                .update(adConnections)
+                .set({ status: 'token_expired', lastError: cause.message, lastCheckedAt: new Date() })
+                .where(eq(adConnections.orgId, orgId));
+            });
+            return {
+              state: 'not_connected' as const,
+              message: 'Your Facebook access expired. Sign in again in the Connection card to reconnect. Nothing is estimated.',
+              period: null,
+              campaigns: [],
+              deliveryErrors: [],
+            };
+          }
+          return {
+            state: 'not_connected' as const,
+            message: cause instanceof MetaApiError ? cause.message : 'Meta could not be read. Nothing is estimated.',
+            period: null,
+            campaigns: [],
+            deliveryErrors: [],
+          };
+        }
+      }
       const status = adsStatus(row, process.env);
       if (status.state !== 'connected') {
         return {
           state: 'not_connected' as const,
-          message: `No campaign figures are read yet. Still needed: ${status.missing.join('; ') || 'finish the connection steps'}. Nothing is estimated.`,
+          message: `No campaign figures are read yet. Still needed: ${connector.missing.join('; ') || status.missing.join('; ') || 'finish the connection steps'}. Nothing is estimated.`,
           period: null,
           campaigns: [],
           deliveryErrors: [],
@@ -278,7 +805,7 @@ const adsModule: FastifyPluginAsyncZod = async (app) => {
         return {
           state: 'not_connected' as const,
           message:
-            'Your Meta connection steps are recorded, but the API service has no Meta access token configured (META_ADS_ACCESS_TOKEN), so live campaign figures cannot be read yet. Nothing is estimated.',
+            'Your Meta connection steps are recorded, but no per-company Facebook sign-in is stored yet, so live campaign figures cannot be read. Connect in the Connection card above. Nothing is estimated.',
           period: null,
           campaigns: [],
           deliveryErrors: [],

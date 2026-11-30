@@ -953,6 +953,13 @@
       "when": 1796601600104,
       "tag": "0135_facebook_ads",
       "breakpoints": true
+    },
+    {
+      "idx": 136,
+      "version": "7",
+      "when": 1796601600105,
+      "tag": "0136_ads_connector",
+      "breakpoints": true
     }
   ]
 }

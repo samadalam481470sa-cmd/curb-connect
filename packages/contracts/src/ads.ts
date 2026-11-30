@@ -215,3 +215,100 @@ export const AdsLeadsSummarySchema = z.object({
   ),
 });
 export type AdsLeadsSummary = z.infer<typeof AdsLeadsSummarySchema>;
+
+// ---------------------------------------------------------------- connector
+// Per-company Meta connection inside the Ads section: each company signs in
+// with Facebook (OAuth), picks or creates its own ad account, and the
+// existing Ads surfaces read THAT company's data. Tokens are sealed
+// server-side and never appear in any contract. When the deployment has no
+// Meta app configured (META_APP_ID / META_APP_SECRET /
+// META_OAUTH_REDIRECT_URI unset) the state is not_configured and the owner
+// setup steps are named — never a fake connection.
+
+export const AdsConnectorStateSchema = z.enum([
+  'not_configured',
+  'not_connected',
+  'connected',
+  'token_expired',
+  'revoked',
+  'no_ad_account',
+]);
+export type AdsConnectorState = z.infer<typeof AdsConnectorStateSchema>;
+
+export const AdsAdAccountSchema = z.object({
+  /** Meta ad account id, digits only (no act_ prefix). */
+  id: z.string(),
+  name: z.string(),
+  currency: z.string().nullable(),
+  timezone: z.string().nullable(),
+  /** Meta account status as returned (e.g. ACTIVE, DISABLED); null when not returned. */
+  status: z.string().nullable(),
+});
+export type AdsAdAccount = z.infer<typeof AdsAdAccountSchema>;
+
+export const AdsConnectorStatusSchema = z.object({
+  /** Whether the deployment has a Meta app configured for OAuth. */
+  configured: z.boolean(),
+  state: AdsConnectorStateSchema,
+  message: z.string(),
+  /** What is still missing, named so the company knows exactly what to do. */
+  missing: z.array(z.string()),
+  /** Owner setup steps shown only when the Meta app is not configured. */
+  ownerSetupSteps: z.array(z.string()),
+  /** The selected ad account; null until the company picks or creates one. */
+  adAccount: AdsAdAccountSchema.nullable(),
+  connectedAt: IsoDateTimeSchema.nullable(),
+  /** When the stored Meta token expires; null when unknown or not connected. */
+  tokenExpiresAt: IsoDateTimeSchema.nullable(),
+  lastCheckedAt: IsoDateTimeSchema.nullable(),
+  lastError: z.string().nullable(),
+});
+export type AdsConnectorStatus = z.infer<typeof AdsConnectorStatusSchema>;
+
+export const AdsOAuthStartResponseSchema = z.object({
+  state: z.enum(['ok', 'not_configured']),
+  /** Facebook Login for Business authorize URL; null when not configured. */
+  authorizeUrl: z.string().nullable(),
+  message: z.string(),
+});
+export type AdsOAuthStartResponse = z.infer<typeof AdsOAuthStartResponseSchema>;
+
+export const AdsAdAccountsResponseSchema = z.object({
+  state: z.enum(['ok', 'not_configured', 'not_connected']),
+  message: z.string(),
+  accounts: z.array(AdsAdAccountSchema),
+  selectedAccountId: z.string().nullable(),
+});
+export type AdsAdAccountsResponse = z.infer<typeof AdsAdAccountsResponseSchema>;
+
+export const AdsSelectAccountRequestSchema = z.strictObject({
+  adAccountId: z
+    .string()
+    .trim()
+    .regex(/^(act_)?\d{5,20}$/, 'Enter the numeric Meta ad account id.'),
+});
+export type AdsSelectAccountRequest = z.infer<typeof AdsSelectAccountRequestSchema>;
+
+export const AdsCreateAccountRequestSchema = z.strictObject({
+  businessName: z.string().trim().min(1).max(200),
+  /** ISO 4217 currency code for the new ad account. */
+  currency: z
+    .string()
+    .trim()
+    .regex(/^[A-Z]{3}$/, 'Enter a 3-letter currency code like USD.'),
+  /** IANA timezone name Meta accepts, e.g. America/Chicago. */
+  timezone: z.string().trim().min(1).max(64),
+});
+export type AdsCreateAccountRequest = z.infer<typeof AdsCreateAccountRequestSchema>;
+
+export const AdsCreateAccountResultSchema = z.object({
+  state: z.enum(['created', 'manual_required', 'not_configured', 'not_connected', 'error']),
+  message: z.string(),
+  account: AdsAdAccountSchema.nullable(),
+  /**
+   * Meta's own screen for the next step (add a payment method, or create the
+   * account manually). Field Pro never sees card data.
+   */
+  metaUrl: z.string().nullable(),
+});
+export type AdsCreateAccountResult = z.infer<typeof AdsCreateAccountResultSchema>;

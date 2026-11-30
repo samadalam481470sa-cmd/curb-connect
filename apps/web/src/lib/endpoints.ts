@@ -136,6 +136,12 @@ import {
   AdsPerformanceSchema,
   AdsRecordStepRequestSchema,
   AdsSetAccountRequestSchema,
+  AdsAdAccountsResponseSchema,
+  AdsConnectorStatusSchema,
+  AdsCreateAccountRequestSchema,
+  AdsCreateAccountResultSchema,
+  AdsOAuthStartResponseSchema,
+  AdsSelectAccountRequestSchema,
   AdsStatusSchema,
   AdsSuggestionsResponseSchema,
   CreateAdCampaignDraftSchema,
@@ -257,6 +263,12 @@ export const API_PATHS = {
   adsStatus: '/v1/ads/status',
   adsConnectionStep: '/v1/ads/connection/step',
   adsConnectionAccount: '/v1/ads/connection/account',
+  adsConnectorStatus: '/v1/ads/connector/status',
+  adsConnectorStart: '/v1/ads/connector/start',
+  adsConnectorDisconnect: '/v1/ads/connector/disconnect',
+  adsConnectorAccounts: '/v1/ads/connector/accounts',
+  adsConnectorSelectAccount: '/v1/ads/connector/accounts/select',
+  adsConnectorCreateAccount: '/v1/ads/connector/accounts/create',
   adsPerformance: '/v1/ads/performance',
   adsSuggestions: '/v1/ads/suggestions',
   adsExplain: '/v1/ads/suggestions/explain',
@@ -727,6 +739,39 @@ export function createEndpoints(api: ApiClient) {
     ) =>
       api.post(API_PATHS.adsConnectionAccount, AdsSetAccountRequestSchema.parse(input), {
         schema: AdsStatusSchema,
+        signal,
+      }),
+
+    adsConnectorStatus: (signal?: AbortSignal) =>
+      api.get(API_PATHS.adsConnectorStatus, { schema: AdsConnectorStatusSchema, signal }),
+
+    adsConnectorStart: (signal?: AbortSignal) =>
+      api.post(API_PATHS.adsConnectorStart, undefined, {
+        schema: AdsOAuthStartResponseSchema,
+        signal,
+      }),
+
+    adsConnectorDisconnect: (signal?: AbortSignal) =>
+      api.post(API_PATHS.adsConnectorDisconnect, undefined, {
+        schema: AdsConnectorStatusSchema,
+        signal,
+      }),
+
+    adsConnectorAccounts: (signal?: AbortSignal) =>
+      api.get(API_PATHS.adsConnectorAccounts, { schema: AdsAdAccountsResponseSchema, signal }),
+
+    adsConnectorSelectAccount: (adAccountId: string, signal?: AbortSignal) =>
+      api.post(API_PATHS.adsConnectorSelectAccount, AdsSelectAccountRequestSchema.parse({ adAccountId }), {
+        schema: AdsConnectorStatusSchema,
+        signal,
+      }),
+
+    adsConnectorCreateAccount: (
+      input: { businessName: string; currency: string; timezone: string },
+      signal?: AbortSignal,
+    ) =>
+      api.post(API_PATHS.adsConnectorCreateAccount, AdsCreateAccountRequestSchema.parse(input), {
+        schema: AdsCreateAccountResultSchema,
         signal,
       }),
 

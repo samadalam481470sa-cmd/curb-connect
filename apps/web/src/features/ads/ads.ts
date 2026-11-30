@@ -12,6 +12,31 @@ export function parseBudgetMinor(input: string): number | null {
   return minor > 0 ? minor : null;
 }
 
+/** Plain label for a connector state, shown on the connection card. */
+export function connectorStateLabel(state: string): string {
+  switch (state) {
+    case 'not_configured':
+      return 'Meta app not configured yet';
+    case 'not_connected':
+      return 'Not connected';
+    case 'connected':
+      return 'Connected';
+    case 'token_expired':
+      return 'Access expired — sign in again';
+    case 'revoked':
+      return 'Disconnected';
+    case 'no_ad_account':
+      return 'Connected — pick an ad account';
+    default:
+      return state;
+  }
+}
+
+/** Whether the create-account form has everything Meta needs (never guessed). */
+export function createAccountReady(businessName: string, currency: string, timezone: string): boolean {
+  return businessName.trim().length > 0 && /^[A-Z]{3}$/.test(currency.trim()) && timezone.trim().length > 0;
+}
+
 /** Split a comma/space separated ZIP entry into clean 5-digit ZIPs (invalid entries dropped). */
 export function parseZips(input: string): string[] {
   return input

@@ -46,6 +46,10 @@ export const PLATFORM_OPERATIONS = [
   /** GET /v1/ads/suggestions: read-only view of the same platform-owned stored MRMS
    *  hail-swath rows (no tenant data) as the storm signal behind grounded ad suggestions. */
   'ads.storm_signal',
+  /** GET /v1/ads/connector/callback: Meta redirects the browser here without a
+   *  session; the single-use OAuth state hash names the company row, and every
+   *  query filters by that org id. */
+  'ads.oauth_callback',
   /** GET /v1/gov-opportunities and /v1/gov-opportunities/status: read-only view of the
    *  platform-owned daily .gov dead-link scan rows (no tenant data). POST
    *  /v1/gov-opportunities/refresh writes the same rows via the manual re-scan. */

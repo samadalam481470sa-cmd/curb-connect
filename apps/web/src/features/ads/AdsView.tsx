@@ -15,7 +15,7 @@ import { RouteGate } from '../../components/RouteGate';
 import { errorHint } from '../../lib/api';
 import { orgKey, useApi, useSession } from '../../lib/session';
 import { money, prettyStatus } from '../builderOps/shared';
-import { parseBudgetMinor, parseZips } from './ads';
+import { connectorStateLabel, createAccountReady, parseBudgetMinor, parseZips } from './ads';
 
 export function AdsView() {
   return (
@@ -37,6 +37,15 @@ function Content() {
   const status = useQuery({
     queryKey: orgKey(session.orgId, 'ads', 'status'),
     queryFn: () => endpoints.adsStatus(),
+  });
+  const connector = useQuery({
+    queryKey: orgKey(session.orgId, 'ads', 'connector'),
+    queryFn: () => endpoints.adsConnectorStatus(),
+  });
+  const connectorAccounts = useQuery({
+    queryKey: orgKey(session.orgId, 'ads', 'connector-accounts'),
+    queryFn: () => endpoints.adsConnectorAccounts(),
+    enabled: connector.data?.state === 'connected' || connector.data?.state === 'no_ad_account',
   });
   const performance = useQuery({
     queryKey: orgKey(session.orgId, 'ads', 'performance'),
@@ -66,6 +75,48 @@ function Content() {
   const recordStep = useMutation({
     mutationFn: (step: 'facebook_linked' | 'consent_approved') => endpoints.adsRecordStep(step),
     onSuccess: () => onDone('Step recorded. The connection state above is updated.'),
+    onError,
+  });
+
+  const connectorStart = useMutation({
+    mutationFn: () => endpoints.adsConnectorStart(),
+    onSuccess: (result) => {
+      if (result.authorizeUrl) {
+        window.location.assign(result.authorizeUrl);
+      } else {
+        onDone(result.message);
+      }
+    },
+    onError,
+  });
+
+  const connectorDisconnect = useMutation({
+    mutationFn: () => endpoints.adsConnectorDisconnect(),
+    onSuccess: () => onDone('Disconnected. Your stored Facebook access was removed.'),
+    onError,
+  });
+
+  const selectAccount = useMutation({
+    mutationFn: (adAccountId: string) => endpoints.adsConnectorSelectAccount(adAccountId),
+    onSuccess: () => onDone('Ad account selected. Performance now reads from this account.'),
+    onError,
+  });
+
+  const [newBusinessName, setNewBusinessName] = useState('');
+  const [newCurrency, setNewCurrency] = useState('USD');
+  const [newTimezone, setNewTimezone] = useState('America/Chicago');
+  const createAccount = useMutation({
+    mutationFn: () =>
+      endpoints.adsConnectorCreateAccount({
+        businessName: newBusinessName.trim(),
+        currency: newCurrency.trim(),
+        timezone: newTimezone.trim(),
+      }),
+    onSuccess: (result) => {
+      setNewBusinessName('');
+      onDone(result.message);
+      if (result.metaUrl) window.open(result.metaUrl, '_blank', 'noopener');
+    },
     onError,
   });
 
@@ -169,6 +220,92 @@ function Content() {
 
       <section aria-label="Connection">
         <h2>Connection</h2>
+        {connector.data ? (
+          <div>
+            <p>
+              <strong>{connectorStateLabel(connector.data.state)}</strong> — {connector.data.message}
+            </p>
+            {connector.data.state === 'not_configured' ? (
+              <ol>
+                {connector.data.ownerSetupSteps.map((step) => (
+                  <li key={step}>{step}</li>
+                ))}
+              </ol>
+            ) : null}
+            {connector.data.adAccount ? (
+              <p>
+                Ad account: {connector.data.adAccount.name} ({connector.data.adAccount.id})
+                {connector.data.adAccount.currency ? ` · ${connector.data.adAccount.currency}` : ''}
+                {connector.data.adAccount.timezone ? ` · ${connector.data.adAccount.timezone}` : ''}
+              </p>
+            ) : null}
+            {canManage && connector.data.configured ? (
+              <>
+                {connector.data.state !== 'connected' && connector.data.state !== 'no_ad_account' ? (
+                  <button type="button" disabled={connectorStart.isPending} onClick={() => connectorStart.mutate()}>
+                    Connect with Facebook
+                  </button>
+                ) : null}
+                {connector.data.state === 'connected' || connector.data.state === 'no_ad_account' ? (
+                  <button
+                    type="button"
+                    disabled={connectorDisconnect.isPending}
+                    onClick={() => connectorDisconnect.mutate()}
+                  >
+                    Disconnect Facebook
+                  </button>
+                ) : null}
+              </>
+            ) : null}
+            {connectorAccounts.data?.accounts.length ? (
+              <div>
+                <p>Your ad accounts — pick the one this company advertises from:</p>
+                <ul>
+                  {connectorAccounts.data.accounts.map((a) => (
+                    <li key={a.id}>
+                      {a.name} ({a.id}){a.currency ? ` · ${a.currency}` : ''}
+                      {a.status ? ` · ${a.status}` : ''}
+                      {canManage && connectorAccounts.data.selectedAccountId !== a.id ? (
+                        <button type="button" disabled={selectAccount.isPending} onClick={() => selectAccount.mutate(a.id)}>
+                          Use this account
+                        </button>
+                      ) : null}
+                      {connectorAccounts.data.selectedAccountId === a.id ? ' — selected' : ''}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {canManage && (connector.data.state === 'no_ad_account' || connector.data.state === 'connected') ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  createAccount.mutate();
+                }}
+              >
+                <p>No ad account yet? Create one — you add the payment method on Meta's own screens.</p>
+                <label>
+                  Business name
+                  <input value={newBusinessName} onChange={(e) => setNewBusinessName(e.target.value)} required />
+                </label>
+                <label>
+                  Currency
+                  <input value={newCurrency} onChange={(e) => setNewCurrency(e.target.value.toUpperCase())} maxLength={3} />
+                </label>
+                <label>
+                  Timezone
+                  <input value={newTimezone} onChange={(e) => setNewTimezone(e.target.value)} />
+                </label>
+                <button
+                  type="submit"
+                  disabled={createAccount.isPending || !createAccountReady(newBusinessName, newCurrency, newTimezone)}
+                >
+                  Create ad account
+                </button>
+              </form>
+            ) : null}
+          </div>
+        ) : null}
         {status.isLoading ? <p>Loading connection state…</p> : null}
         {statusData ? (
           <>
