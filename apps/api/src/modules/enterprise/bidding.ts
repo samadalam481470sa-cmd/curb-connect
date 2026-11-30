@@ -1,8 +1,11 @@
-import { and, asc, desc, eq, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lte } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import {
+  BidComparisonDetails,
+  CompareEnterpriseBidResponses,
   EnterpriseBidCollection,
+  EnterpriseBidComparison,
   EnterpriseBidPackage,
   EnterpriseBidPackageInput,
   EnterpriseBidPackagePage,
@@ -22,6 +25,9 @@ import { beforeCursor, decodeCursor, msTrunc, pageResult } from '../../http/pagi
 import { problem } from '../../http/problem';
 import { assertRevision, parseIfMatch, setEtag } from '../../http/revision';
 import { audit, checkEnabled, checkProject } from './access';
+import { compareBidResponses } from './bidComparison';
+import { requireBudgetProject } from './budgetAccess';
+import { companyPricing } from './salesEstimateSources';
 
 const ProjectParams = z.object({ projectId: z.uuid() });
 const PackageParams = ProjectParams.extend({ packageId: z.uuid() });
@@ -35,8 +41,13 @@ const manages = {
 const read = { permission: 'job:read' } as const;
 
 type Quote = typeof quotes.$inferSelect;
-function quoteDto(row: Quote) {
-  return { ...row, createdAt: row.createdAt.toISOString() };
+function quoteDto(row: Quote, includeDetails = false) {
+  const { comparisonDetails, ...quote } = row;
+  return {
+    ...quote,
+    ...(includeDetails && comparisonDetails ? { comparisonDetails } : {}),
+    createdAt: row.createdAt.toISOString(),
+  };
 }
 function reviewDto(row: typeof reviews.$inferSelect) {
   return { ...row, reviewedAt: row.reviewedAt.toISOString() };
@@ -189,8 +200,78 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
             ),
           )
           .orderBy(asc(reviews.quoteId), desc(reviews.packageRevision));
-        return { package: row, quotes: items.map(quoteDto), reviews: assessments.map(reviewDto) };
+        return {
+          package: row,
+          quotes: items.map((quote) => quoteDto(quote)),
+          reviews: assessments.map(reviewDto),
+        };
       });
+    },
+  );
+
+  app.post(
+    path + '/:packageId/compare',
+    {
+      config: manages,
+      schema: {
+        tags: ['enterprise'],
+        params: PackageParams,
+        body: CompareEnterpriseBidResponses,
+        response: { 200: EnterpriseBidComparison },
+      },
+    },
+    async (request, reply) => {
+      const { projectId, packageId } = request.params;
+      const { bidPackageId, responseRevisionIds, normalizeCurrency } = request.body;
+      if (bidPackageId !== packageId) throw problem('not_found');
+      const data = await tenantTx(request, async (tx) => {
+        const { org } = await requireBudgetProject(request, tx, projectId);
+        const pack = await getPackage(tx, org.orgId, projectId, packageId);
+        const [items, assessments, pricing] = await Promise.all([
+          tx
+            .select()
+            .from(quotes)
+            .where(
+              and(
+                quoteScope(org.orgId, projectId, packageId),
+                inArray(quotes.id, responseRevisionIds),
+              ),
+            ),
+          tx
+            .selectDistinctOn([reviews.quoteId])
+            .from(reviews)
+            .where(
+              and(
+                reviewScope(org.orgId, projectId, packageId),
+                inArray(reviews.quoteId, responseRevisionIds),
+                lte(reviews.packageRevision, pack.revision),
+              ),
+            )
+            .orderBy(asc(reviews.quoteId), desc(reviews.packageRevision)),
+          companyPricing(tx, org.orgId),
+        ]);
+        const keyed = new Map(items.map((row) => [row.id, row]));
+        if (keyed.size !== responseRevisionIds.length) throw problem('not_found');
+        const nonresponsive = new Set(
+          assessments
+            .filter(({ outcome }) => outcome === 'nonresponsive')
+            .map(({ quoteId }) => quoteId),
+        );
+        return {
+          bidPackageId,
+          packageRevision: pack.revision,
+          scope: pack.scope,
+          normalizeCurrency,
+          readAt: new Date().toISOString(),
+          responses: compareBidResponses(
+            responseRevisionIds.map((id) => keyed.get(id)!),
+            normalizeCurrency,
+            pricing.effectiveOn,
+            nonresponsive,
+          ),
+        };
+      });
+      return reply.header('cache-control', 'private, no-store').send(data);
     },
   );
 
@@ -206,7 +287,14 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (request, reply) => {
-      const { orgId, userId } = requireOrg(request);
+      const actor = requireOrg(request);
+      const { orgId, userId } = actor;
+      if (request.body.comparisonDetails && !actor.permissions.has('org:settings_update')) {
+        throw problem(
+          'forbidden',
+          'Only purchasing managers can record the structured comparison terms.',
+        );
+      }
       const { projectId, packageId } = request.params;
       const revision = parseIfMatch(request);
       const result = await tenantTx(request, async (tx) => {
@@ -215,7 +303,24 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
         const scope = quoteScope(orgId, projectId, packageId);
         const items = await tx.select().from(quotes).where(scope);
         const prior = items.find((row) => row.clientRequestId === request.body.clientRequestId);
-        if (prior) return { row: prior, created: false };
+        if (prior) {
+          const requested = request.body;
+          if (
+            (prior.comparisonDetails || requested.comparisonDetails) &&
+            (prior.createdByUserId !== userId ||
+              prior.vendorName !== requested.vendorName ||
+              prior.amountMinor !== requested.amountMinor ||
+              prior.leadDays !== requested.leadDays ||
+              prior.validThrough !== requested.validThrough ||
+              prior.qualifications !== requested.qualifications ||
+              JSON.stringify(
+                prior.comparisonDetails && BidComparisonDetails.parse(prior.comparisonDetails),
+              ) !== JSON.stringify(requested.comparisonDetails ?? null))
+          ) {
+            throw problem('conflict', 'This request already recorded a different vendor quote.');
+          }
+          return { row: prior, created: false };
+        }
         assertRevision(pack.revision, revision);
         checkCollecting(pack);
         if (items.length >= 100)
@@ -241,7 +346,9 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
         );
         return { row, created: true };
       });
-      return reply.code(result.created ? 201 : 200).send(quoteDto(result.row));
+      return reply
+        .code(result.created ? 201 : 200)
+        .send(quoteDto(result.row, actor.permissions.has('org:settings_update')));
     },
   );
 
@@ -273,10 +380,25 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
         assertRevision(pack.revision, revision);
         checkCollecting(pack);
         const [quote] = await tx
-          .select({ id: quotes.id })
+          .select({ id: quotes.id, comparisonDetails: quotes.comparisonDetails })
           .from(quotes)
           .where(and(quoteScope(orgId, projectId, packageId), eq(quotes.id, quoteId)));
         if (!quote) throw problem('not_found');
+        const hasMissingScope = quote.comparisonDetails?.baseLines.some(
+          ({ quantity, unitPriceMinor }) => quantity === null || unitPriceMinor === null,
+        );
+        const scopeReview = request.body.checklist.find(({ criterion }) => criterion === 'scope');
+        if (
+          hasMissingScope &&
+          request.body.outcome === 'responsive' &&
+          (scopeReview?.result !== 'does_not_meet' || !request.body.exceptionNote)
+        ) {
+          throw problem(
+            'conflict',
+            'Record the missing scope quantities or prices in the scope checklist and document an exception before marking the quote responsive.',
+          );
+        }
+
         const [row] = await tx
           .insert(reviews)
           .values({

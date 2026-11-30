@@ -9,7 +9,7 @@ import {
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
-import type { EnterpriseBidReview } from '@fieldline/contracts';
+import type { EnterpriseBidReview, EnterpriseBidQuote } from '@fieldline/contracts';
 
 const suite = pgSchema('enterprise_suite');
 
@@ -42,6 +42,8 @@ export const enterpriseBidQuotes = suite.table('bid_quotes', {
   leadDays: integer('lead_days').notNull(),
   validThrough: date('valid_through').notNull(),
   qualifications: text('qualifications').notNull().default(''),
+  comparisonDetails:
+    jsonb('comparison_details').$type<NonNullable<EnterpriseBidQuote['comparisonDetails']>>(),
   clientRequestId: uuid('client_request_id').notNull(),
   createdByUserId: uuid('created_by_user_id').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

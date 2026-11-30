@@ -15,6 +15,8 @@ import { errorHint, isApiError } from '../../lib/api';
 import { orgKey, useApi, useSession } from '../../lib/session';
 import { AwardPurchaseOrder } from './EnterprisePurchasing';
 import { BidResponsiveness } from './BidResponsiveness';
+import { BidStructuredTerms, readBidComparisonDetails } from './BidStructuredTerms';
+import { EnterpriseBidComparison } from './EnterpriseBidComparison';
 
 const statuses = {
   collecting: 'Collecting quotes',
@@ -153,11 +155,20 @@ export function EnterpriseBidding({ projectId }: { projectId: string }) {
                       key={selectedId}
                       path={path + '/' + selectedId + '/quotes'}
                       revision={detail.data.package.revision}
+                      manageDetails={canManage}
                       onSaved={invalidate}
                     />
                   </details>
                 )}
                 <h4>Quote comparison</h4>
+                {canManage && (
+                  <EnterpriseBidComparison
+                    key={selectedId}
+                    path={path + '/' + selectedId + '/compare'}
+                    packageId={selectedId}
+                    quotes={detail.data.quotes}
+                  />
+                )}
                 {!detail.data.quotes.length && (
                   <p className="enterprise-empty">No quotes have been recorded.</p>
                 )}
@@ -274,13 +285,17 @@ function BidPackageForm({
 function BidQuoteForm({
   path,
   revision,
+  manageDetails,
   onSaved,
 }: {
   path: string;
   revision: number;
+  manageDetails: boolean;
   onSaved: () => Promise<void>;
 }) {
   const { api } = useApi();
+  const session = useSession();
+  const [structured, setStructured] = useState(false);
   const request = useRef<{ signature: string; id: string; base: number } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -292,12 +307,17 @@ function BidQuoteForm({
     setError('');
     setBusy(true);
     try {
+      const amountMinor = minorUnits(String(data.get('amount') ?? ''));
       const values = {
         vendorName: data.get('vendorName'),
-        amountMinor: minorUnits(String(data.get('amount') ?? '')),
+        amountMinor,
         leadDays: Number(data.get('leadDays')),
         validThrough: data.get('validThrough'),
         qualifications: data.get('qualifications'),
+        comparisonDetails:
+          structured && manageDetails
+            ? readBidComparisonDetails(data, amountMinor, session.me.user.locale)
+            : undefined,
       };
       const signature = JSON.stringify(values);
       if (request.current?.signature !== signature || request.current.base !== revision)
@@ -309,6 +329,7 @@ function BidQuoteForm({
       await api.post(path, body, { ifMatch: revision, schema: EnterpriseBidQuote });
       request.current = null;
       form.reset();
+      setStructured(false);
       await onSaved();
     } catch (cause) {
       setError(message(cause));
@@ -334,6 +355,18 @@ function BidQuoteForm({
       <label>
         Exclusions or qualifications <textarea name="qualifications" maxLength={4000} />
       </label>
+      {manageDetails && (
+        <label>
+          <input
+            type="checkbox"
+            checked={structured}
+            disabled={busy}
+            onChange={(event) => setStructured(event.currentTarget.checked)}
+          />
+          Record comparison terms
+        </label>
+      )}
+      {structured && <BidStructuredTerms disabled={busy} />}
       {error && (
         <p role="alert" className="enterprise-error">
           {error}

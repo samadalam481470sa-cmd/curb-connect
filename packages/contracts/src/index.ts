@@ -63,6 +63,7 @@ export * from './enterpriseChangePricing';
 export * from './enterpriseBlueprintWorkflow';
 export * from './enterpriseDailyLog';
 export * from './enterpriseBidding';
+export * from './enterpriseBidComparison';
 export * from './enterprisePurchasing';
 export * from './enterprisePurchaseCommitments';
 export * from './enterprisePurchaseVariances';

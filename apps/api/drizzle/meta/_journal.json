@@ -813,6 +813,13 @@
       "when": 1796601600082,
       "tag": "0115_enterprise_sales_report_expiry",
       "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "7",
+      "when": 1796601600083,
+      "tag": "0116_enterprise_bid_comparison_details",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { EnterpriseScheduleDate } from './enterpriseSchedule';
+import { BidComparisonDetails } from './enterpriseBidComparison';
 
 export const EnterpriseBidPackageInput = z.object({
   title: z.string().trim().min(2).max(180),
@@ -13,6 +14,7 @@ export const EnterpriseBidQuoteInput = z.object({
   leadDays: z.number().int().min(0).max(3650),
   validThrough: EnterpriseScheduleDate,
   qualifications: z.string().trim().max(4000),
+  comparisonDetails: BidComparisonDetails.optional(),
   clientRequestId: z.uuid(),
 });
 
@@ -30,6 +32,7 @@ export type EnterpriseBidPackage = z.infer<typeof EnterpriseBidPackage>;
 export const EnterpriseBidQuote = EnterpriseBidQuoteInput.omit({ clientRequestId: true }).extend({
   id: z.uuid(),
   createdAt: z.iso.datetime(),
+  comparisonDetails: BidComparisonDetails.nullable().optional(),
 });
 export type EnterpriseBidQuote = z.infer<typeof EnterpriseBidQuote>;
 export const EnterpriseBidPackagePage = z.object({

@@ -785,6 +785,213 @@ describe('Enterprise daily site reports', () => {
 });
 
 describe('Enterprise vendor bidding', () => {
+  it('normalizes reviewed bid scope without modifying source quote terms or treating missing values as zero', async () => {
+    const company = await createCompany(ctx, { roles: ['estimator'] });
+    const foreign = await createCompany(ctx);
+    await project(foreign, 'Unrelated vendor bid project');
+    const projectId = await project(company, 'Structured vendor quotes');
+    const as = company.owner;
+    const target = projectRoute + '/' + projectId + '/bid-packages';
+    const created = await call(ctx, 'POST', target, {
+      as,
+      body: {
+        title: 'Flooring price',
+        scope: 'Install flooring and add any alternate separately.',
+        dueOn: '2099-01-10',
+        clientRequestId: randomUUID(),
+      },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const id = created.json().id as string;
+    const path = target + '/' + id;
+    const base = {
+      scopeCode: 'FLOOR',
+      label: 'Install finish flooring',
+      unit: 'sq_ft',
+      quantity: '18',
+      unitPriceMinor: 1200,
+    };
+    const detail = (
+      sourceBaseMinor: number,
+      lines: (Omit<typeof base, 'quantity'> & { quantity: string | null })[] = [base],
+    ) => ({
+      sourceCurrency: 'USD',
+      sourceBaseMinor,
+      baseLines: lines,
+      taxMinor: 1200,
+      alternates: [{ scopeCode: 'ALT', label: 'Alternate finish', amountMinor: 1500, leadDays: 2 }],
+      exclusions: ['Subfloor repairs'],
+    });
+    async function quote(
+      revision: number,
+      name: string,
+      amountMinor: number,
+      comparisonDetails?: object,
+    ) {
+      const recorded = await call(ctx, 'POST', path + '/quotes', {
+        as,
+        headers: { 'if-match': '"' + revision + '"' },
+        body: {
+          vendorName: name,
+          amountMinor,
+          leadDays: 8,
+          validThrough: '2099-01-31',
+          qualifications: 'Includes labor.',
+          comparisonDetails,
+          clientRequestId: randomUUID(),
+        },
+      });
+      expect(recorded.statusCode, recorded.body).toBe(201);
+      return recorded.json().id as string;
+    }
+    const yardQuote = {
+      vendorName: 'Yards vendor',
+      amountMinor: 20_000,
+      leadDays: 8,
+      validThrough: '2099-01-31',
+      qualifications: 'Includes labor.',
+      comparisonDetails: detail(20_000, [{ ...base, unit: 'sq_yd', quantity: '2', unitPriceMinor: 10_000 }]),
+      clientRequestId: randomUUID(),
+    };
+    const recordYards = (body: object) => call(ctx, 'POST', path + '/quotes', {
+      as, headers: { 'if-match': '"1"' }, body,
+    });
+    const original = await recordYards(yardQuote);
+    expect(original.statusCode, original.body).toBe(201);
+    const retry = await recordYards(yardQuote);
+    expect(retry.statusCode, retry.body).toBe(200);
+    expect(retry.json()).toEqual(original.json());
+    expect((await recordYards({ ...yardQuote, amountMinor: 22_000 })).statusCode).toBe(409);
+    const yards = original.json().id as string;
+    const feet = await quote(2, 'Feet vendor', 21_600, detail(21_600));
+    const missing = await quote(3, 'Missing quantity vendor', 21_600, {
+      ...detail(21_600, [{ ...base, quantity: null }]),
+      taxMinor: null,
+      alternates: [
+        {
+          scopeCode: 'ALT',
+          label: 'Quoted alternate without price',
+          amountMinor: null,
+          leadDays: null,
+        },
+      ],
+    });
+    const foreignCurrency = await quote(4, 'Euro vendor', 24_000, {
+      ...detail(21_600),
+      sourceCurrency: 'EUR',
+    });
+    const historical = await quote(5, 'Lump sum vendor', 23_000);
+    const readSource = () =>
+      ctx.owner
+        .client`select id, amount_minor, comparison_details from enterprise_suite.bid_quotes where package_id = ${id} order by id`;
+    const before = await readSource();
+    const request = {
+      bidPackageId: id,
+      responseRevisionIds: [yards, feet, missing, foreignCurrency, historical],
+      normalizeCurrency: 'USD',
+    };
+    const compare = (body = request, actor = as) =>
+      call(ctx, 'POST', path + '/compare', { as: actor, body });
+    const view = await compare();
+    expect(view.statusCode, view.body).toBe(200);
+    expect(view.json()).toMatchObject({
+      bidPackageId: id,
+      packageRevision: 6,
+      normalizeCurrency: 'USD',
+      responses: [
+        {
+          responseRevisionId: yards,
+          sourceAmountMinor: 20_000,
+          comparableBaseMinor: 20_000,
+          taxMinor: 1200,
+          quoteTotalWithTaxMinor: 21_200,
+          lines: [
+            {
+              quantity: '2',
+              unit: 'sq_yd',
+              normalizedQuantity: '18',
+              normalizedUnit: 'sq_ft',
+              lineMinor: '20000',
+            },
+          ],
+          alternates: [{ label: 'Alternate finish', amountMinor: 1500 }],
+          exclusions: ['Subfloor repairs'],
+          risks: [],
+        },
+        {
+          responseRevisionId: feet,
+          comparableBaseMinor: 21_600,
+          lines: [{ normalizedQuantity: '18', normalizedUnit: 'sq_ft' }],
+          risks: [],
+        },
+        {
+          responseRevisionId: missing,
+          comparableBaseMinor: null,
+          taxMinor: null,
+          quoteTotalWithTaxMinor: null,
+          lines: [{ normalizedQuantity: null, lineMinor: null }],
+          risks: expect.arrayContaining([
+            { code: 'quantity_missing', scopeCode: 'FLOOR' },
+            { code: 'tax_missing' },
+            { code: 'alternate_price_missing', scopeCode: 'ALT' },
+          ]),
+        },
+        {
+          responseRevisionId: foreignCurrency,
+          sourceCurrency: 'EUR',
+          sourceAmountMinor: 21_600,
+          comparableBaseMinor: null,
+          risks: [{ code: 'currency_unavailable' }],
+        },
+        {
+          responseRevisionId: historical,
+          sourceCurrency: null,
+          sourceAmountMinor: 23_000,
+          comparableBaseMinor: null,
+          risks: [{ code: 'breakdown_missing' }],
+        },
+      ],
+    });
+    expect((await compare(request, company.as('estimator'))).statusCode).toBe(403);
+    expect((await compare(request, foreign.owner)).statusCode).toBe(404);
+    expect((await compare({ ...request, responseRevisionIds: [yards, yards] })).statusCode).toBe(
+      400,
+    );
+    expect(
+      (await compare({ ...request, responseRevisionIds: [yards, randomUUID()] })).statusCode,
+    ).toBe(404);
+    const normal = await call(ctx, 'GET', path, { as: company.as('estimator') });
+    expect(normal.statusCode, normal.body).toBe(200);
+    expect(normal.json().quotes.find((row: { id: string }) => row.id === yards)).not.toHaveProperty(
+      'comparisonDetails',
+    );
+    expect(await readSource()).toEqual(before);
+    const checks = [
+      { criterion: 'scope', result: 'meets', evidence: 'Vendor provided all flooring.' },
+      { criterion: 'schedule', result: 'meets', evidence: 'Lead time fits the schedule.' },
+      { criterion: 'qualifications', result: 'meets', evidence: 'Bidder qualifications verified.' },
+    ];
+    const review = (checklist: object[], exceptionNote: string | null) =>
+      call(ctx, 'POST', path + '/quotes/' + missing + '/reviews', {
+        as,
+        headers: { 'if-match': '"6"' },
+        body: {
+          outcome: 'responsive',
+          checklist,
+          rationale: 'Reviewed pricing and project scope.',
+          exceptionNote,
+          clientRequestId: randomUUID(),
+        },
+      });
+    expect((await review(checks, null)).statusCode).toBe(409);
+    const recorded = await review(
+      [{ ...checks[0], result: 'does_not_meet' }, ...checks.slice(1)],
+      'Purchasing approved a written exception for the missing floor quantity.',
+    );
+    expect(recorded.statusCode, recorded.body).toBe(201);
+    expect(await readSource()).toEqual(before);
+  });
+
   it('compares actual quotes, checks stale and expired decisions, and freezes the award', async () => {
     const company = await createCompany(ctx, { roles: ['estimator'] });
     const outsider = await createCompany(ctx);
