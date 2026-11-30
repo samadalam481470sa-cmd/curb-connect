@@ -1,5 +1,5 @@
 eccodes>=2.40
-# ecCodes C library as a wheel (eccodes finds it through ECCODES_HOME on Vercel).
+# ecCodes C library as a wheel (Vercel did not install it on its own).
 eccodeslib
 shapely>=2.0
 psycopg[binary]>=3.2
