@@ -4,6 +4,7 @@ import {
   EnterpriseBidCollection,
   EnterpriseBidPackage,
   EnterpriseBidPackageInput,
+  type EnterpriseBidPackageDecision,
   EnterpriseBidPackagePage,
   EnterpriseBidQuote,
   EnterpriseBidQuoteInput,
@@ -15,6 +16,7 @@ import { errorHint, isApiError } from '../../lib/api';
 import { orgKey, useApi, useSession } from '../../lib/session';
 import { AwardPurchaseOrder } from './EnterprisePurchasing';
 import { BidResponsiveness } from './BidResponsiveness';
+import { BidAwardAuthorization } from './BidAwardAuthorization';
 import { BidStructuredTerms, readBidComparisonDetails } from './BidStructuredTerms';
 import { EnterpriseBidComparison } from './EnterpriseBidComparison';
 
@@ -145,6 +147,19 @@ export function EnterpriseBidding({ projectId }: { projectId: string }) {
                   {statuses[detail.data.package.status]}
                 </p>
                 <p className="enterprise-bid-scope">{detail.data.package.scope}</p>
+                {currentPackage.award && (
+                  <ul aria-label="Recorded award outcomes">
+                    {currentPackage.award.outcomes.map(({ responseRevisionId, outcome }) => (
+                      <li key={responseRevisionId}>
+                        {
+                          detail.data?.quotes.find(({ id }) => id === responseRevisionId)
+                            ?.vendorName
+                        }{' '}
+                        · {outcome === 'selected' ? 'Selected' : 'Declined'}
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 {detail.data.package.decisionNote && (
                   <p>Decision: {detail.data.package.decisionNote}</p>
                 )}
@@ -207,6 +222,7 @@ export function EnterpriseBidding({ projectId }: { projectId: string }) {
                     projectId={projectId}
                     packageId={selectedId}
                     awardRevision={detail.data.package.revision}
+                    awardId={detail.data.package.award?.id}
                   />
                 )}
               </>
@@ -389,54 +405,79 @@ function BidDecision({
   onSaved: () => Promise<void>;
 }) {
   const { api } = useApi();
+  const [quoteId, selectQuote] = useState('');
+  const [approvalId, selectApproval] = useState('');
+  const selected = data.quotes.find(({ id }) => id === quoteId);
+  const requiresApproval = selected?.requiresAwardApproval === true;
   const decision = useMutation({
-    mutationFn: (body: { quoteId: string | null; note: string }) =>
+    mutationFn: (body: z.infer<typeof EnterpriseBidPackageDecision>) =>
       api.post(path, body, { ifMatch: data.package.revision, schema: EnterpriseBidPackage }),
     onSuccess: onSaved,
   });
 
   return (
-    <form
-      className="enterprise-form"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const form = new FormData(event.currentTarget);
-        const id = String(form.get('quote') ?? '');
-        decision.mutate({
-          quoteId: id === 'close' ? null : id,
-          note: String(form.get('note') ?? ''),
-        });
-      }}
-    >
-      <label>
-        Award decision
-        <select name="quote" required defaultValue="">
-          <option value="">Select a decision</option>
-          {data.quotes.map((quote) => {
-            const nonresponsive = data.reviews.some(
-              (review) => review.quoteId === quote.id && review.outcome === 'nonresponsive',
-            );
-            return (
-              <option key={quote.id} value={quote.id} disabled={nonresponsive}>
-                {nonresponsive ? 'Nonresponsive' : 'Award'} {quote.vendorName} ·{' '}
-                {money(quote.amountMinor)}
-              </option>
-            );
-          })}
-          <option value="close">Close without award</option>
-        </select>
-      </label>
-      <label>
-        Award or close reason <input name="note" required minLength={3} maxLength={1000} />
-      </label>
-      {decision.isError && (
-        <p role="alert" className="enterprise-error">
-          {message(decision.error)}
-        </p>
+    <>
+      <form
+        className="enterprise-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          decision.mutate({
+            quoteId: quoteId === 'close' ? null : quoteId,
+            note: String(form.get('note') ?? ''),
+            ...(requiresApproval && approvalId ? { approvalId } : {}),
+          });
+        }}
+      >
+        <label>
+          Award decision
+          <select
+            name="quote"
+            required
+            value={quoteId}
+            onChange={(event) => {
+              selectQuote(event.target.value);
+              selectApproval('');
+              decision.reset();
+            }}
+          >
+            <option value="">Select a decision</option>
+            {data.quotes.map((quote) => {
+              const nonresponsive = data.reviews.some(
+                (review) => review.quoteId === quote.id && review.outcome === 'nonresponsive',
+              );
+              return (
+                <option key={quote.id} value={quote.id} disabled={nonresponsive}>
+                  {nonresponsive ? 'Nonresponsive' : 'Award'} {quote.vendorName} ·{' '}
+                  {money(quote.amountMinor)}
+                </option>
+              );
+            })}
+            <option value="close">Close without award</option>
+          </select>
+        </label>
+        <label>
+          Award or close reason <input name="note" required minLength={3} maxLength={1000} />
+        </label>
+        {decision.isError && (
+          <p role="alert" className="enterprise-error">
+            {message(decision.error)}
+          </p>
+        )}
+        <button type="submit" disabled={decision.isPending || (requiresApproval && !approvalId)}>
+          {decision.isPending ? 'Recording…' : 'Record final decision'}
+        </button>
+      </form>
+      {selected && requiresApproval && (
+        <BidAwardAuthorization
+          key={selected.id + ':' + data.package.revision}
+          target={path.replace(/\/decision$/, '/award-approvals')}
+          quote={selected}
+          packageRevision={data.package.revision}
+          selected={approvalId}
+          onSelect={selectApproval}
+        />
       )}
-      <button type="submit" disabled={decision.isPending}>
-        {decision.isPending ? 'Recording…' : 'Record final decision'}
-      </button>
-    </form>
+    </>
   );
 }

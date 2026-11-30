@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { EnterpriseScheduleDate } from './enterpriseSchedule';
 import { BidComparisonDetails } from './enterpriseBidComparison';
+import { EnterpriseBidAwardRecord } from './enterpriseBidAward';
 
 export const EnterpriseBidPackageInput = z.object({
   title: z.string().trim().min(2).max(180),
@@ -26,6 +27,7 @@ export const EnterpriseBidPackage = EnterpriseBidPackageInput.omit({
   status: z.enum(['collecting', 'awarded', 'closed']),
   awardedQuoteId: z.uuid().nullable(),
   decisionNote: z.string().nullable(),
+  award: EnterpriseBidAwardRecord.optional(),
 });
 export type EnterpriseBidPackage = z.infer<typeof EnterpriseBidPackage>;
 
@@ -33,6 +35,7 @@ export const EnterpriseBidQuote = EnterpriseBidQuoteInput.omit({ clientRequestId
   id: z.uuid(),
   createdAt: z.iso.datetime(),
   comparisonDetails: BidComparisonDetails.nullable().optional(),
+  requiresAwardApproval: z.literal(true).optional(),
 });
 export type EnterpriseBidQuote = z.infer<typeof EnterpriseBidQuote>;
 export const EnterpriseBidPackagePage = z.object({

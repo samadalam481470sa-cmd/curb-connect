@@ -3,12 +3,14 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import {
   EnterprisePurchaseCostCode,
+  EnterprisePurchaseAwardConversion,
   EnterprisePurchaseOrder,
-  EnterprisePurchaseOrderDetails,
+  EnterprisePurchaseOrderWrite,
   EnterprisePurchaseOrderLookup,
   EnterprisePurchasingPage,
 } from '@fieldline/contracts';
 import { enterpriseBidQuotes as quotes } from '../../db/schema/enterpriseBidding';
+import { enterpriseBidApprovedAwards as approvedAwards } from '../../db/schema/enterpriseBidAward';
 import {
   enterprisePurchaseCostCodes as costCodes,
   enterprisePurchaseOrders as orders,
@@ -18,6 +20,7 @@ import { requireOrg, tenantTx } from '../../http/context';
 import { beforeCursor, decodeCursor, msTrunc, pageResult } from '../../http/pagination';
 import { problem } from '../../http/problem';
 import { assertRevision, parseIfMatch, setEtag } from '../../http/revision';
+import { enqueue } from '../../jobs/outbox';
 import { audit, checkEnabled, checkProject } from './access';
 import { getPackage } from './bidding';
 import { queueDraftPurchaseAdvisory } from './financeVarianceAlerts';
@@ -30,6 +33,10 @@ import {
 import purchaseCommitments, { enqueuePurchaseCommitment } from './purchaseCommitments';
 import purchaseVariances from './purchaseVariances';
 import { assertPurchaseVarianceCleared } from './purchaseVarianceData';
+import { purchaseSourceLineSnapshot } from './purchaseSourceLineSnapshot';
+import purchaseDeliveryAddresses, {
+  resolvePurchaseDeliveryAddress,
+} from './purchaseDeliveryAddresses';
 
 const ProjectParams = z.object({ projectId: z.uuid() });
 const BidParams = ProjectParams.extend({ packageId: z.uuid() });
@@ -54,8 +61,11 @@ function codeScope(orgId: string, projectId: string) {
 
 type Order = typeof orders.$inferSelect;
 function orderDto(order: Order) {
+  const { deliveryAddressId, awardSource, ...fields } = order;
   return {
-    ...order,
+    ...fields,
+    ...(deliveryAddressId ? { deliveryAddressId } : {}),
+    ...(awardSource ? { awardSource } : {}),
     createdAt: order.createdAt.toISOString(),
     issuedAt: order.issuedAt?.toISOString() ?? null,
   };
@@ -83,6 +93,7 @@ async function requireCostCode(tx: Tx, orgId: string, projectId: string, code: s
 const enterprisePurchasingModule: FastifyPluginAsyncZod = async (app) => {
   await app.register(purchaseCommitments);
   await app.register(purchaseVariances);
+  await app.register(purchaseDeliveryAddresses);
 
   app.get(
     ordersPath,
@@ -226,7 +237,7 @@ const enterprisePurchasingModule: FastifyPluginAsyncZod = async (app) => {
       schema: {
         tags: ['enterprise'],
         params: BidParams,
-        body: EnterprisePurchaseOrderDetails.strict(),
+        body: EnterprisePurchaseAwardConversion,
         response: { 200: EnterprisePurchaseOrder, 201: EnterprisePurchaseOrder },
       },
     },
@@ -260,15 +271,48 @@ const enterprisePurchasingModule: FastifyPluginAsyncZod = async (app) => {
             ),
           );
         if (!quote) throw problem('conflict', 'The awarded quote is unavailable.');
+        const awardId = request.body.awardId;
+        let awardSource;
+        if (awardId) {
+          const [approved] = await tx
+            .select()
+            .from(approvedAwards)
+            .where(
+              and(
+                eq(approvedAwards.orgId, orgId),
+                eq(approvedAwards.projectId, projectId),
+                eq(approvedAwards.packageId, packageId),
+                eq(approvedAwards.id, awardId),
+                eq(approvedAwards.quoteId, quote.id),
+                eq(approvedAwards.packageRevision, pack.revision),
+              ),
+            );
+          if (!approved) throw problem('not_found');
+          if (approved.budget.costCode !== request.body.costCode)
+            throw problem('validation_failed', 'Use the cost code approved for the awarded scope.');
+          awardSource = purchaseSourceLineSnapshot(quote, {
+            id: approved.id,
+            approvalId: approved.approvalId,
+            costCode: approved.budget.costCode,
+          });
+        }
+        const address = await resolvePurchaseDeliveryAddress(
+          tx,
+          { orgId, projectId },
+          request.body,
+        );
         const [row] = await tx
           .insert(orders)
           .values({
-            ...request.body,
+            costCode: request.body.costCode,
+            requestedDeliveryOn: request.body.requestedDeliveryOn,
+            ...address,
             orgId,
             projectId,
             bidPackageId: packageId,
             quoteId: quote.id,
             awardRevision: pack.revision,
+            awardSource,
             title: pack.title,
             scope: pack.scope,
             vendorName: quote.vendorName,
@@ -289,6 +333,17 @@ const enterprisePurchasingModule: FastifyPluginAsyncZod = async (app) => {
           row,
         );
         await queueDraftPurchaseAdvisory(tx, row, request.id);
+        if (row.deliveryAddressId) {
+          await enqueue(tx, {
+            orgId,
+            task: 'purchase.delivery_linked',
+            aggregateType: 'purchase_order',
+            aggregateId: row.id,
+            payload: { projectId, orderId: row.id, deliveryAddressId: row.deliveryAddressId },
+            correlationId: request.id,
+            jobKey: 'purchase.delivery_linked:' + row.id,
+          });
+        }
         return { row, created: true };
       });
       setEtag(reply, result.row.revision);
@@ -303,7 +358,7 @@ const enterprisePurchasingModule: FastifyPluginAsyncZod = async (app) => {
       schema: {
         tags: ['enterprise'],
         params: OrderParams,
-        body: EnterprisePurchaseOrderDetails.strict(),
+        body: EnterprisePurchaseOrderWrite,
         response: { 200: EnterprisePurchaseOrder },
       },
     },
@@ -317,10 +372,23 @@ const enterprisePurchasingModule: FastifyPluginAsyncZod = async (app) => {
         const prior = await lockOrder(tx, orgId, projectId, orderId);
         assertRevision(prior.revision, revision);
         if (prior.status !== 'draft') throw problem('conflict', 'Issued orders cannot be edited.');
+        if (prior.awardSource && prior.costCode !== request.body.costCode)
+          throw problem('conflict', 'Keep the cost code approved for the original awarded lines.');
         await requireCostCode(tx, orgId, projectId, request.body.costCode);
+        const address = await resolvePurchaseDeliveryAddress(
+          tx,
+          { orgId, projectId },
+          request.body,
+          prior,
+        );
         const [updated] = await tx
           .update(orders)
-          .set({ ...request.body, revision: prior.revision + 1 })
+          .set({
+            costCode: request.body.costCode,
+            requestedDeliveryOn: request.body.requestedDeliveryOn,
+            ...address,
+            revision: prior.revision + 1,
+          })
           .where(and(orderScope(orgId, projectId), eq(orders.id, orderId)))
           .returning();
         if (!updated) throw problem('not_found');

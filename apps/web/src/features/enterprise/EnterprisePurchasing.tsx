@@ -3,12 +3,15 @@
 import {
   EnterprisePurchaseCostCode,
   EnterprisePurchaseOrder,
-  EnterprisePurchaseOrderDetails,
+  EnterprisePurchaseDeliveryAddress,
+  EnterprisePurchaseDeliveryAddresses,
+  EnterprisePurchaseAwardConversion,
+  SavePurchaseDeliveryAddress,
   EnterprisePurchaseOrderLookup,
   EnterprisePurchasingPage,
 } from '@fieldline/contracts';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { z } from 'zod';
 import { errorHint } from '../../lib/api';
 import { orgKey, useApi, useSession } from '../../lib/session';
@@ -16,7 +19,8 @@ import { EnterprisePurchaseCommitments } from './EnterprisePurchaseCommitments';
 import { EnterprisePurchaseVariances } from './EnterprisePurchaseVariances';
 
 type CostCode = z.infer<typeof EnterprisePurchaseCostCode>;
-type OrderDetails = z.infer<typeof EnterprisePurchaseOrderDetails>;
+type OrderDetails = z.infer<typeof EnterprisePurchaseAwardConversion>;
+type SavedAddress = z.infer<typeof EnterprisePurchaseDeliveryAddress>;
 
 function message(error: unknown) {
   if (error instanceof z.ZodError) return error.issues[0]?.message ?? 'Check the order fields.';
@@ -117,12 +121,82 @@ function CostCodeForm({ projectId }: { projectId: string }) {
   );
 }
 
+function SaveDeliveryAddress({ projectId }: { projectId: string }) {
+  const { api } = useApi();
+  const { path, key } = usePurchasing(projectId);
+  const cache = useQueryClient();
+  const retry = useRef<{ signature: string; id: string } | null>(null);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState('');
+  const mutation = useMutation({
+    mutationFn: (body: z.infer<typeof SavePurchaseDeliveryAddress>) =>
+      api.post(path + '/purchase-delivery-addresses', body, {
+        schema: EnterprisePurchaseDeliveryAddress,
+      }),
+    onSuccess: () => cache.invalidateQueries({ queryKey: [...key, 'delivery-addresses'] }),
+  });
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (mutation.isPending) return;
+    const form = event.currentTarget;
+    const data = Object.fromEntries(new FormData(form));
+    setError('');
+    setSaved('');
+    const signature = JSON.stringify(data);
+    if (retry.current?.signature !== signature)
+      retry.current = { signature, id: crypto.randomUUID() };
+    try {
+      const result = await mutation.mutateAsync(
+        SavePurchaseDeliveryAddress.parse({
+          ...data,
+          clientRequestId: retry.current.id,
+        }),
+      );
+      setSaved(result.label + ' is available for this project.');
+      form.reset();
+      retry.current = null;
+    } catch (cause) {
+      setError(message(cause));
+    }
+  }
+  return (
+    <details>
+      <summary>Save a project delivery address</summary>
+      <form
+        className="enterprise-form"
+        aria-label="Save project delivery address"
+        onSubmit={(event) => void submit(event)}
+      >
+        <label>
+          Delivery location name <input name="label" required minLength={2} maxLength={160} />
+        </label>
+        <label>
+          Full delivery address <textarea name="address" required minLength={5} maxLength={1000} />
+        </label>
+        {error && (
+          <p role="alert" className="enterprise-error">
+            {error}
+          </p>
+        )}
+        {saved && <p role="status">{saved}</p>}
+        <button type="submit" disabled={mutation.isPending}>
+          {mutation.isPending ? 'Saving…' : 'Save delivery address'}
+        </button>
+      </form>
+    </details>
+  );
+}
+
 function PurchaseOrderForm({
+  addresses,
+  awardId,
   codes,
   order,
   onSave,
   onCancel,
 }: {
+  addresses: SavedAddress[];
+  awardId?: string;
   codes: CostCode[];
   order: EnterprisePurchaseOrder | null;
   onSave: (body: OrderDetails) => Promise<unknown>;
@@ -130,6 +204,9 @@ function PurchaseOrderForm({
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [addressId, selectAddress] = useState(order?.deliveryAddressId ?? '');
+  const [customAddress, setCustomAddress] = useState(order?.deliveryAddress ?? '');
+  const address = addresses.find(({ id }) => id === addressId);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -137,9 +214,12 @@ function PurchaseOrderForm({
     setError('');
     setSaving(true);
     try {
-      const body = EnterprisePurchaseOrderDetails.parse({
+      const body = EnterprisePurchaseAwardConversion.parse({
         costCode: fields.get('costCode'),
-        deliveryAddress: fields.get('deliveryAddress'),
+        ...(!order && awardId && fields.get('copyLines') ? { awardId } : {}),
+        ...(addressId
+          ? { deliveryAddressId: addressId }
+          : { deliveryAddress: fields.get('deliveryAddress') }),
         requestedDeliveryOn: fields.get('requestedDeliveryOn') || null,
       });
       await onSave(body);
@@ -163,16 +243,42 @@ function PurchaseOrderForm({
           ))}
         </select>
       </label>
-      <label>
-        Delivery address
-        <textarea
-          name="deliveryAddress"
-          defaultValue={order?.deliveryAddress}
-          required
-          minLength={5}
-          maxLength={1000}
-        />
-      </label>
+      {(addresses.length > 0 || addressId) && (
+        <label>
+          Saved project delivery address
+          <select value={addressId} onChange={(event) => selectAddress(event.target.value)}>
+            <option value="">Enter an address</option>
+            {addresses.map(({ id, label }) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+            {addressId && !address && <option value={addressId}>Current saved address</option>}
+          </select>
+        </label>
+      )}
+      {addressId ? (
+        <p className="enterprise-bid-scope">{address?.address ?? order?.deliveryAddress}</p>
+      ) : (
+        <label>
+          Delivery address
+          <textarea
+            name="deliveryAddress"
+            value={customAddress}
+            onChange={(event) => setCustomAddress(event.target.value)}
+            required
+            minLength={5}
+            maxLength={1000}
+          />
+        </label>
+      )}
+      {!order && awardId && (
+        <label>
+          <input type="checkbox" name="copyLines" disabled={!addressId} />
+          Copy exact awarded line items
+          {!addressId && <small>Select a saved delivery address to copy the awarded lines.</small>}
+        </label>
+      )}
       <label>
         Requested delivery date (optional)
         <input
@@ -224,6 +330,51 @@ function PurchaseOrderDetails({ order }: { order: EnterprisePurchaseOrder }) {
           </>
         )}
       </dl>
+      {order.awardSource && (
+        <div className="enterprise-scroll">
+          <table>
+            <caption>Approved award line items</caption>
+            <thead>
+              <tr>
+                <th scope="col">Scope</th>
+                <th scope="col">Quantity</th>
+                <th scope="col">Unit price</th>
+                <th scope="col">Cost code</th>
+                <th scope="col">Extended amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              {order.awardSource.lines.map((line) => (
+                <tr key={line.scopeCode}>
+                  <th scope="row">
+                    {line.scopeCode} · {line.label}
+                  </th>
+                  <td>
+                    {line.quantity} {line.unit}
+                  </td>
+                  <td>{money(line.unitPriceMinor)}</td>
+                  <td>{line.costCode}</td>
+                  <td>{money(line.extendedMinor)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <th scope="row" colSpan={4}>
+                  Quoted tax
+                </th>
+                <td>{money(order.awardSource.taxMinor)}</td>
+              </tr>
+              <tr>
+                <th scope="row" colSpan={4}>
+                  Approved total
+                </th>
+                <td>{money(order.awardSource.totalMinor)}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      )}
     </>
   );
 }
@@ -232,10 +383,12 @@ export function AwardPurchaseOrder({
   projectId,
   packageId,
   awardRevision,
+  awardId,
 }: {
   projectId: string;
   packageId: string;
   awardRevision: number;
+  awardId?: string;
 }) {
   const { api } = useApi();
   const { path, key, canManage, invalidate } = usePurchasing(projectId);
@@ -252,6 +405,14 @@ export function AwardPurchaseOrder({
   const order = lookup.data?.order ?? null;
   const canEdit = canManage && lookup.isSuccess && order?.status !== 'issued';
   const codes = usePurchaseOrders(projectId, canEdit && editing !== null);
+  const delivery = useQuery({
+    queryKey: [...key, 'delivery-addresses'],
+    queryFn: () =>
+      api.get(path + '/purchase-delivery-addresses', {
+        schema: EnterprisePurchaseDeliveryAddresses,
+      }),
+    enabled: canEdit && editing !== null,
+  });
   const save = useMutation({
     mutationFn: ({
       body,
@@ -338,7 +499,15 @@ export function AwardPurchaseOrder({
             <p>Add a project purchase cost code to continue.</p>
           )}
           <CostCodeForm projectId={projectId} />
+          <SaveDeliveryAddress projectId={projectId} />
+          {delivery.error && (
+            <p role="alert" className="enterprise-error">
+              {message(delivery.error)}
+            </p>
+          )}
           <PurchaseOrderForm
+            addresses={delivery.data?.items ?? []}
+            awardId={awardId}
             codes={codes.data?.pages[0]?.costCodes ?? []}
             order={editing.order}
             onSave={(body) => save.mutateAsync({ body, baseline: editing })}

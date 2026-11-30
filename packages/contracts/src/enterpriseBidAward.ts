@@ -1,0 +1,53 @@
+import { z } from 'zod';
+
+const id = z.uuid();
+const money = z.string().regex(/^\d+$/);
+const signed = z.string().regex(/^-?\d+$/);
+const reason = z.string().trim().min(3).max(1000);
+
+export const ApproveEnterpriseBidAward = z.strictObject({
+  responseRevisionId: id,
+  costCodeId: id,
+  reason,
+  clientRequestId: id,
+});
+export const EnterpriseBidAwardBudget = z.object({
+  budgetId: id,
+  budgetVersion: z.number().int().positive(),
+  costCodeId: id,
+  costCode: z.string(),
+  allocationMinor: money,
+  openAwardsMinor: money,
+  committedMinor: money,
+  availableMinor: signed,
+});
+export const EnterpriseBidAwardApproval = ApproveEnterpriseBidAward.omit({
+  clientRequestId: true,
+}).extend({
+  id,
+  reviewId: id,
+  checkedPackageRevision: z.number().int().positive(),
+  amountMinor: money,
+  budget: EnterpriseBidAwardBudget,
+  approvedAt: z.iso.datetime(),
+});
+export const EnterpriseBidAwardOptions = z.object({
+  costCodes: z.array(z.object({ id, code: z.string(), label: z.string() })),
+  approvals: z.array(EnterpriseBidAwardApproval),
+});
+export const EnterpriseBidPackageDecision = z.strictObject({
+  quoteId: id.nullable(),
+  note: reason,
+  approvalId: id.optional(),
+});
+export const EnterpriseBidAwardRecord = z.object({
+  id,
+  approvalId: id,
+  quoteId: id,
+  packageRevision: z.number().int().positive(),
+  reason,
+  awardedAt: z.iso.datetime(),
+  outcomes: z.array(
+    z.object({ responseRevisionId: id, outcome: z.enum(['selected', 'declined']) }),
+  ),
+});

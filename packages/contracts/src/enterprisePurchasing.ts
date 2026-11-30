@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { EnterpriseScheduleDate } from './enterpriseSchedule';
+import { PurchaseAwardSource } from './enterprisePurchaseSourceLines';
 
 export const EnterprisePurchaseCostCode = z.object({
   code: z
@@ -18,9 +19,45 @@ export const EnterprisePurchaseOrderDetails = z.object({
   requestedDeliveryOn: EnterpriseScheduleDate.nullable(),
 });
 
+export const EnterprisePurchaseDeliveryAddress = z.strictObject({
+  id: z.uuid(),
+  label: z.string().trim().min(2).max(160),
+  address: EnterprisePurchaseOrderDetails.shape.deliveryAddress,
+  createdAt: z.iso.datetime(),
+});
+export const SavePurchaseDeliveryAddress = EnterprisePurchaseDeliveryAddress.omit({
+  id: true,
+  createdAt: true,
+}).extend({ clientRequestId: z.uuid() });
+export const EnterprisePurchaseDeliveryAddresses = z.object({
+  items: z.array(EnterprisePurchaseDeliveryAddress),
+});
+export const EnterprisePurchaseOrderWrite = EnterprisePurchaseOrderDetails.extend({
+  deliveryAddress: EnterprisePurchaseOrderDetails.shape.deliveryAddress.optional(),
+  deliveryAddressId: z.uuid().optional(),
+})
+  .strict()
+  .refine(
+    ({ deliveryAddress, deliveryAddressId }) =>
+      Boolean(deliveryAddress) !== Boolean(deliveryAddressId),
+    {
+      message: 'Select a saved address or enter a delivery address.',
+      path: ['deliveryAddress'],
+    },
+  );
+
+export const EnterprisePurchaseAwardConversion = EnterprisePurchaseOrderWrite.safeExtend({
+  awardId: z.uuid().optional(),
+}).refine(({ awardId, deliveryAddressId }) => !awardId || Boolean(deliveryAddressId), {
+  message: 'Select a saved project delivery address to copy awarded lines.',
+  path: ['deliveryAddressId'],
+});
+
 export const EnterprisePurchaseOrder = EnterprisePurchaseOrderDetails.extend({
   id: z.uuid(),
   bidPackageId: z.uuid(),
+  deliveryAddressId: z.uuid().optional(),
+  awardSource: PurchaseAwardSource.optional(),
   quoteId: z.uuid(),
   title: z.string(),
   scope: z.string(),

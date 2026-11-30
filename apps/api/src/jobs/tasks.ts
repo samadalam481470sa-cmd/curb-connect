@@ -82,6 +82,8 @@ import { notifyAssemblyEvent, ProjectAssemblyEvent } from '../modules/enterprise
 import { EstimatePricingSavedEvent, notifyEstimatePricingSaved } from '../modules/enterprise/estimatePricingNotification';
 import { EstimateScheduleEvent, notifyEstimateSchedule } from '../modules/enterprise/estimateScheduleNotifications';
 import { QuestionnaireEvent, notifyQuestionnaireEvent } from '../modules/enterprise/estimateQuestionnaireNotifications';
+import { BidAwardEvent, notifyBidAward } from '../modules/enterprise/bidAwardNotifications';
+import { PurchaseDeliveryLinkEvent, notifySavedPurchaseDelivery } from '../modules/enterprise/purchaseDeliveryNotifications';
 import { JOB_TASKS, type JobTask } from './outbox';
 import { outreachTasks } from './outreach';
 import { permitSourcesTasks } from './permitSources';
@@ -703,6 +705,15 @@ function notifyEstimateQuestionnaire(phase: 'prepared' | 'answers_submitted' | '
   };
 }
 
+function notifyVendorBidAward(phase: 'approved' | 'awarded'): Handler {
+  return async (payload, deps) => {
+    const event = BidAwardEvent.parse(payload);
+    await inOrg(deps, payload.orgId, (tx) =>
+      notifyBidAward(tx, payload.orgId, payload.eventId, event, phase),
+    );
+  };
+}
+
 const notifySalesEstimate: Handler = async (payload, deps) => {
   const scope = z.object({ opportunityId: z.uuid(), estimateId: z.uuid() }).parse(payload);
   await inOrg(deps, payload.orgId, (tx) =>
@@ -1185,6 +1196,14 @@ const HANDLERS: Record<JobTask, Handler> = {
   },
   'estimating.assembly_published': notifyEstimateAssembly('published'),
   'estimating.assembly_applied': notifyEstimateAssembly('applied'),
+  'bid.award_approved': notifyVendorBidAward('approved'),
+  'bid.award_awarded': notifyVendorBidAward('awarded'),
+  'purchase.delivery_linked': async (payload, deps) => {
+    const event = PurchaseDeliveryLinkEvent.parse(payload);
+    await inOrg(deps, payload.orgId, (tx) =>
+      notifySavedPurchaseDelivery(tx, payload.orgId, payload.eventId, event),
+    );
+  },
   'estimating.price_calculated': async (payload, deps) => {
     const event = EstimatePricingSavedEvent.parse(payload);
     await inOrg(deps, payload.orgId, (tx) =>

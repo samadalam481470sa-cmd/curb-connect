@@ -1,7 +1,12 @@
+import { createHash } from 'node:crypto';
 import { and, asc, desc, eq, inArray, lte } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import {
+  ApproveEnterpriseBidAward,
+  EnterpriseBidAwardApproval,
+  EnterpriseBidAwardOptions,
+  EnterpriseBidPackageDecision,
   BidComparisonDetails,
   CompareEnterpriseBidResponses,
   EnterpriseBidCollection,
@@ -19,15 +24,30 @@ import {
   enterpriseBidQuotes as quotes,
   enterpriseBidQuoteReviews as reviews,
 } from '../../db/schema/enterpriseBidding';
+import {
+  enterpriseBidApprovedAwards as approvedAwards,
+  enterpriseBidAwardApprovals as awardApprovals,
+} from '../../db/schema/enterpriseBidAward';
 import type { Tx } from '../../db/runtime';
 import { requireOrg, tenantTx } from '../../http/context';
 import { beforeCursor, decodeCursor, msTrunc, pageResult } from '../../http/pagination';
 import { problem } from '../../http/problem';
 import { assertRevision, parseIfMatch, setEtag } from '../../http/revision';
+import { enqueue } from '../../jobs/outbox';
 import { audit, checkEnabled, checkProject } from './access';
 import { compareBidResponses } from './bidComparison';
 import { requireBudgetProject } from './budgetAccess';
 import { companyPricing } from './salesEstimateSources';
+import {
+  approvedAwardDto,
+  awardApprovalDto,
+  bidAwardBudget,
+  bidAwardCodes,
+  createApprovedBidAward,
+  qualifiedBid,
+  scopedApprovedAwards,
+  scopedBidApproval,
+} from './bidAwardData';
 
 const ProjectParams = z.object({ projectId: z.uuid() });
 const PackageParams = ProjectParams.extend({ packageId: z.uuid() });
@@ -46,6 +66,7 @@ function quoteDto(row: Quote, includeDetails = false) {
   return {
     ...quote,
     ...(includeDetails && comparisonDetails ? { comparisonDetails } : {}),
+    ...(comparisonDetails ? { requiresAwardApproval: true as const } : {}),
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -200,8 +221,15 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
             ),
           )
           .orderBy(asc(reviews.quoteId), desc(reviews.packageRevision));
+        const [award] =
+          row.status === 'awarded'
+            ? await tx
+                .select()
+                .from(approvedAwards)
+                .where(scopedApprovedAwards({ orgId, projectId, packageId }))
+            : [];
         return {
-          package: row,
+          package: award ? { ...row, award: approvedAwardDto(award) } : row,
           quotes: items.map((quote) => quoteDto(quote)),
           reviews: assessments.map(reviewDto),
         };
@@ -433,6 +461,123 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
     },
   );
 
+  app.get(
+    path + '/:packageId/award-approvals',
+    {
+      config: manages,
+      schema: {
+        tags: ['enterprise'],
+        params: PackageParams,
+        response: { 200: EnterpriseBidAwardOptions },
+      },
+    },
+    async (request, reply) => {
+      const { projectId, packageId } = request.params;
+      const result = await tenantTx(request, async (tx) => {
+        const { org } = await requireBudgetProject(request, tx, projectId);
+        const scope = { orgId: org.orgId, projectId, packageId };
+        await getPackage(tx, org.orgId, projectId, packageId);
+        const [costCodes, rows] = await Promise.all([
+          bidAwardCodes(tx, scope),
+          tx
+            .select()
+            .from(awardApprovals)
+            .where(scopedBidApproval(scope))
+            .orderBy(desc(awardApprovals.approvedAt))
+            .limit(100),
+        ]);
+        return { costCodes, approvals: rows.map(awardApprovalDto) };
+      });
+      return reply.header('cache-control', 'private, no-store').send(result);
+    },
+  );
+
+  app.post(
+    path + '/:packageId/award-approvals',
+    {
+      config: manages,
+      schema: {
+        tags: ['enterprise'],
+        params: PackageParams,
+        body: ApproveEnterpriseBidAward,
+        response: { 200: EnterpriseBidAwardApproval, 201: EnterpriseBidAwardApproval },
+      },
+    },
+    async (request, reply) => {
+      const { projectId, packageId } = request.params;
+      const expected = parseIfMatch(request);
+      const { responseRevisionId, costCodeId, reason, clientRequestId } = request.body;
+      const hash = createHash('sha256')
+        .update(JSON.stringify([expected, request.body]))
+        .digest('hex');
+      const result = await tenantTx(request, async (tx) => {
+        const { org } = await requireBudgetProject(request, tx, projectId, true);
+        if (!org.permissions.has('enterprise_budget:approve'))
+          throw problem('forbidden', 'Award approval requires budget approval authority.');
+        const scope = { orgId: org.orgId, projectId, packageId };
+        const pack = await getPackage(tx, org.orgId, projectId, packageId, true);
+        const [prior] = await tx
+          .select()
+          .from(awardApprovals)
+          .where(
+            and(scopedBidApproval(scope), eq(awardApprovals.clientRequestId, clientRequestId)),
+          );
+        if (prior) {
+          if (prior.approvedByUserId !== org.userId || prior.requestHash !== hash)
+            throw problem('conflict', 'This request already recorded a different award approval.');
+          return { created: false, data: awardApprovalDto(prior) };
+        }
+        assertRevision(pack.revision, expected);
+        checkCollecting(pack);
+        const { effectiveOn } = await companyPricing(tx, org.orgId);
+        const { quote, review } = await qualifiedBid(tx, scope, responseRevisionId, effectiveOn);
+        const budget = await bidAwardBudget(tx, scope, costCodeId, effectiveOn, quote.amountMinor);
+        const [approval] = await tx
+          .insert(awardApprovals)
+          .values({
+            ...scope,
+            quoteId: quote.id,
+            reviewId: review.id,
+            costCodeId,
+            checkedPackageRevision: expected,
+            amountMinor: quote.amountMinor,
+            budget,
+            reason,
+            approvedByUserId: org.userId,
+            clientRequestId,
+            requestHash: hash,
+          })
+          .returning();
+        if (!approval) throw problem('internal');
+        const data = awardApprovalDto(approval);
+        await audit(
+          tx,
+          org.orgId,
+          org.userId,
+          'bid_package',
+          packageId,
+          'bid_package.award_approved',
+          null,
+          data,
+        );
+        await enqueue(tx, {
+          orgId: org.orgId,
+          task: 'bid.award_approved',
+          aggregateType: 'bid_package',
+          aggregateId: packageId,
+          payload: { projectId, packageId, recordId: approval.id },
+          correlationId: request.id,
+          jobKey: 'bid.award_approved:' + approval.id,
+        });
+        return { created: true, data };
+      });
+      return reply
+        .header('cache-control', 'private, no-store')
+        .code(result.created ? 201 : 200)
+        .send(result.data);
+    },
+  );
+
   app.post(
     path + '/:packageId/decision',
     {
@@ -440,20 +585,24 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
       schema: {
         tags: ['enterprise'],
         params: PackageParams,
-        body: z.object({ quoteId: z.uuid().nullable(), note: z.string().trim().min(3).max(1000) }),
+        body: EnterpriseBidPackageDecision,
         response: { 200: EnterpriseBidPackage },
       },
     },
     async (request) => {
       const { orgId, userId } = requireOrg(request);
       const { projectId, packageId } = request.params;
-      const { quoteId, note } = request.body;
+      const { quoteId, note, approvalId } = request.body;
       const revision = parseIfMatch(request);
       return tenantTx(request, async (tx) => {
         await checkEnabled(tx, orgId);
+        await checkProject(tx, orgId, projectId, true);
         const pack = await getPackage(tx, orgId, projectId, packageId, true);
         assertRevision(pack.revision, revision);
         checkCollecting(pack);
+        let award;
+        if (!quoteId && approvalId)
+          throw problem('validation_failed', 'Choose the approved quote before making an award.');
         if (quoteId) {
           const [quote] = await tx
             .select()
@@ -476,6 +625,28 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
               'conflict',
               'Resolve the nonresponsive review before awarding this quote.',
             );
+          if (quote.comparisonDetails && !approvalId)
+            throw problem(
+              'conflict',
+              'Record an approved budget and qualification check before awarding this quote.',
+            );
+          if (approvalId) {
+            const { org } = await requireBudgetProject(request, tx, projectId, true);
+            if (!org.permissions.has('enterprise_budget:approve')) throw problem('forbidden');
+            const { effectiveOn } = await companyPricing(tx, orgId);
+            award = await createApprovedBidAward(
+              tx,
+              { orgId, projectId, packageId },
+              {
+                approvalId,
+                quoteId,
+                userId,
+                reason: note,
+                packageRevision: revision,
+                companyDay: effectiveOn,
+              },
+            );
+          }
         }
         const [updated] = await tx
           .update(packages)
@@ -496,9 +667,20 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
           packageId,
           quoteId ? 'bid_package.awarded' : 'bid_package.closed',
           pack,
-          updated,
+          award ? { ...updated, award: approvedAwardDto(award) } : updated,
         );
-        return updated;
+        if (award) {
+          await enqueue(tx, {
+            orgId,
+            task: 'bid.award_awarded',
+            aggregateType: 'bid_package',
+            aggregateId: packageId,
+            payload: { projectId, packageId, recordId: award.id },
+            correlationId: request.id,
+            jobKey: 'bid.award_awarded:' + award.id,
+          });
+        }
+        return award ? { ...updated, award: approvedAwardDto(award) } : updated;
       });
     },
   );

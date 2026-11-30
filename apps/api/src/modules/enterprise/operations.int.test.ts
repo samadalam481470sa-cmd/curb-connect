@@ -16,6 +16,7 @@ import {
 import { workerConnectionString } from '../../jobs/install';
 import { buildTaskList } from '../../jobs/tasks';
 import { createMailerClient } from '../../services/mailer-client';
+import { purchaseSourceLineSnapshot } from './purchaseSourceLineSnapshot';
 
 let ctx: TestContext;
 const queue = '/v1/enterprise/change-orders';
@@ -45,6 +46,9 @@ afterEach(async () => {
       await sql`delete from enterprise_suite.purchase_commitment_revisions where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.purchase_orders where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.purchase_cost_codes where org_id = any(${orgIds}::uuid[])`;
+      await sql`delete from enterprise_suite.bid_approved_awards where org_id = any(${orgIds}::uuid[])`;
+      await sql`delete from enterprise_suite.bid_award_approvals where org_id = any(${orgIds}::uuid[])`;
+      await sql`delete from enterprise_suite.purchase_delivery_addresses where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.bid_quote_reviews where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.bid_quotes where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.bid_packages where org_id = any(${orgIds}::uuid[])`;
@@ -1948,6 +1952,387 @@ describe('Enterprise purchase orders', () => {
       new Set(['/enterprise/projects/' + projectId + '/purchase-orders/' + orderId + '/variance']),
     );
   }, 60_000);
+});
+
+describe('Enterprise approved vendor awards', () => {
+  it('checks exact qualification and available budget before committing one structured winner', async () => {
+    const company = await createCompany(ctx, { roles: ['estimator', 'admin'] });
+    const outsider = await createCompany(ctx);
+    const projectId = await project(company, 'Structured award target');
+    await project(outsider, 'Unrelated award target');
+    const owner = company.owner;
+    const manager = company.as('admin');
+    const root = projectRoute + '/' + projectId;
+    const post = (path: string, body: object, as = owner, revision?: number) =>
+      call(ctx, 'POST', path, {
+        as, body, ...(revision === undefined ? {} : { headers: { 'if-match': '"' + revision + '"' } }),
+      });
+    const configured = await post(root + '/purchase-cost-codes', { code: '09', label: 'Floor finishes' });
+    expect(configured.statusCode, configured.body).toBe(201);
+    const budgetPath = root + '/budget';
+    const initial = await call(ctx, 'GET', budgetPath, { as: owner });
+    const { asOf, availableCostCodes: [costCode] } = initial.json();
+    async function bid(title: string) {
+      const result = await post(root + '/bid-packages', {
+        title, scope: 'Furnish and install approved flooring.', dueOn: '2099-11-09',
+        clientRequestId: randomUUID(),
+      });
+      expect(result.statusCode, result.body).toBe(201);
+      return root + '/bid-packages/' + result.json().id;
+    }
+    async function quote(path: string, vendorName: string, amountMinor: number, revision: number) {
+      const response = await post(path + '/quotes', {
+        vendorName, amountMinor, leadDays: 3, validThrough: '2099-12-01', qualifications: 'Approved flooring installer.',
+        comparisonDetails: {
+          sourceCurrency: 'USD', sourceBaseMinor: amountMinor, taxMinor: 0,
+          baseLines: [{ scopeCode: 'FLR', label: 'Installed flooring', quantity: '1', unit: 'ea', unitPriceMinor: amountMinor }],
+          alternates: [], exclusions: [],
+        },
+        clientRequestId: randomUUID(),
+      }, owner, revision);
+      expect(response.statusCode, response.body).toBe(201);
+      return response.json().id as string;
+    }
+    async function review(path: string, quoteId: string, revision: number, qualified = true) {
+      const reply = await post(path + '/quotes/' + quoteId + '/reviews', {
+        outcome: 'responsive',
+        checklist: [
+          { criterion: 'scope', result: 'meets', evidence: 'Complete installation scope.' },
+          { criterion: 'schedule', result: 'meets', evidence: 'The stated dates fit the current plan.' },
+          { criterion: 'qualifications', result: qualified ? 'meets' : 'does_not_meet', evidence: 'Reviewed vendor documents.' },
+        ],
+        rationale: 'Reviewed the exact submitted quote.',
+        exceptionNote: qualified ? null : 'Vendor must provide missing coverage.',
+        clientRequestId: randomUUID(),
+      }, owner, revision);
+      expect(reply.statusCode, reply.body).toBe(201);
+      return reply.json().id as string;
+    }
+    const awardInput = (quoteId: string) => ({
+      responseRevisionId: quoteId,
+      costCodeId: costCode.id,
+      reason: 'Approved under the current floor finish allowance.',
+      clientRequestId: randomUUID(),
+    });
+    const path = await bid('Main floor finish');
+    const first = await quote(path, 'First flooring installer', 45_000, 1);
+    const second = await quote(path, 'Second flooring installer', 43_000, 2);
+    const approve = (body: object, revision: number, as = manager) =>
+      post(path + '/award-approvals', body, as, revision);
+    const note = 'Select qualified vendor with approved budget.';
+    expect((await post(path + '/decision', { quoteId: first, note }, manager, 3)).statusCode).toBe(409);
+    expect((await approve(awardInput(first), 3)).statusCode).toBe(409);
+    await review(path, first, 3, false);
+    expect((await approve(awardInput(first), 4)).statusCode).toBe(409);
+    const signoff = await review(path, first, 4);
+    await review(path, second, 5);
+    expect((await approve(awardInput(first), 6)).statusCode).toBe(409);
+
+    const draft = await post(budgetPath, { currency: 'USD', effectiveOn: asOf, clientRequestId: randomUUID() }, owner, 0);
+    expect(draft.statusCode, draft.body).toBe(201);
+    const budget = budgetPath + '/' + draft.json().id;
+    const allocation = await post(budget + '/lines', {
+      currency: 'USD', costCodeId: costCode.id, amountMinor: 100_000, description: 'Finish allowance',
+      unit: 'lump_sum', phase: 'Finish', fundingSource: 'Base contract', clientRequestId: randomUUID(),
+    }, owner, 1);
+    expect(allocation.statusCode, allocation.body).toBe(201);
+    const approval = await post(budget + '/approval', {
+      reason: 'Confirmed the floor finish budget.', clientRequestId: randomUUID(),
+    }, owner, 2);
+    expect(approval.statusCode, approval.body).toBe(201);
+    const request = awardInput(first);
+    expect((await approve(request, 6, outsider.owner)).statusCode).toBe(404);
+    expect((await approve(request, 6, company.as('estimator'))).statusCode).toBe(403);
+    const approvals = await Promise.all([approve(request, 6), approve(request, 6)]);
+    expect(approvals.map(({ statusCode }) => statusCode).sort(), approvals.map(({ body }) => body).join('\n')).toEqual([200, 201]);
+    const reviewed = approvals[0]!.json();
+    expect(approvals[1]!.json()).toEqual(reviewed);
+    expect(reviewed).toMatchObject({
+      responseRevisionId: first, checkedPackageRevision: 6, reviewId: signoff, amountMinor: '45000',
+      budget: { budgetVersion: 3, allocationMinor: '100000', committedMinor: '0', openAwardsMinor: '0' },
+    });
+    const secondReview = await approve(awardInput(second), 6);
+    expect(secondReview.statusCode, secondReview.body).toBe(201);
+    expect((await post(path + '/decision', { quoteId: second, note, approvalId: reviewed.id }, manager, 6)).statusCode).toBe(404);
+    const winners = await Promise.all([
+      post(path + '/decision', { quoteId: first, note, approvalId: reviewed.id }, manager, 6),
+      post(path + '/decision', { quoteId: second, note, approvalId: secondReview.json().id }, manager, 6),
+    ]);
+    expect(winners.map(({ statusCode }) => statusCode).sort(), winners.map(({ body }) => body).join('\n')).toEqual([200, 412]);
+    const winner = winners.find(({ statusCode }) => statusCode === 200)!.json();
+    expect(winner.award.outcomes).toHaveLength(2);
+    expect(winner.award.outcomes).toContainEqual({ responseRevisionId: winner.awardedQuoteId, outcome: 'selected' });
+    expect(winner.award.outcomes).toContainEqual({ responseRevisionId: winner.awardedQuoteId === first ? second : first, outcome: 'declined' });
+    const collection = await call(ctx, 'GET', path, { as: manager });
+    expect(collection.json().package.award).toEqual(winner.award);
+    const taskList = buildTaskList({
+      platformDb: ctx.platformDb.db, mail: ctx.mail, mailer: createMailerClient(null), config: ctx.config,
+    });
+    await runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      taskList: {
+        'bid.award_approved': taskList['bid.award_approved']!,
+        'bid.award_awarded': taskList['bid.award_awarded']!,
+      },
+      noHandleSignals: true,
+      logger: new Logger(() => () => {}),
+    });
+    const awards = await ctx.owner.client`
+      select event_type, status from public.domain_events where org_id = ${company.orgId}
+        and event_type in ('bid.award_approved','bid.award_awarded') order by event_type
+    `;
+    expect(awards).toEqual([
+      { event_type: 'bid.award_approved', status: 'dispatched' },
+      { event_type: 'bid.award_approved', status: 'dispatched' },
+      { event_type: 'bid.award_awarded', status: 'dispatched' },
+    ]);
+    const notified = await ctx.owner.client`
+      select recipient_membership_id, channel from public.notifications where org_id = ${company.orgId}
+        and dedupe_key like 'bid.award_%'
+    `;
+    expect(notified).toEqual(Array.from({ length: 3 }, () => ({
+      recipient_membership_id: manager.membershipId, channel: 'in_app',
+    })));
+
+
+    const next = await bid('Second floor finish');
+    const more = await quote(next, 'Additional floor work', 60_000, 1);
+    await review(next, more, 2);
+    const overBudget = await post(next + '/award-approvals', awardInput(more), manager, 3);
+    expect(overBudget.statusCode, overBudget.body).toBe(409);
+    expect(overBudget.json().detail).toContain('insufficient available budget');
+    const saved = await ctx.owner.client`
+      select count(*)::int as count from enterprise_suite.bid_approved_awards where org_id = ${company.orgId}
+    `;
+    expect(saved).toEqual([{ count: 1 }]);
+  });
+});
+
+describe('Enterprise purchase delivery addresses', () => {
+  it('pins a scoped saved address to one award purchase order and preserves the issued address', async () => {
+    const company = await createCompany(ctx, { roles: ['estimator'] });
+    const outsider = await createCompany(ctx);
+    const projectId = await project(company, 'Receiving yard project');
+    const another = await project(company, 'Separate receiving project');
+    await project(outsider, 'Unrelated receiving project');
+    const owner = company.owner;
+    const root = projectRoute + '/' + projectId;
+    const directory = root + '/purchase-delivery-addresses';
+    const post = (path: string, body: object, revision?: number, as = owner) => call(ctx, 'POST', path, {
+      as, body, ...(revision === undefined ? {} : { headers: { 'if-match': '"' + revision + '"' } }),
+    });
+    const address = {
+      label: 'North loading dock',
+      address: '120 Fixture Road, North Gate, Springfield, IL 62704',
+      clientRequestId: randomUUID(),
+    };
+    expect((await post(directory, address, undefined, company.as('estimator'))).statusCode).toBe(403);
+    expect((await call(ctx, 'GET', directory, { as: outsider.owner })).statusCode).toBe(404);
+    const locations = await Promise.all([post(directory, address), post(directory, address)]);
+    expect(locations.map(({ statusCode }) => statusCode).sort(), locations.map(({ body }) => body).join('\n')).toEqual([200, 201]);
+    expect(locations[0]!.json()).toEqual(locations[1]!.json());
+    const saved = locations[0]!.json();
+    expect((await post(directory, { ...address, address: 'Different fixture address' })).statusCode).toBe(409);
+    const outside = await post(projectRoute + '/' + another + '/purchase-delivery-addresses', {
+      ...address, address: '201 Unrelated Fixture Road', clientRequestId: randomUUID(),
+    });
+    expect(outside.statusCode, outside.body).toBe(201);
+    const listing = await call(ctx, 'GET', directory, { as: owner });
+    expect(listing.json()).toEqual({ items: [saved] });
+    const code = await post(root + '/purchase-cost-codes', { code: '06', label: 'Framing' });
+    expect(code.statusCode, code.body).toBe(201);
+    const bid = await post(root + '/bid-packages', {
+      title: 'Frame delivery', scope: 'Deliver approved framing supplies', dueOn: '2099-08-01', clientRequestId: randomUUID(),
+    });
+    expect(bid.statusCode, bid.body).toBe(201);
+    const path = root + '/bid-packages/' + bid.json().id;
+    const quote = await post(path + '/quotes', {
+      vendorName: 'Fixture framing supplier', amountMinor: 60000, validThrough: '2099-08-15',
+      leadDays: 5, qualifications: '', clientRequestId: randomUUID(),
+    }, 1);
+    expect(quote.statusCode, quote.body).toBe(201);
+    const decision = await post(path + '/decision', {
+      quoteId: quote.json().id, note: 'Approved the supplier and installation scope.',
+    }, 2);
+    expect(decision.statusCode, decision.body).toBe(200);
+    const orderPath = path + '/purchase-order';
+    const input = { costCode: '06', deliveryAddressId: saved.id, requestedDeliveryOn: null };
+    expect((await post(orderPath, { ...input, deliveryAddressId: outside.json().id }, 3)).statusCode).toBe(404);
+    expect((await post(orderPath, { ...input, deliveryAddress: address.address }, 3)).statusCode).toBe(400);
+    const drafts = await Promise.all([post(orderPath, input, 3), post(orderPath, input, 3)]);
+    expect(drafts.map(({ statusCode }) => statusCode).sort(), drafts.map(({ body }) => body).join('\n')).toEqual([200, 201]);
+    expect(drafts[0]!.json()).toEqual(drafts[1]!.json());
+    const order = drafts[0]!.json();
+    expect(order).toMatchObject({ quoteId: quote.json().id, deliveryAddressId: saved.id, deliveryAddress: address.address, amountMinor: 60000 });
+    const changed = await post(directory, { ...address, address: '25 East Fixture Avenue', clientRequestId: randomUUID() });
+    expect(changed.statusCode, changed.body).toBe(201);
+    expect((await call(ctx, 'GET', orderPath, { as: owner })).json().order).toEqual(order);
+    const orderResource = root + '/purchase-orders/' + order.id;
+    const legacyPatch = await call(ctx, 'PATCH', orderResource, {
+      as: owner, headers: { 'if-match': '"1"' },
+      body: { costCode: '06', deliveryAddress: address.address, requestedDeliveryOn: '2099-08-04' },
+    });
+    expect(legacyPatch.statusCode, legacyPatch.body).toBe(200);
+    expect(legacyPatch.json().deliveryAddressId).toBe(saved.id);
+    const issued = await post(orderResource + '/issue', {}, 2);
+    expect(issued.statusCode, issued.body).toBe(200);
+    expect(issued.json()).toMatchObject({ status: 'issued', deliveryAddress: address.address, deliveryAddressId: saved.id });
+    const costs = await call(ctx, 'GET', root + '/purchase-orders', { as: owner });
+    expect(costs.json().committedTotalMinor).toBe('60000');
+    const tasks = buildTaskList({
+      platformDb: ctx.platformDb.db, mail: ctx.mail, mailer: createMailerClient(null), config: ctx.config,
+    });
+    await runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      taskList: { 'purchase.delivery_linked': tasks['purchase.delivery_linked']! },
+      noHandleSignals: true,
+      logger: new Logger(() => () => {}),
+    });
+    const events = await ctx.owner.client`
+      select status, payload from public.domain_events
+      where org_id = ${company.orgId} and event_type = 'purchase.delivery_linked' and aggregate_id = ${order.id}
+    `;
+    expect(events).toEqual([{
+      status: 'dispatched', payload: { projectId, orderId: order.id, deliveryAddressId: saved.id },
+    }]);
+    const receipts = await ctx.owner.client`
+      select title from public.notifications where org_id = ${company.orgId}
+        and dedupe_key = ${'purchase.delivery_linked:' + order.id + ':in_app'}
+    `;
+    expect(receipts).toEqual([{ title: 'Purchase draft saved with a project delivery address' }]);
+
+  });
+});
+
+describe('Enterprise purchase awarded source lines', () => {
+  it('rejects missing amounts and a source total that differs from the winning amount', () => {
+    const quote = {
+      id: randomUUID(),
+      amountMinor: 12_600,
+      comparisonDetails: {
+        sourceCurrency: 'USD',
+        sourceBaseMinor: 12_500,
+        taxMinor: 900,
+        baseLines: [{
+          scopeCode: 'MAT', label: 'Framing materials', quantity: '1.25', unit: 'ea' as const,
+          unitPriceMinor: 10_000,
+        }],
+        alternates: [],
+        exclusions: [],
+      },
+    };
+    const award = { id: randomUUID(), approvalId: randomUUID(), costCode: '06' };
+    expect(() => purchaseSourceLineSnapshot(quote, award)).toThrow('must reconcile');
+    expect(() => purchaseSourceLineSnapshot({
+      ...quote, comparisonDetails: { ...quote.comparisonDetails, taxMinor: null },
+    }, award)).toThrow('a recorded tax amount');
+    expect(() => purchaseSourceLineSnapshot({
+      ...quote, comparisonDetails: { ...quote.comparisonDetails,
+        baseLines: [{ ...quote.comparisonDetails.baseLines[0]!, quantity: null }] },
+    }, award)).toThrow('quantity and unit price for MAT');
+  });
+
+  it('copies the reconciled winning lines and tax, then commits the exact order total on issue', async () => {
+    const company = await createCompany(ctx);
+    const projectId = await project(company, 'Approved line purchase');
+    const owner = company.owner;
+    const root = projectRoute + '/' + projectId;
+    const post = (path: string, body: object, revision?: number) => call(ctx, 'POST', path, {
+      as: owner, body, ...(revision === undefined ? {} : { headers: { 'if-match': '"' + revision + '"' } }),
+    });
+    const costCode = await post(root + '/purchase-cost-codes', { code: '06', label: 'Framing' });
+    expect(costCode.statusCode, costCode.body).toBe(201);
+    expect((await post(root + '/purchase-cost-codes', { code: '07', label: 'Other scope' })).statusCode).toBe(201);
+    const budgetRoot = root + '/budget';
+    const settings = await call(ctx, 'GET', budgetRoot, { as: owner });
+    const { asOf, availableCostCodes } = settings.json();
+    const configured = availableCostCodes.find((code: { code: string }) => code.code === '06');
+    const budget = await post(budgetRoot, { currency: 'USD', effectiveOn: asOf, clientRequestId: randomUUID() }, 0);
+    expect(budget.statusCode, budget.body).toBe(201);
+    const budgetUrl = budgetRoot + '/' + budget.json().id;
+    const funded = await post(budgetUrl + '/lines', {
+      costCodeId: configured.id, amountMinor: 100000, currency: 'USD', description: 'Frame and decking allowance',
+      unit: 'lump_sum', phase: 'Structure', fundingSource: 'Base contract', clientRequestId: randomUUID(),
+    }, 1);
+    expect(funded.statusCode, funded.body).toBe(201);
+    expect((await post(budgetUrl + '/approval', { reason: 'Approved framing funds.', clientRequestId: randomUUID() }, 2)).statusCode).toBe(201);
+
+    const bid = await post(root + '/bid-packages', {
+      title: 'Framing supplies', scope: 'Deliver the approved framing and hardware scope.',
+      dueOn: '2099-08-01', clientRequestId: randomUUID(),
+    });
+    expect(bid.statusCode, bid.body).toBe(201);
+    const path = root + '/bid-packages/' + bid.json().id;
+    const source = {
+      sourceCurrency: 'USD', sourceBaseMinor: 35_001, taxMinor: 2625,
+      baseLines: [
+        { scopeCode: 'DECK', label: 'Decking package', unit: 'sq_yd', quantity: '1.25', unitPriceMinor: 12_001 },
+        { scopeCode: 'HARD', label: 'Fastener pack', unit: 'ea', quantity: '2', unitPriceMinor: 10_000 },
+      ],
+      alternates: [{ scopeCode: 'ALT', label: 'Optional finish', amountMinor: 5500, leadDays: null }],
+      exclusions: ['Installation by others.'],
+    };
+    const quote = await post(path + '/quotes', {
+      vendorName: 'Fixture framing supplier', amountMinor: 37_626, leadDays: 3, validThrough: '2099-08-15',
+      qualifications: '', comparisonDetails: source, clientRequestId: randomUUID(),
+    }, 1);
+    expect(quote.statusCode, quote.body).toBe(201);
+    const quoteId = quote.json().id;
+    const review = await post(path + '/quotes/' + quoteId + '/reviews', {
+      outcome: 'responsive', checklist: [
+        { criterion: 'scope', result: 'meets', evidence: 'Includes the two requested material lines.' },
+        { criterion: 'schedule', result: 'meets', evidence: 'Delivery is within our work window.' },
+        { criterion: 'qualifications', result: 'meets', evidence: 'Supplier credentials approved.' },
+      ],
+      rationale: 'Reviewed complete supply scope.', exceptionNote: null, clientRequestId: randomUUID(),
+    }, 2);
+    expect(review.statusCode, review.body).toBe(201);
+    const approval = await post(path + '/award-approvals', {
+      responseRevisionId: quoteId, costCodeId: configured.id,
+      reason: 'Approved against the framing allowance.', clientRequestId: randomUUID(),
+    }, 3);
+    expect(approval.statusCode, approval.body).toBe(201);
+    const decision = await post(path + '/decision', {
+      quoteId, approvalId: approval.json().id, note: 'Selected the approved two-line supply quote.',
+    }, 3);
+    expect(decision.statusCode, decision.body).toBe(200);
+    const award = decision.json().award;
+    const address = await post(root + '/purchase-delivery-addresses', {
+      label: 'North dock', address: '120 Fixture Road, Springfield, IL', clientRequestId: randomUUID(),
+    });
+    expect(address.statusCode, address.body).toBe(201);
+    const order = path + '/purchase-order';
+    const input = {
+      awardId: award.id, costCode: '06', deliveryAddressId: address.json().id,
+      requestedDeliveryOn: '2099-08-04',
+    };
+    const manualAddress = await post(order, {
+      awardId: award.id, costCode: '06', deliveryAddress: '120 Fixture Road, Springfield, IL',
+    }, 4);
+    expect(manualAddress.statusCode, manualAddress.body).toBe(400);
+    expect((await post(order, { ...input, awardId: randomUUID() }, 4)).statusCode).toBe(404);
+    expect((await post(order, { ...input, costCode: '07' }, 4)).statusCode).toBe(400);
+    const converted = await Promise.all([post(order, input, 4), post(order, input, 4)]);
+    expect(converted.map(({ statusCode }) => statusCode).sort(), converted.map(({ body }) => body).join('\n')).toEqual([200, 201]);
+    const drafted = converted[0]!.json();
+    expect(converted[1]!.json()).toEqual(drafted);
+    expect(drafted).toMatchObject({ amountMinor: 37626, awardSource: {
+      awardId: award.id, quoteRevisionId: quoteId, approvalId: approval.json().id,
+      baseMinor: '35001', taxMinor: '2625', totalMinor: '37626',
+      lines: [
+        { scopeCode: 'DECK', quantity: '1.25', unitPriceMinor: '12001', extendedMinor: '15001', costCode: '06' },
+        { scopeCode: 'HARD', quantity: '2', unitPriceMinor: '10000', extendedMinor: '20000', costCode: '06' },
+      ],
+    } });
+    const before = await call(ctx, 'GET', root + '/purchase-orders', { as: owner });
+    expect(before.json().committedTotalMinor).toBe('0');
+    const issued = await post(root + '/purchase-orders/' + drafted.id + '/issue', {}, 1);
+    expect(issued.statusCode, issued.body).toBe(200);
+    expect(issued.json().awardSource).toEqual(drafted.awardSource);
+    const after = await call(ctx, 'GET', root + '/purchase-orders', { as: owner });
+    expect(after.json().committedTotalMinor).toBe('37626');
+    expect(after.json().items[0].awardSource).toEqual(drafted.awardSource);
+  });
 });
 
 describe('Enterprise vendor bid responsiveness', () => {

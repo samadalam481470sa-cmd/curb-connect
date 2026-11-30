@@ -1,7 +1,10 @@
+import type { PurchaseAwardSource } from '@fieldline/contracts';
+import type { z } from 'zod';
 import {
   bigint,
   date,
   integer,
+  jsonb,
   pgSchema,
   text,
   timestamp,
@@ -33,6 +36,8 @@ export const enterprisePurchaseOrders = suite.table('purchase_orders', {
   quoteValidThrough: date('quote_valid_through').notNull(),
   costCode: varchar('cost_code', { length: 24 }).notNull(),
   deliveryAddress: text('delivery_address').notNull(),
+  deliveryAddressId: uuid('delivery_address_id'),
+  awardSource: jsonb('award_source_snapshot').$type<z.infer<typeof PurchaseAwardSource>>(),
   requestedDeliveryOn: date('requested_delivery_on'),
   status: text('status').$type<'draft' | 'issued'>().notNull().default('draft'),
   revision: integer('revision').notNull().default(1),
@@ -40,4 +45,16 @@ export const enterprisePurchaseOrders = suite.table('purchase_orders', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   issuedByUserId: uuid('issued_by_user_id'),
   issuedAt: timestamp('issued_at', { withTimezone: true }),
+});
+
+export const enterprisePurchaseDeliveryAddresses = suite.table('purchase_delivery_addresses', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orgId: uuid('org_id').notNull(),
+  projectId: uuid('project_id').notNull(),
+  label: text('label').notNull(),
+  address: text('address').notNull(),
+  clientRequestId: uuid('client_request_id').notNull(),
+  requestHash: varchar('request_hash', { length: 64 }).notNull(),
+  createdByUserId: uuid('created_by_user_id').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
