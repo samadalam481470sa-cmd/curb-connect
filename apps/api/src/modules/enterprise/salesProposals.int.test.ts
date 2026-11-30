@@ -30,6 +30,8 @@ afterEach(async () => {
       await tx`set local session_replication_role = replica`;
       await tx`delete from enterprise_suite.sales_revenue_preferences where org_id = any(${orgIds}::uuid[])`;
       await tx`delete from enterprise_suite.sales_opportunity_probabilities where org_id = any(${orgIds}::uuid[])`;
+      await tx`delete from enterprise_suite.sales_contract_packets where org_id = any(${orgIds}::uuid[])`;
+      await tx`delete from enterprise_suite.sales_legal_template_revisions where org_id = any(${orgIds}::uuid[])`;
       await tx`delete from enterprise_suite.sales_proposal_issues where org_id = any(${orgIds}::uuid[])`;
       await tx`delete from enterprise_suite.sales_proposal_template_revisions where org_id = any(${orgIds}::uuid[])`;
       await tx`delete from enterprise_suite.sales_estimate_pricing_approvals where org_id = any(${orgIds}::uuid[])`;
@@ -428,4 +430,142 @@ it('locks the approved sell total into one customer-safe proposal PDF', async ()
     .client`select recipient_membership_id, channel from public.notifications
     where org_id = ${company.orgId} and dedupe_key = ${'sales.proposal_generated:' + generated.id + ':in_app'}`;
   expect(notifications).toEqual([{ recipient_membership_id: rep.membershipId, channel: 'in_app' }]);
+  const packetPath = record + '/contract-packets';
+  const legalTerms = {
+    name: 'Residential legal form',
+    jurisdiction: 'New York',
+    terms: ['Contract changes require written approval from each party.'],
+    approvalReason: 'Company approved this residential form.',
+    clientRequestId: randomUUID(),
+  };
+  await post('/v1/enterprise/sales/legal-templates/approval', legalTerms, 403, rep, 0);
+  const legal = await post(
+    '/v1/enterprise/sales/legal-templates/approval',
+    legalTerms,
+    201,
+    owner,
+    0,
+  );
+  const prepare = {
+    proposalId: generated.proposalId,
+    acceptedProposalVersionId: generated.proposalVersionId,
+    templateRevisionId: legal.id,
+    signerIds: [contact.id],
+    clientRequestId: randomUUID(),
+  };
+  expect((await call(ctx, 'GET', packetPath, { as: owner })).json().proposal).toBeNull();
+  await post(packetPath, prepare, 409, owner, 0);
+  await post(
+    linked + '/send',
+    {
+      versionId: generated.proposalVersionId,
+      recipientContactIds: [contact.id],
+    },
+    200,
+  );
+  const optionId = native.json().currentVersion.options[0].id as string;
+  const acceptedProposal = await post(
+    linked + '/accept',
+    {
+      versionId: generated.proposalVersionId,
+      packageOptionId: optionId,
+      createJob: false,
+    },
+    200,
+  );
+  expect(acceptedProposal).toMatchObject({
+    status: 'accepted',
+    acceptedVersionId: generated.proposalVersionId,
+  });
+  const preparation = await call(ctx, 'GET', packetPath, { as: owner });
+  expect(preparation.statusCode, preparation.body).toBe(200);
+  expect(preparation.json()).toMatchObject({
+    proposal: {
+      id: generated.proposalId,
+      versionId: generated.proposalVersionId,
+      totalMinor: 24_910_000,
+    },
+    proposalContactId: contact.id,
+    eligibleSigners: expect.arrayContaining([{ id: contact.id, name: 'Proposal fixture buyer' }]),
+  });
+  await post(packetPath, { ...prepare, acceptedProposalVersionId: randomUUID() }, 409, owner, 0);
+  await post(packetPath, { ...prepare, signerIds: [unrelated.id] }, 400, owner, 0);
+  await post(packetPath, prepare, 403, rep, 0);
+  const packet = await post(packetPath, prepare, 201, owner, 0);
+  expect(packet).toMatchObject({
+    proposalId: generated.proposalId,
+    acceptedProposalVersionId: generated.proposalVersionId,
+    templateRevisionId: legal.id,
+    revision: 1,
+    status: 'draft',
+    totalMinor: 24_910_000,
+    signers: [{ id: contact.id, name: 'Proposal fixture buyer' }],
+  });
+  expect(packet).not.toHaveProperty('signatureEnvelopeId');
+  const contractList = '/v1/enterprise/sales/contracts';
+  const listDrafts = await call(ctx, 'GET', contractList, { as: owner });
+  expect(listDrafts.statusCode, listDrafts.body).toBe(200);
+  expect(listDrafts.json()).toMatchObject({
+    items: [
+      {
+        id: packet.id,
+        status: 'draft',
+        opportunityName: 'Proposal fixture buyer',
+        totalMinor: 24_910_000,
+      },
+    ],
+    nextCursor: null,
+  });
+  expect(listDrafts.body).not.toContain('proposal-fixture@example.test');
+  expect((await call(ctx, 'GET', contractList, { as: rep })).statusCode).toBe(403);
+  expect((await call(ctx, 'GET', contractList, { as: other.owner })).json()).toEqual({
+    items: [],
+    nextCursor: null,
+  });
+
+  {
+    const url = packetPath + '/' + packet.id + '/pdf';
+    const file = await call(ctx, 'GET', url, { as: owner });
+    expect(file.statusCode, file.body.slice(0, 100)).toBe(200);
+    expect(createHash('sha256').update(file.rawPayload).digest('hex')).toBe(packet.sha256);
+    const text = await withPlanDocument(
+      new Uint8Array(file.rawPayload),
+      10_000,
+      true,
+      async (doc) => {
+        let captured = '';
+        for (let pageNumber = 1; pageNumber <= doc.numPages; pageNumber += 1) {
+          const page = await doc.getPage(pageNumber);
+          const content = await page.getTextContent();
+          captured +=
+            content.items.flatMap((part) => ('str' in part ? [part.str] : [])).join(' ') + ' ';
+        }
+        return captured;
+      },
+    );
+    expect(text).toContain('Unsigned contract draft');
+    expect(text).toContain('Contract changes require written approval from each party.');
+    expect(text).toContain('Invoice on completion.');
+    expect(text).toContain('$249,100.00');
+    expect(text).not.toContain('Private buyer notes');
+    expect(text).not.toContain('Internal budget limits');
+    expect((await call(ctx, 'GET', url, { as: other.owner })).statusCode).toBe(404);
+    expect((await call(ctx, 'GET', url, { as: rep })).statusCode).toBe(403);
+  }
+  await post(
+    '/v1/enterprise/sales/legal-templates/approval',
+    {
+      ...legalTerms,
+      clientRequestId: randomUUID(),
+      terms: ['Updated legal conditions.'],
+    },
+    201,
+    owner,
+    1,
+  );
+  expect(await post(packetPath, prepare, 200, owner, 0)).toEqual(packet);
+  await post(packetPath, { ...prepare, clientRequestId: randomUUID() }, 409, owner, 1);
+  const signed = await ctx.owner
+    .client`select id from public.signature_envelopes where org_id = ${company.orgId} and proposal_version_id = ${generated.proposalVersionId}`;
+  expect(signed).toEqual([]);
 }, 60_000);

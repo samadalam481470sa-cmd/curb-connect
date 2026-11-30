@@ -10,7 +10,7 @@ test('approves a priced estimate and downloads its matching customer proposal PD
   baseURL,
 }) => {
   test.skip(process.env.E2E_ENTERPRISE_DEV !== '1', 'Requires the seeded development company.');
-  test.setTimeout(150_000);
+  test.setTimeout(190_000);
   const origin = new URL(baseURL ?? 'http://localhost:3000').origin;
   async function post(path: string, data: object, status: number, revision?: number) {
     const response = await page.request.post('/v1' + path, {
@@ -189,7 +189,10 @@ test('approves a priced estimate and downloads its matching customer proposal PD
       await expect(revenue.getByText('$63,520.50', { exact: true })).toBeVisible();
     });
     await test.step('filters the pipeline by exact approved value and preserves the scoped address', async () => {
-      await page.locator('summary').filter({ hasText: /^Filters/ }).click();
+      await page
+        .locator('summary')
+        .filter({ hasText: /^Filters/ })
+        .click();
       const filters = page.getByRole('form', { name: 'Filter sales pipeline' });
       await filters.getByLabel('Minimum approved value').fill('249100');
       await filters.getByLabel('Maximum approved value').fill('249100');
@@ -227,6 +230,61 @@ test('approves a priced estimate and downloads its matching customer proposal PD
       await expect(
         page.getByText('The saved view is unavailable. Showing the default pipeline.'),
       ).toBeVisible();
+    });
+    await test.step('prepares an unsigned contract from the accepted proposal and current legal template', async () => {
+      const proposalView = await get(opportunity + '/proposals');
+      const issue = proposalView.existing;
+      expect(issue).toBeTruthy();
+      const native = '/proposals/' + issue.proposalId;
+      const sent = await post(
+        native + '/send',
+        {
+          versionId: issue.proposalVersionId,
+          recipientContactIds: [contact.id],
+        },
+        200,
+      );
+      await post(
+        native + '/accept',
+        {
+          versionId: issue.proposalVersionId,
+          packageOptionId: sent.currentVersion.options[0].id,
+          createJob: false,
+        },
+        200,
+      );
+      await page.goto('/enterprise/sales/legal-templates');
+      const approval = page.getByRole('form', { name: 'Approve sales legal template' });
+      const legalName = 'Legal terms ' + token;
+      await approval.getByLabel('Template name').fill(legalName);
+      await approval.getByLabel('Jurisdiction').fill('New York');
+      await approval
+        .getByLabel('Legal terms, one clause per line')
+        .fill('Changes require written approval.');
+      await approval.getByLabel('Approval reason').fill('Reviewed for this residential contract.');
+      await approval.getByRole('button', { name: 'Approve legal template' }).click();
+      await expect(page.getByText(legalName + ' · Revision 1', { exact: true })).toBeVisible();
+
+      await page.goto(opportunity);
+      await page.getByRole('link', { name: 'Open contract draft' }).click();
+      const preparation = page.getByRole('form', { name: 'Prepare sales contract draft' });
+      await preparation
+        .getByLabel('Approved legal template')
+        .selectOption({ label: legalName + ' · Revision 1' });
+      await preparation.getByRole('button', { name: 'Prepare contract draft' }).click();
+      const result = page.getByRole('region', { name: 'Prepared contract draft' });
+      await expect(result.getByText('Unsigned draft · $249,100.00', { exact: true })).toBeVisible();
+      const pending = page.waitForEvent('download');
+      await result.getByRole('link', { name: 'Download contract draft PDF' }).click();
+      expect((await pending).suggestedFilename()).toMatch(/^contract-.*-draft\.pdf$/);
+      await page.reload();
+      await expect(result.getByText('Unsigned draft · $249,100.00', { exact: true })).toBeVisible();
+      await page.goto('/enterprise/sales/contracts');
+      const registry = page.getByRole('region', { name: 'Prepared sales contracts' });
+      const saved = registry.getByRole('listitem').filter({ hasText: name });
+      await expect(saved.getByText('Revision 1 · $249,100.00')).toBeVisible();
+      await saved.getByRole('link').click();
+      await expect(result.getByText('Unsigned draft · $249,100.00', { exact: true })).toBeVisible();
     });
   } finally {
     if (!suite.enabled) await toggle(false);

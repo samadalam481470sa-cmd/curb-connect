@@ -629,6 +629,17 @@ All 92 Enterprise integration tests passed with migration 0116 applied. The exis
 
 Desktop and mobile Chromium passed `compares normalized bid quantities and keeps missing vendor terms unavailable` against the synthetic API and database. Each recorded a real quote, selected the exact two responses, verified 18 square feet, the $212.00 base-plus-tax total and missing-scope warning, and restored focus to the comparison trigger on close. [Vendor browser test](../../../apps/web/e2e/enterprise-bids.spec.ts)
 
+| v5 p. 468, `V5/SALES/A07` | An authorized manager can prepare a private unsigned contract draft from the exact accepted proposal revision, current approved legal template and selected buyer contacts. The document preserves the approved sell total and terms. An exact retry returns the same draft and bytes. | [Contract draft API](../../../apps/api/src/modules/enterprise/salesContractPackets.ts), [legal approval](../../../apps/api/src/modules/enterprise/salesLegalTemplates.ts), [PDF template](../../../packages/pdf/src/templates/sales-contract-draft.tsx), [migration 0117](../../../apps/api/drizzle/0117_enterprise_sales_contract_packets.sql) | [Unsigned contract draft checks](#unsigned-contract-draft-checks) |
+| v5 p. 474, `V5/SALES/S04` | Authorized staff can open the contract draft registry, see the latest saved draft status and total, and reopen the protected opportunity draft with its downloadable PDF. The registry omits signer contact details. | [Registry API](../../../apps/api/src/modules/enterprise/salesContractPackets.ts), [staff registry](../../../apps/web/src/features/enterprise/SalesContractDrafts.tsx), [draft screen](../../../apps/web/src/features/enterprise/SalesContractDraft.tsx) | [Unsigned contract draft checks](#unsigned-contract-draft-checks) |
+
+### Unsigned contract draft checks
+
+The Enterprise suite passed 91 cases and hit the 60-second limit on the existing photo upload case. The photo case passed on a separate PostgreSQL run with a 120-second limit. The web unit rerun passed all 570 cases after an initial team-view timing failure.
+
+The Sales proposal integration `locks the approved sell total into one customer-safe proposal PDF` also sends and accepts the native proposal in the test environment, then creates the linked unsigned draft. It checks the accepted $249,100.00 total, approved clauses and terms, private file hash and extracted text, prior legal revision retry, fresh request rejection with a stale template, signer eligibility, and tenant and role isolation. It verifies the current registry record and keeps signer contact details out of the registry. [Contract integration test](../../../apps/api/src/modules/enterprise/salesProposals.int.test.ts)
+
+Desktop and mobile Chromium passed `prepares an unsigned contract from the accepted proposal and current legal template` within the Sales proposal journey. Each approved terms in the browser, selected the authorized signer, prepared and downloaded the unsigned PDF, and reopened the saved $249,100.00 draft from the staff registry. [Contract browser test](../../../apps/web/e2e/enterprise-sales-proposals.spec.ts)
+
 ## Pending and blocked requirements already reviewed
 
 | Source                                                    | Status  | Requirement and remaining work                                                                                                                                                                                                                                              |
@@ -668,13 +679,13 @@ Desktop and mobile Chromium passed `compares normalized bid quantities and keeps
 | v4 p. 1258 | Pending | Publish the baseline approval and remaining finance workflow events with delivery history. Revision requests and approvals have verified transactional events and worker delivery. |
 | v4 pp. 1011, 1270 and 1415, v5 pp. 465–477, `V5/SALES` | Pending | Connect late stages to signature and conversion evidence. Proposal generation and the sent gate have code and test coverage as described above. Finish the remaining staff and homeowner screens. Projected revenue, advanced pipeline filters, stable ordering and the consent-aware export are verified. The early transitions, saved estimate gate and current queue counts are verified. The duplicate comparison opens the existing lead or permits a separate confirmed intake. An explicit merge of two saved records and historical consent changes remain separate workflows. |
 | v4 p. 1415 | Pending | Verify large-result performance and additional pipeline selection when multiple pipelines are configured. The available Home Sales pipeline supports saved views, search, row selection, and expiring exports. |
-| v5 p. 468, `V5/SALES/A07` | Pending | Verify a configured signature service, its recipient and callback contract, and link a company-approved contract send to the signed lifecycle. The workspace has no configured electronic signature service. |
+| v5 p. 468, `V5/SALES/A07` | Blocked | Signature delivery, envelope replay and provider callbacks require a configured electronic signature service. The private unsigned draft is verified. |
 | v5 p. 525, `V5/VENDOR-BIDDING/S01`                        | Pending | Audit the complete screen contract once the remaining bid commands and workflows are implemented.                                                                                                                                                                           |
 
 ## Checkpoint
 
-Last verified items are normalized vendor bid comparison and structured responsiveness exceptions on v5 pp. 521–522. The exact quote remains available, and the comparison shows missing or noncomparable inputs.
+Last verified items are the private unsigned Sales contract draft and staff registry on v5 pp. 468 and 474. The draft pins the accepted proposal, approved legal revision and selected contacts.
 
-Next step is the private unsigned Sales contract workflow on v5 pp. 468 and 474. Verify the exact accepted proposal total, approved legal revision and signer details in the staff draft, then reopen the saved draft from the staff contract registry in both browser profiles.
+Next step is the project estimate creation path on v5 p. 392. Verify both blank and approved-template drafts, pinned catalog and labor inputs, retention after source changes and the draft-created event.
 
 Render deployment remains unverified. The two service URLs returned HTTP 403 from the workspace proxy, and the session has no authenticated Render connector or deploy hook. The repository documents that these services require a manual deployment. [Render deployment runbook](../../deploy-render.md)

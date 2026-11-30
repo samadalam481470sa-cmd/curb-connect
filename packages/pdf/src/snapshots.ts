@@ -214,6 +214,26 @@ export interface ProposalSnapshot {
   terms: string[];
 }
 
+export interface SalesContractDraftSnapshot {
+  kind: 'sales_contract_draft';
+  meta: DocumentMeta;
+  buyer: string;
+  signerNames: string[];
+  proposalNumber: string;
+  proposalVersion: number;
+  templateName: string;
+  templateRevision: number;
+  jurisdiction: string;
+  acceptedDocumentSha256: string;
+  paymentTerms: string[];
+  taxTreatment: string;
+  total: Money;
+  inclusions: string[];
+  exclusions: string[];
+  allowances: Array<{ label: string; amount: Money }>;
+  terms: string[];
+}
+
 // ---------------------------------------------------------------- invoice
 
 export interface InvoiceSnapshot {
@@ -580,6 +600,7 @@ export type AnySnapshot =
   | RoofReportSnapshot
   | CurbEstimateSnapshot
   | ProposalSnapshot
+  | SalesContractDraftSnapshot
   | InvoiceSnapshot
   | SignatureCertificateSnapshot
   | RoofInspectionSnapshot

@@ -105,6 +105,8 @@ export function EnterpriseSalesLeads() {
                   <Link href="/enterprise/sales/duplicate-settings">
                     Duplicate warning settings
                   </Link>
+                  <Link href="/enterprise/sales/legal-templates">Sales legal templates</Link>
+                  <Link href="/enterprise/sales/contracts">Sales contracts</Link>
                 </nav>
               )}
               {saved && (

@@ -11,6 +11,7 @@ import { orgKey, useApi, useSession } from '../../lib/session';
 import { FinanceActivityPanel } from './FinanceActivityPanel';
 import { SalesLeadFailure } from './EnterpriseSalesLeads';
 import { SalesOpportunityProbabilityControl } from './SalesRevenueControls';
+import { SalesContractDraftLink } from './SalesContractDraft';
 
 type Opportunity = z.infer<typeof SalesOpportunity>;
 type StageEvent = z.infer<typeof SalesStageEvent>;
@@ -60,7 +61,10 @@ export function EnterpriseSalesOpportunity({ opportunityId }: { opportunityId: s
               </Link>
             )}
             {session.can('enterprise_sales:manage') && (
-              <Link href={leadPath + '/assignments'}>Manage lead owner</Link>
+              <>
+                <Link href={leadPath + '/assignments'}>Manage lead owner</Link>
+                {view.estimateId && <SalesContractDraftLink opportunityId={opportunityId} />}
+              </>
             )}
           </nav>
           <section className="enterprise-panel" aria-label="Current opportunity stage">

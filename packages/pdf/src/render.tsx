@@ -19,6 +19,7 @@ import { MapPlanSheetDocument } from './templates/map-plan-sheet';
 import { ConceptSitePlanDocument } from './templates/concept-site-plan';
 import { PitchDeckDocument } from './templates/pitch-deck';
 import { JobsiteMediaPackageDocument } from './templates/jobsite-media-package';
+import { SalesContractDraftDocument } from './templates/sales-contract-draft';
 
 /** Recorded with every generated document so a PDF can be traced to the template that made it. */
 export const PDF_TEMPLATES_VERSION = '0.1.0';
@@ -37,6 +38,8 @@ function buildDocument(snapshot: AnySnapshot): ReactElement {
       return <CurbEstimateDocument snapshot={snapshot} />;
     case 'proposal':
       return <ProposalDocument snapshot={snapshot} />;
+    case 'sales_contract_draft':
+      return <SalesContractDraftDocument snapshot={snapshot} />;
     case 'invoice':
       return <InvoiceDocument snapshot={snapshot} />;
     case 'signature_certificate':

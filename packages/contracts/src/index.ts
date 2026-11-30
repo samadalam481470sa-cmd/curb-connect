@@ -109,6 +109,7 @@ export * from './enterpriseSalesPipeline';
 export * from './enterpriseSalesEstimate';
 export * from './enterpriseSalesEstimatePricing';
 export * from './enterpriseSalesProposal';
+export * from './enterpriseSalesContracts';
 export * from './enterpriseSalesReports';
 export * from './enterpriseSalesRevenue';
 export * from './enterpriseSalesDuplicateReview';
