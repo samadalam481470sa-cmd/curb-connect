@@ -372,6 +372,17 @@ export interface BidPackageSnapshot {
   notes: string[];
 }
 
+export interface TakeoffMarkupReportMeasurement {
+  label: string;
+  kind: 'length' | 'area' | 'count';
+  trade: string | null;
+  quantity: number | null;
+  unit: string;
+  method: 'manual' | 'agent' | 'agent-accepted';
+  scaleLabel: string | null;
+  linkedLineLabel: string | null;
+}
+
 export interface TakeoffMarkupSnapshot {
   kind: 'takeoff_markup';
   meta: DocumentMeta;
@@ -395,6 +406,17 @@ export interface TakeoffMarkupSnapshot {
           symbol: 'circle' | 'square' | 'triangle' | 'cross';
         }
     >;
+  };
+  /**
+   * Optional quantity report (Plan-to-Bid plan takeoff): per-trade subtotals
+   * and every measurement with its provenance, printed after the legend page
+   * under a DRAFT label. Absent for enterprise exports, which are unchanged.
+   */
+  report?: {
+    draftLabel: string;
+    scaleNote: string;
+    tradeTotals: Array<{ trade: string; unit: string; quantity: number }>;
+    measurements: TakeoffMarkupReportMeasurement[];
   };
 }
 

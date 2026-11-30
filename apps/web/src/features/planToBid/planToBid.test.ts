@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import type { PlanTakeoffMeasurement } from '@fieldline/contracts';
 import { DEFAULT_SPEC, computeTakeoff, priceTakeoff } from '../build/takeoff';
 import {
+  applyMeasurementQuantities,
   buildSequence,
   computeBidTotals,
   computeTradeTotals,
+  lineFromMeasurement,
   takeoffToBidLines,
   tradeForDetailedGroup,
   type BidReviewLine,
@@ -167,5 +170,116 @@ describe('computeTradeTotals', () => {
     expect(rows.map((r) => r.trade)).toEqual(['hvac']);
     expect(rows[0]!.tradeTotal).toBe(1200);
     expect(rows[0]!.lineCount).toBe(0);
+  });
+});
+
+const measurement = (over: Partial<PlanTakeoffMeasurement> & { id: string }): PlanTakeoffMeasurement => ({
+  projectId: 'project-1',
+  sheetId: 'sheet-1',
+  kind: 'area',
+  status: 'active',
+  method: 'manual',
+  label: 'Kitchen floor',
+  trade: 'interior_finishes',
+  points: [
+    { x: 0, y: 0 },
+    { x: 72, y: 0 },
+    { x: 72, y: 72 },
+    { x: 0, y: 72 },
+  ],
+  quantity: 16,
+  unit: 'SF',
+  scaleUnitsPerPoint: 1 / 18,
+  scaleMethod: 'two_point',
+  assemblyId: null,
+  materialLines: null,
+  linkedLineKey: null,
+  linkedLineLabel: null,
+  createdAt: '2026-11-27T00:00:00.000Z',
+  updatedAt: '2026-11-27T00:00:00.000Z',
+  ...over,
+});
+
+describe('lineFromMeasurement', () => {
+  it('builds an unpriced review line from the measurement', () => {
+    const made = lineFromMeasurement(measurement({ id: 'm1' }), 'line-1');
+    expect(made.trade).toBe('interior_finishes');
+    expect(made.label).toBe('Kitchen floor');
+    expect(made.quantity).toBe(16);
+    expect(made.unit).toBe('SF');
+    expect(made.unitPrice).toBeNull();
+    expect(made.priceSource).toBeNull();
+    expect(made.source).toBe('measurement');
+    expect(made.approved).toBe(false);
+    expect(made.measurementId).toBe('m1');
+    expect(made.measurementLabel).toBe('Kitchen floor');
+  });
+
+  it('falls back to framing when the measurement has no trade', () => {
+    const made = lineFromMeasurement(measurement({ id: 'm1', trade: null }), 'line-1');
+    expect(made.trade).toBe('framing');
+  });
+
+  it('carries a null quantity through (uncalibrated sheet), never a guess', () => {
+    const made = lineFromMeasurement(measurement({ id: 'm1', quantity: null }), 'line-1');
+    expect(made.quantity).toBeNull();
+  });
+});
+
+describe('applyMeasurementQuantities', () => {
+  it('syncs a linked line to the re-measured quantity, unit and label', () => {
+    const linked = lineFromMeasurement(measurement({ id: 'm1' }), 'line-1');
+    const [synced] = applyMeasurementQuantities([linked], [
+      measurement({ id: 'm1', quantity: 64, label: 'Kitchen + bath floor' }),
+    ]);
+    expect(synced?.quantity).toBe(64);
+    expect(synced?.unit).toBe('SF');
+    expect(synced?.measurementLabel).toBe('Kitchen + bath floor');
+    expect(synced?.measurementId).toBe('m1');
+  });
+
+  it('leaves unlinked lines untouched (same object)', () => {
+    const plain = line({ id: 'plain' });
+    const [out] = applyMeasurementQuantities([plain], [measurement({ id: 'm1' })]);
+    expect(out).toBe(plain);
+  });
+
+  it('keeps the same line object when the measurement did not change', () => {
+    const linked = lineFromMeasurement(measurement({ id: 'm1' }), 'line-1');
+    const [out] = applyMeasurementQuantities([linked], [measurement({ id: 'm1' })]);
+    expect(out).toBe(linked);
+  });
+
+  it('clears the link but keeps the last quantity when the measurement is deleted', () => {
+    const linked = lineFromMeasurement(measurement({ id: 'm1' }), 'line-1');
+    const [out] = applyMeasurementQuantities([linked], []);
+    expect(out?.measurementId).toBeNull();
+    expect(out?.measurementLabel).toBeNull();
+    expect(out?.quantity).toBe(16);
+  });
+
+  it('never lets a proposed (unaccepted AI) measurement feed a line', () => {
+    const linked = lineFromMeasurement(measurement({ id: 'm1' }), 'line-1');
+    const [out] = applyMeasurementQuantities([linked], [
+      measurement({ id: 'm1', status: 'proposed', quantity: 999 }),
+    ]);
+    expect(out).toBe(linked);
+    expect(out?.quantity).toBe(16);
+  });
+
+  it('syncs a null quantity when the sheet loses calibration', () => {
+    const linked = lineFromMeasurement(measurement({ id: 'm1' }), 'line-1');
+    const [out] = applyMeasurementQuantities([linked], [measurement({ id: 'm1', quantity: null })]);
+    expect(out?.quantity).toBeNull();
+    expect(out?.measurementId).toBe('m1');
+  });
+
+  it('feeds the per-trade totals with the linked quantity', () => {
+    const linked = { ...lineFromMeasurement(measurement({ id: 'm1' }), 'line-1'), unitPrice: 5, approved: true };
+    const synced = applyMeasurementQuantities([linked], [measurement({ id: 'm1', quantity: 20 })]);
+    const rows = computeTradeTotals(synced, []);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.trade).toBe('interior_finishes');
+    expect(rows[0]!.materialTotal).toBe(100);
   });
 });

@@ -107,6 +107,50 @@ export function TakeoffMarkupDocument({ snapshot }: { snapshot: TakeoffMarkupSna
           {snapshot.approvedCount + ' approved measurements'}
         </Text>
       </Page>
+      {snapshot.report ? (
+        <Page size="A4" style={s.page}>
+          <Text style={s.h1}>Quantity report</Text>
+          <Text style={[s.small, { fontWeight: 700, marginBottom: 8 }]}>
+            {snapshot.report.draftLabel}
+          </Text>
+          <Text style={[s.small, s.muted, { marginBottom: 10 }]}>{snapshot.report.scaleNote}</Text>
+          <Text style={s.h2}>Per-trade subtotals</Text>
+          {snapshot.report.tradeTotals.length === 0 ? (
+            <Text style={s.small}>No measured quantities on this sheet.</Text>
+          ) : (
+            snapshot.report.tradeTotals.map((row) => (
+              <View key={row.trade + '/' + row.unit} style={s.tr} wrap={false}>
+                <Text style={{ flex: 1 }}>{row.trade}</Text>
+                <Text>
+                  {row.quantity.toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' ' + row.unit}
+                </Text>
+              </View>
+            ))
+          )}
+          <Text style={s.h2}>Measurements</Text>
+          {snapshot.report.measurements.length === 0 ? (
+            <Text style={s.small}>No measurements on this sheet.</Text>
+          ) : (
+            snapshot.report.measurements.map((m, i) => (
+              <View key={i} style={s.tr} wrap={false}>
+                <Text style={{ flex: 1 }}>
+                  {m.label}
+                  {' · ' + layers[m.kind].label}
+                  {m.trade ? ' · ' + m.trade : ''}
+                  {' · ' + (m.method === 'manual' ? 'measured by hand' : 'AI suggestion, accepted')}
+                  {m.scaleLabel ? ' · ' + m.scaleLabel : ''}
+                  {m.linkedLineLabel ? ' · feeds takeoff line: ' + m.linkedLineLabel : ''}
+                </Text>
+                <Text>
+                  {m.quantity === null
+                    ? 'Not measured'
+                    : m.quantity.toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' ' + m.unit}
+                </Text>
+              </View>
+            ))
+          )}
+        </Page>
+      ) : null}
     </Document>
   );
 }

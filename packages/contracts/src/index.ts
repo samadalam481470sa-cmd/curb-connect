@@ -28,6 +28,7 @@ export * from './landFeasibility';
 export * from './landFeasibilityProjects';
 export * from './landScout';
 export * from './planToBid';
+export * from './planTakeoff';
 export * from './govOpportunities';
 export * from './gisWorkbench';
 export * from './warranty';

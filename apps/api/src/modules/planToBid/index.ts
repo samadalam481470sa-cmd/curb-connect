@@ -35,6 +35,7 @@ import { classifyPlanWithAi } from './plan-ai';
 import { classifyPlanText } from './trades';
 import { auditPlan } from './audit';
 import { registerLaborRateRoutes } from './laborRates';
+import { registerPlanTakeoffRoutes } from './takeoff';
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 
@@ -368,6 +369,11 @@ const planToBidModule: FastifyPluginAsyncZod = async (app) => {
   // stored per organization. Applied to a bid only when the contractor picks
   // one — see laborRates.ts.
   registerLaborRateRoutes(app);
+
+  // Plan takeoff: measure directly on a PDF plan sheet (per-sheet scale
+  // calibration, area/length/count measurements with provenance, material
+  // assemblies, marked-up plan export, gated AI proposals) — see takeoff.ts.
+  registerPlanTakeoffRoutes(app);
 };
 
 export default planToBidModule;

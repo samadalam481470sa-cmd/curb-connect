@@ -100,6 +100,23 @@ import {
   LaborRateSchema,
   LaborRateUpdateSchema,
   LaborRatesListResponseSchema,
+  PlanTakeoffApplyAssemblySchema,
+  PlanTakeoffAssembliesListSchema,
+  PlanTakeoffAssemblyCreateSchema,
+  PlanTakeoffAssemblySchema,
+  PlanTakeoffAssemblyUpdateSchema,
+  PlanTakeoffCalibrationInputSchema,
+  PlanTakeoffExportRequestSchema,
+  PlanTakeoffExportResponseSchema,
+  PlanTakeoffMeasurementCreateSchema,
+  PlanTakeoffMeasurementSchema,
+  PlanTakeoffMeasurementUpdateSchema,
+  PlanTakeoffOkSchema,
+  PlanTakeoffProjectCreateSchema,
+  PlanTakeoffProjectDetailSchema,
+  PlanTakeoffProjectsListSchema,
+  PlanTakeoffProposalsResponseSchema,
+  PlanTakeoffSheetSchema,
   GovDraftRequestSchema,
   GovDraftResponseSchema,
   GovOpportunitiesResponseSchema,
@@ -108,6 +125,14 @@ import {
   type GovDraftRequest,
   type LaborRateCreate,
   type LaborRateUpdate,
+  type PlanTakeoffApplyAssembly,
+  type PlanTakeoffAssemblyCreate,
+  type PlanTakeoffAssemblyUpdate,
+  type PlanTakeoffCalibrationInput,
+  type PlanTakeoffExportRequest,
+  type PlanTakeoffMeasurementCreate,
+  type PlanTakeoffMeasurementUpdate,
+  type PlanTakeoffProjectCreate,
   type PlanToBidBidPackageRequest,
   type PlanToBidReadRequest,
   SaveBuyBoxRequestSchema,
@@ -176,6 +201,27 @@ export const API_PATHS = {
   planToBidBidPackage: '/v1/plan-to-bid/bid-package',
   planToBidLaborRates: '/v1/plan-to-bid/labor-rates',
   planToBidLaborRate: (id: string) => `/v1/plan-to-bid/labor-rates/${encodeURIComponent(id)}`,
+  planTakeoffProjects: '/v1/plan-to-bid/takeoff/projects',
+  planTakeoffProject: (projectId: string) =>
+    `/v1/plan-to-bid/takeoff/projects/${encodeURIComponent(projectId)}`,
+  planTakeoffSheetContent: (projectId: string, sheetId: string) =>
+    `/v1/plan-to-bid/takeoff/projects/${encodeURIComponent(projectId)}/sheets/${encodeURIComponent(sheetId)}/content`,
+  planTakeoffCalibration: (projectId: string, sheetId: string) =>
+    `/v1/plan-to-bid/takeoff/projects/${encodeURIComponent(projectId)}/sheets/${encodeURIComponent(sheetId)}/calibration`,
+  planTakeoffProposals: (projectId: string, sheetId: string) =>
+    `/v1/plan-to-bid/takeoff/projects/${encodeURIComponent(projectId)}/sheets/${encodeURIComponent(sheetId)}/proposals`,
+  planTakeoffMeasurements: (projectId: string) =>
+    `/v1/plan-to-bid/takeoff/projects/${encodeURIComponent(projectId)}/measurements`,
+  planTakeoffMeasurement: (projectId: string, measurementId: string) =>
+    `/v1/plan-to-bid/takeoff/projects/${encodeURIComponent(projectId)}/measurements/${encodeURIComponent(measurementId)}`,
+  planTakeoffMeasurementAccept: (projectId: string, measurementId: string) =>
+    `/v1/plan-to-bid/takeoff/projects/${encodeURIComponent(projectId)}/measurements/${encodeURIComponent(measurementId)}/accept`,
+  planTakeoffMeasurementAssembly: (projectId: string, measurementId: string) =>
+    `/v1/plan-to-bid/takeoff/projects/${encodeURIComponent(projectId)}/measurements/${encodeURIComponent(measurementId)}/assembly`,
+  planTakeoffExport: (projectId: string) =>
+    `/v1/plan-to-bid/takeoff/projects/${encodeURIComponent(projectId)}/export`,
+  planTakeoffAssemblies: '/v1/plan-to-bid/takeoff/assemblies',
+  planTakeoffAssembly: (id: string) => `/v1/plan-to-bid/takeoff/assemblies/${encodeURIComponent(id)}`,
   govOpportunities: '/v1/gov-opportunities',
   govOpportunitiesStatus: '/v1/gov-opportunities/status',
   govOpportunitiesRefresh: '/v1/gov-opportunities/refresh',
@@ -471,6 +517,115 @@ export function createEndpoints(api: ApiClient) {
         schema: LaborRateDeleteResponseSchema,
         signal,
       }),
+
+    planTakeoffProjects: (signal?: AbortSignal) =>
+      api.get(API_PATHS.planTakeoffProjects, { schema: PlanTakeoffProjectsListSchema, signal }),
+
+    planTakeoffCreateProject: (input: PlanTakeoffProjectCreate, signal?: AbortSignal) =>
+      api.post(API_PATHS.planTakeoffProjects, PlanTakeoffProjectCreateSchema.parse(input), {
+        schema: PlanTakeoffProjectDetailSchema,
+        signal,
+      }),
+
+    planTakeoffProject: (projectId: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.planTakeoffProject(projectId), {
+        schema: PlanTakeoffProjectDetailSchema,
+        signal,
+      }),
+
+    planTakeoffDeleteProject: (projectId: string, signal?: AbortSignal) =>
+      api.delete(API_PATHS.planTakeoffProject(projectId), {
+        schema: PlanTakeoffOkSchema,
+        signal,
+      }),
+
+    planTakeoffCalibrate: (
+      projectId: string,
+      sheetId: string,
+      input: PlanTakeoffCalibrationInput,
+      signal?: AbortSignal,
+    ) =>
+      api.post(
+        API_PATHS.planTakeoffCalibration(projectId, sheetId),
+        PlanTakeoffCalibrationInputSchema.parse(input),
+        { schema: PlanTakeoffSheetSchema, signal },
+      ),
+
+    planTakeoffCreateMeasurement: (
+      projectId: string,
+      input: PlanTakeoffMeasurementCreate,
+      signal?: AbortSignal,
+    ) =>
+      api.post(API_PATHS.planTakeoffMeasurements(projectId), PlanTakeoffMeasurementCreateSchema.parse(input), {
+        schema: PlanTakeoffMeasurementSchema,
+        signal,
+      }),
+
+    planTakeoffUpdateMeasurement: (
+      projectId: string,
+      measurementId: string,
+      input: PlanTakeoffMeasurementUpdate,
+      signal?: AbortSignal,
+    ) =>
+      api.patch(
+        API_PATHS.planTakeoffMeasurement(projectId, measurementId),
+        PlanTakeoffMeasurementUpdateSchema.parse(input),
+        { schema: PlanTakeoffMeasurementSchema, signal },
+      ),
+
+    planTakeoffDeleteMeasurement: (projectId: string, measurementId: string, signal?: AbortSignal) =>
+      api.delete(API_PATHS.planTakeoffMeasurement(projectId, measurementId), {
+        schema: PlanTakeoffOkSchema,
+        signal,
+      }),
+
+    planTakeoffAcceptMeasurement: (projectId: string, measurementId: string, signal?: AbortSignal) =>
+      api.post(API_PATHS.planTakeoffMeasurementAccept(projectId, measurementId), {}, {
+        schema: PlanTakeoffMeasurementSchema,
+        signal,
+      }),
+
+    planTakeoffApplyAssembly: (
+      projectId: string,
+      measurementId: string,
+      input: PlanTakeoffApplyAssembly,
+      signal?: AbortSignal,
+    ) =>
+      api.post(
+        API_PATHS.planTakeoffMeasurementAssembly(projectId, measurementId),
+        PlanTakeoffApplyAssemblySchema.parse(input),
+        { schema: PlanTakeoffMeasurementSchema, signal },
+      ),
+
+    planTakeoffExport: (projectId: string, input: PlanTakeoffExportRequest, signal?: AbortSignal) =>
+      api.post(API_PATHS.planTakeoffExport(projectId), PlanTakeoffExportRequestSchema.parse(input), {
+        schema: PlanTakeoffExportResponseSchema,
+        signal,
+      }),
+
+    planTakeoffProposals: (projectId: string, sheetId: string, signal?: AbortSignal) =>
+      api.post(API_PATHS.planTakeoffProposals(projectId, sheetId), {}, {
+        schema: PlanTakeoffProposalsResponseSchema,
+        signal,
+      }),
+
+    planTakeoffAssemblies: (signal?: AbortSignal) =>
+      api.get(API_PATHS.planTakeoffAssemblies, { schema: PlanTakeoffAssembliesListSchema, signal }),
+
+    planTakeoffCreateAssembly: (input: PlanTakeoffAssemblyCreate, signal?: AbortSignal) =>
+      api.post(API_PATHS.planTakeoffAssemblies, PlanTakeoffAssemblyCreateSchema.parse(input), {
+        schema: PlanTakeoffAssemblySchema,
+        signal,
+      }),
+
+    planTakeoffUpdateAssembly: (id: string, input: PlanTakeoffAssemblyUpdate, signal?: AbortSignal) =>
+      api.patch(API_PATHS.planTakeoffAssembly(id), PlanTakeoffAssemblyUpdateSchema.parse(input), {
+        schema: PlanTakeoffAssemblySchema,
+        signal,
+      }),
+
+    planTakeoffDeleteAssembly: (id: string, signal?: AbortSignal) =>
+      api.delete(API_PATHS.planTakeoffAssembly(id), { schema: PlanTakeoffOkSchema, signal }),
 
     govOpportunitiesStatus: (signal?: AbortSignal) =>
       api.get(API_PATHS.govOpportunitiesStatus, { schema: GovStatusResponseSchema, signal }),

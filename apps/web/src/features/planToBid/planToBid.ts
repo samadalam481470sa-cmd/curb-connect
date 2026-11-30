@@ -1,7 +1,7 @@
 // Plan-to-Bid review logic (pure): maps the existing takeoff engine's lines into trades,
 // totals the review, and drives the build-sequence view. No prices are invented here — a line
 // with no unit price stays null ("Price missing") and is excluded from every total.
-import { PLAN_TO_BID_TRADES, type PlanToBidTrade } from '@fieldline/contracts';
+import { PLAN_TO_BID_TRADES, type PlanTakeoffMeasurement, type PlanToBidTrade } from '@fieldline/contracts';
 import type { DetailedGroup } from '../build/detailedCatalog';
 import { PRICE_BOOK } from '../build/prices';
 import type { PricedLine } from '../build/takeoff';
@@ -48,9 +48,12 @@ export interface BidReviewLine {
   /** Where the price came from, e.g. "Dated price book" or a live listing seller. */
   priceSource: string | null;
   priceCheckedAt: string | null;
-  /** 'takeoff' = from the existing takeoff engine; 'plan_text' | 'geometry' | 'ai' = from the plan reader. */
-  source: 'takeoff' | 'plan_text' | 'geometry' | 'ai' | 'manual';
+  /** 'takeoff' = from the existing takeoff engine; 'plan_text' | 'geometry' | 'ai' = from the plan reader; 'measurement' = drawn on the plan sheet. */
+  source: 'takeoff' | 'plan_text' | 'geometry' | 'ai' | 'manual' | 'measurement';
   approved: boolean;
+  /** Plan takeoff measurement feeding this line's quantity, when linked. */
+  measurementId?: string | null;
+  measurementLabel?: string | null;
 }
 
 export interface TradeCost {
@@ -229,4 +232,66 @@ export function computeTradeTotals(
     });
   }
   return rows;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Plan takeoff linkage: a measurement drawn on the plan sheet can feed a
+// takeoff line. The line's quantity and unit then come from the measurement
+// (labeled with its source), and re-measuring or recalibrating updates the
+// line. Lines without a measurement keep contractor-entered quantities —
+// nothing is ever invented. Proposed (unaccepted AI) measurements never feed
+// a line.
+// ---------------------------------------------------------------------------------------------
+
+/** Build a review line from an accepted measurement. Trade falls back to framing when unset. */
+export function lineFromMeasurement(measurement: PlanTakeoffMeasurement, id: string): BidReviewLine {
+  return {
+    id,
+    trade: measurement.trade ?? 'framing',
+    label: measurement.label,
+    unit: measurement.unit,
+    quantity: measurement.quantity,
+    unitPrice: null,
+    priceSource: null,
+    priceCheckedAt: null,
+    source: 'measurement',
+    approved: false,
+    measurementId: measurement.id,
+    measurementLabel: measurement.label,
+  };
+}
+
+/**
+ * Sync linked lines to their measurements: quantity and unit follow the
+ * measurement (null quantity when the sheet is uncalibrated — the line then
+ * reads "not measured", never a stale number). Unlinked lines pass through
+ * untouched. A line whose measurement was deleted keeps its last quantity
+ * but loses the link, so the contractor sees it is now hand-entered.
+ */
+export function applyMeasurementQuantities(
+  lines: readonly BidReviewLine[],
+  measurements: readonly PlanTakeoffMeasurement[],
+): BidReviewLine[] {
+  const byId = new Map(measurements.map((m) => [m.id, m]));
+  return lines.map((line) => {
+    if (!line.measurementId) return line;
+    const measurement = byId.get(line.measurementId);
+    if (!measurement) {
+      return { ...line, measurementId: null, measurementLabel: null };
+    }
+    if (measurement.status !== 'active') return line;
+    if (
+      line.quantity === measurement.quantity &&
+      line.unit === measurement.unit &&
+      line.measurementLabel === measurement.label
+    ) {
+      return line;
+    }
+    return {
+      ...line,
+      quantity: measurement.quantity,
+      unit: measurement.unit,
+      measurementLabel: measurement.label,
+    };
+  });
 }

@@ -10,25 +10,29 @@ import {
   PLAN_TO_BID_TRADES,
   type LaborRate,
   type PlanAuditResponse,
+  type PlanTakeoffMeasurement,
   type PlanToBidBidPackageRequest,
   type PlanToBidReadResponse,
   type PlanToBidTrade,
 } from '@fieldline/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { PageHeader } from '../../components/common';
 import { RouteGate } from '../../components/RouteGate';
 import { useApi } from '../../lib/session';
 import { DEFAULT_SPEC, computeTakeoff, priceTakeoff } from '../build/takeoff';
 import { fetchLivePrices } from '../build/live';
 import {
+  applyMeasurementQuantities,
   buildSequence,
   computeBidTotals,
   computeTradeTotals,
+  lineFromMeasurement,
   takeoffToBidLines,
   type BidReviewLine,
   type TradeCost,
 } from './planToBid';
+import { PlanTakeoffPanel } from './PlanTakeoffPanel';
 
 const MAX_BYTES = 8 * 1024 * 1024;
 type PlanMediaType = 'application/pdf' | 'application/dxf' | 'image/vnd.dwg';
@@ -277,6 +281,21 @@ function PlanToBidContent() {
     });
   };
 
+  // Plan takeoff: keep measurement-fed lines in sync with what is drawn on
+  // the sheet. Unlinked lines are untouched.
+  const onMeasurementsChanged = useCallback((measurements: PlanTakeoffMeasurement[]) => {
+    setLines((prev) => {
+      const next = applyMeasurementQuantities(prev, measurements);
+      return next.every((l, i) => l === prev[i]) ? prev : next;
+    });
+  }, []);
+
+  const onSendToTakeoff = useCallback((measurement: PlanTakeoffMeasurement): string => {
+    const line = lineFromMeasurement(measurement, nextId());
+    setLines((prev) => [...prev, line]);
+    return line.id;
+  }, []);
+
   const numOrNull = (v: string): number | null => {
     const n = Number(v);
     return v.trim() === '' || !Number.isFinite(n) || n < 0 ? null : n;
@@ -486,6 +505,12 @@ function PlanToBidContent() {
             {takeoffDone ? <p className="web-small">Takeoff generated from the measured plan with the existing takeoff engine.</p> : null}
           </section>
 
+          <PlanTakeoffPanel
+            organizationName={orgName}
+            onMeasurementsChanged={onMeasurementsChanged}
+            onSendToTakeoff={onSendToTakeoff}
+          />
+
           <section aria-label="Review the takeoff">
             <h2>Review the takeoff</h2>
             <p className="web-muted web-small">
@@ -518,9 +543,21 @@ function PlanToBidContent() {
                             <td>
                               {line.label}
                               <div className="web-muted web-small">
-                                {line.source === 'ai' ? 'AI classified' : line.source === 'geometry' ? 'Measured from the plan' : line.source === 'takeoff' ? 'Takeoff engine' : line.source === 'manual' ? 'Added by hand' : 'Found in the plan text'}
+                                {line.source === 'ai' ? 'AI classified' : line.source === 'geometry' ? 'Measured from the plan' : line.source === 'takeoff' ? 'Takeoff engine' : line.source === 'manual' ? 'Added by hand' : line.source === 'measurement' ? 'Measured on the plan sheet' : 'Found in the plan text'}
                                 {line.priceSource ? ` · ${line.priceSource}` : ''}
                               </div>
+                              {line.measurementId ? (
+                                <div className="web-small">
+                                  Quantity from measurement: {line.measurementLabel ?? line.label}{' '}
+                                  <button
+                                    type="button"
+                                    className="cc-btn"
+                                    onClick={() => updateLine(line.id, { measurementId: null, measurementLabel: null })}
+                                  >
+                                    Unlink
+                                  </button>
+                                </div>
+                              ) : null}
                               {lp?.offer ? (
                                 <div className="web-small">
                                   Live: {money(lp.offer.price)} at {lp.offer.seller}{' '}
@@ -540,6 +577,7 @@ function PlanToBidContent() {
                                 aria-label={`Quantity for ${line.label}`}
                                 value={line.quantity ?? ''}
                                 placeholder="Not stated"
+                                disabled={Boolean(line.measurementId)}
                                 onChange={(e) => updateLine(line.id, { quantity: numOrNull(e.target.value) })}
                               />
                               <span className="web-muted web-small"> {line.unit}</span>
