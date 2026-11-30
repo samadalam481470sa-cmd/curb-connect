@@ -27,7 +27,7 @@
 // Deleting the account never cancels a Stripe subscription: there is no server-side cancel call
 // in the billing code, only the checkout and the webhook. `hadActiveSubscription` tells the
 // caller to show the cancel-by-email warning.
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, or, sql } from 'drizzle-orm';
 import type { DeleteAccountResponse } from '@fieldline/contracts';
 import { approvalDelegations, emailVerifications, externalIdentities, memberships, organizations, passwordCredentials, passwordResets, sessions, users } from '../../db/schema';
 import type { Tx } from '../../db/runtime';
@@ -145,7 +145,7 @@ export async function deleteAccountForUser(tx: Tx, userId: string): Promise<Dele
     orgIds.length > 0
       ? ((await tx.execute(sql`
           select id from ${sql.identifier('public')}.${sql.identifier('subscriptions')}
-          where org_id = any(${orgIds}::uuid[])
+          where org_id in ${orgIds}
             and status in ('trialing', 'active', 'past_due')
             and provider_subscription_id is not null
           limit 1
@@ -185,7 +185,10 @@ export async function deleteAccountForUser(tx: Tx, userId: string): Promise<Dele
     await tx
       .delete(approvalDelegations)
       .where(
-        sql`${approvalDelegations.fromMembershipId} = any(${myMembershipIds}::uuid[]) or ${approvalDelegations.toMembershipId} = any(${myMembershipIds}::uuid[])`,
+        or(
+          inArray(approvalDelegations.fromMembershipId, myMembershipIds),
+          inArray(approvalDelegations.toMembershipId, myMembershipIds),
+        ),
       );
   }
   await tx.delete(memberships).where(eq(memberships.userId, userId));
