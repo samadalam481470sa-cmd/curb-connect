@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { pdfFromPages } from '../../api/test/fixtures/plan-pdf';
 import { chooseDevIdentity } from './dev-identity';
@@ -824,6 +825,222 @@ test('shares an approved estimate questionnaire and reviews homeowner answers wi
     await guest.close();
     if (!flagWasEnabled)
       await api('PUT', flagPath, 200, { enabled: false, rolloutNote: 'Restore fixture flag.' });
+    if (!suite.enabled) await api('PUT', '/enterprise/status', 200, { enabled: false });
+  }
+});
+
+test('converts one accepted project proposal into the approved cost baseline', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.skip(process.env.E2E_ENTERPRISE_DEV !== '1', 'Requires the seeded development company.');
+  test.setTimeout(90_000);
+  const origin = new URL(baseURL ?? 'http://localhost:3000').origin;
+  await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise%2Festimating');
+  if (process.env.FIELDPRO_E2E_EVIDENCE_ACTORS === '1') {
+    await chooseDevIdentity(page, 'demo-roof-owner');
+  }
+  await page.waitForURL('**/enterprise/estimating');
+  await expect(page.getByRole('navigation', { name: 'Enterprise Suite modules' })).toBeVisible();
+  async function api(
+    method: string,
+    path: string,
+    status: number,
+    data?: object,
+    revision?: number,
+  ) {
+    const response = await page.request.fetch('/v1' + path, {
+      method,
+      data,
+      headers: { origin, ...(revision === undefined ? {} : { 'if-match': '"' + revision + '"' }) },
+    });
+    expect(response.status(), await response.text()).toBe(status);
+    return response.json();
+  }
+  const suite = await api('GET', '/enterprise/status', 200);
+  if (!suite.enabled) await api('PUT', '/enterprise/status', 200, { enabled: true });
+  try {
+    const marker = randomUUID().slice(0, 8);
+    const project = await api('POST', '/enterprise/projects', 201, {
+      name: 'Proposal scope project ' + marker,
+    });
+    const root = '/enterprise/projects/' + project.id + '/estimates';
+    const draft = await api('POST', root, 201, {
+      title: 'Proposal scope estimate ' + marker,
+      currency: 'USD',
+      clientRequestId: randomUUID(),
+    });
+    const path = root + '/' + draft.id;
+    await api(
+      'POST',
+      path + '/lines',
+      201,
+      {
+        description: 'Internal installation inputs',
+        unit: 'ea',
+        quantity: '2',
+        unitPriceMinor: 10000,
+        clientRequestId: randomUUID(),
+      },
+      1,
+    );
+    const pricing = {
+      overheadPercent: '0',
+      pricingMode: { kind: 'markup', percent: '20' },
+      tax: { kind: 'no_tax', reason: 'Recorded test fixture tax exemption.' },
+    };
+    const preview = await api('POST', path + '/recalculation/preview', 200, pricing, 2);
+    const calculation = await api(
+      'POST',
+      path + '/recalculation',
+      201,
+      {
+        ...pricing,
+        fingerprint: preview.calculation.fingerprint,
+        clientRequestId: randomUUID(),
+      },
+      2,
+    );
+    await api('POST', path + '/approve', 200, { reason: 'Reviewed installation quantities.' }, 3);
+    const terms = await api(
+      'POST',
+      '/enterprise/sales/proposal-templates/approval',
+      201,
+      {
+        name: 'Proposal terms ' + marker,
+        terms: ['Changes require written approval.'],
+        paymentTerms: ['Due upon completion.'],
+        taxTreatment: 'No tax for this fixture.',
+        reason: 'Reviewed the fixture terms.',
+        clientRequestId: randomUUID(),
+      },
+      0,
+    );
+    await page.goto('/enterprise/projects/' + project.id + '/estimate');
+    await page.getByRole('combobox', { name: 'Estimate revision' }).selectOption(draft.id);
+    await page.getByText('Project proposal approval', { exact: true }).click();
+    const form = page.getByRole('form', { name: 'Approve project proposal scope' });
+    await expect(form.getByText('Reviewed total USD 240.00', { exact: true })).toBeVisible();
+    await form.getByLabel('Proposal title').fill('Finish installation');
+    await form.getByLabel('Approved customer terms').selectOption(terms.id);
+    await form
+      .getByLabel('Included scope, one item per line')
+      .fill('Install flooring in two rooms.');
+    await form.getByLabel('Exclusions, one item per line').fill('Electrical work.');
+    await form.getByRole('button', { name: 'Add included allowance' }).click();
+    await form.getByLabel('Allowance description').fill('Trim allowance');
+    await form.getByLabel('Allowance in USD minor units').fill('3000');
+    await form.getByLabel('Internal approval reason').fill('Checked approved scope and total.');
+    await form.getByRole('button', { name: 'Approve proposal scope' }).click();
+    const approved = page.getByRole('region', { name: 'Approved project proposal scope' });
+    await expect(approved.getByRole('heading', { name: 'Finish installation' })).toBeVisible();
+    await expect(approved.getByText('Approved total USD 240.00', { exact: true })).toBeVisible();
+    await expect(approved.getByText('Trim allowance · USD 30.00', { exact: true })).toBeVisible();
+    await expect(approved.getByText('Electrical work.', { exact: true })).toBeVisible();
+    const receipt = await api('GET', path + '/proposal-approval', 200);
+    expect(receipt.approved).toMatchObject({
+      pricingCalculationId: calculation.id,
+      templateRevisionId: terms.id,
+      scope: { scopeMinor: 21000, taxMinor: 0, totalMinor: 24000 },
+    });
+    await test.step('issues a scoped private download and records acceptance', async () => {
+      await api('PUT', '/flags/enterprise.jobsite_media', 200, {
+        enabled: true,
+        rolloutNote: 'Fixture project proposal contact.',
+      });
+      const household = await api('POST', '/customers', 201, {
+        kind: 'person',
+        displayName: 'Proposal browser household ' + marker,
+      });
+      const contact = await api('POST', '/customers/' + household.id + '/contacts', 201, {
+        displayName: 'Authorized browser recipient',
+      });
+      await api(
+        'PUT',
+        '/enterprise/projects/' + project.id + '/media/homeowner-shares/recipients/' + contact.id,
+        200,
+        {
+          active: true,
+          reason: 'Approved fixture project contact.',
+          clientRequestId: randomUUID(),
+        },
+        0,
+      );
+      await page.getByText('Send project proposal', { exact: true }).click();
+      const issue = page.getByRole('form', { name: 'Issue project proposal' });
+      await issue.getByLabel('Authorized homeowner').selectOption(contact.id);
+      await issue.getByLabel('Valid through').fill('2099-12-31');
+      await issue.getByRole('button', { name: 'Issue and queue proposal delivery' }).click();
+      const issued = page.getByRole('region', { name: 'Issued project proposal' });
+      await expect(issued.getByText(/Authorized browser recipient · USD 240.00/)).toBeVisible();
+      const accessUrl = await issued.getByLabel('Private homeowner proposal link').inputValue();
+      const packet = (await api('GET', path + '/proposal', 200)).packet;
+      const publicBrowser = await browser.newContext({
+        serviceWorkers: 'block',
+        acceptDownloads: true,
+      });
+      try {
+        const guest = await publicBrowser.newPage();
+        await guest.goto(accessUrl);
+        await expect(guest.getByRole('heading', { name: 'Finish installation' })).toBeVisible();
+        await expect(
+          guest.getByText('Install flooring in two rooms.', { exact: true }),
+        ).toBeVisible();
+        await expect(guest.getByText('Internal installation inputs', { exact: true })).toHaveCount(
+          0,
+        );
+        const downloaded = guest.waitForEvent('download');
+        await guest.getByRole('button', { name: 'Download approved proposal PDF' }).click();
+        const file = await downloaded;
+        const actual = createHash('sha256')
+          .update(await readFile((await file.path())!))
+          .digest('hex');
+        expect(actual).toBe(packet.pdfSha256);
+        const accept = guest.getByRole('button', { name: 'Accept proposal', exact: true });
+        await expect(accept).toBeDisabled();
+        await guest
+          .getByRole('checkbox', { name: 'I accept the scope and price in this proposal.' })
+          .check();
+        await accept.click();
+        await expect(guest.getByText(/Accepted on/)).toBeVisible();
+        await guest.reload();
+        await expect(guest.getByText(/Accepted on/)).toBeVisible();
+        expect((await api('GET', path + '/proposal', 200)).packet.acceptedAt).toBeTruthy();
+      } finally {
+        await publicBrowser.close();
+      }
+    });
+    await test.step('converts the reviewed cost into a mapped project baseline', async () => {
+      await api(
+        'POST',
+        '/enterprise/projects/' + project.id + '/purchase-cost-codes',
+        201,
+        {
+          code: '06',
+          label: 'Installation budget code',
+        },
+      );
+      const before = await api('GET', '/enterprise/projects/' + project.id + '/budget', 200);
+      const code = before.availableCostCodes.find((item: { code: string }) => item.code === '06');
+      await page.getByText('Convert accepted estimate to budget', { exact: true }).click();
+      const mapping = page.getByRole('form', { name: 'Approve estimate budget mapping' });
+      await mapping.getByRole('combobox', { name: /Cost code for line 1/ }).selectOption(code.id);
+      await mapping
+        .getByLabel('Mapping and approval reason')
+        .fill('Approved matching installation cost code.');
+      await mapping.getByRole('button', { name: 'Approve mapping and create baseline' }).click();
+      const result = page.getByRole('region', { name: 'Converted project budget' });
+      await expect(result.getByRole('heading', { name: 'Approved baseline' })).toBeVisible();
+      await expect(
+        result.getByText('06 · Installation budget code · USD 200.00', { exact: true }),
+      ).toBeVisible();
+      const budget = await api('GET', '/enterprise/projects/' + project.id + '/budget', 200);
+      expect(budget.allocation).toMatchObject({ baselineMinor: '20000', currentMinor: '20000' });
+      await result.getByRole('link', { name: 'Open project budget' }).click();
+      await page.waitForURL('**/budget');
+    });
+  } finally {
     if (!suite.enabled) await api('PUT', '/enterprise/status', 200, { enabled: false });
   }
 });

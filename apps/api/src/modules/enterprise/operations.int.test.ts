@@ -67,6 +67,8 @@ afterEach(async () => {
       await sql`delete from enterprise_suite.project_estimate_lines where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.project_estimate_assembly_applications where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.estimate_assembly_revisions where org_id = any(${orgIds}::uuid[])`;
+      await sql`delete from enterprise_suite.project_estimate_proposal_approvals where org_id = any(${orgIds}::uuid[])`;
+      await sql`delete from enterprise_suite.sales_proposal_template_revisions where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.project_estimate_pricing_calculations where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.project_estimate_questionnaire_responses where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.project_estimate_questionnaires where org_id = any(${orgIds}::uuid[])`;
@@ -4375,6 +4377,454 @@ describe('Enterprise project estimate questionnaires', () => {
       recipient_membership_id: sales.membershipId, channel: 'in_app',
     })));
 
+  });
+});
+
+describe('Enterprise project estimate proposal scope approvals', () => {
+  it('pins customer scope to approved pricing, preserves source privacy and blocks stale revisions', async () => {
+    const company = await createCompany(ctx, { roles: ['estimator', 'salesperson', 'reviewer'] });
+    const outsider = await createCompany(ctx);
+    await project(outsider, 'Unrelated proposal project');
+    const projectId = await project(company, 'Finish proposal project');
+    const estimator = company.as('estimator');
+    const sales = company.as('salesperson');
+    const reviewer = company.as('reviewer');
+    const root = projectRoute + '/' + projectId + '/estimates';
+    const post = (path: string, body: object, as = estimator, revision?: number) =>
+      call(ctx, 'POST', path, {
+        as, body, ...(revision === undefined ? {} : { headers: { 'if-match': '"' + revision + '"' } }),
+      });
+    const created = await post(root, { title: 'Finish pricing', currency: 'USD', clientRequestId: randomUUID() });
+    expect(created.statusCode, created.body).toBe(201);
+    const estimate = root + '/' + created.json().id;
+    const line = await post(estimate + '/lines', {
+      description: 'Internal staff rate and notes', unit: 'ea', quantity: '2',
+      unitPriceMinor: 10000, clientRequestId: randomUUID(),
+    }, estimator, 1);
+    expect(line.statusCode, line.body).toBe(201);
+    const pricing = {
+      overheadPercent: '0', pricingMode: { kind: 'markup', percent: '20' },
+      tax: { kind: 'whole_subtotal', percent: '5', ruleReference: 'Fixture township applicable rate' },
+    };
+    const calculation = await post(estimate + '/recalculation/preview', pricing, estimator, 2);
+    expect(calculation.statusCode, calculation.body).toBe(200);
+    const saved = await post(estimate + '/recalculation', {
+      ...pricing, fingerprint: calculation.json().calculation.fingerprint, clientRequestId: randomUUID(),
+    }, estimator, 2);
+    expect(saved.statusCode, saved.body).toBe(201);
+    const termsRoute = '/v1/enterprise/sales/proposal-templates/approval';
+    const template = {
+      name: 'Finish work terms', terms: ['Materials subject to availability.'],
+      paymentTerms: ['Final payment on completion.'], taxTreatment: 'Tax listed separately.',
+      reason: 'Checked terms for residential use.', clientRequestId: randomUUID(),
+    };
+    const published = await post(termsRoute, template, reviewer, 0);
+    expect(published.statusCode, published.body).toBe(201);
+    const currentTerms = await post(termsRoute, {
+      ...template, terms: ['Written change orders are required.'], clientRequestId: randomUUID(),
+    }, reviewer, 1);
+    expect(currentTerms.statusCode, currentTerms.body).toBe(201);
+    const path = estimate + '/proposal-approval';
+    const input = {
+      pricingCalculationId: saved.json().id, templateRevisionId: currentTerms.json().id,
+      title: 'Finish work proposal', inclusions: ['Install flooring in approved rooms.'],
+      exclusions: ['Electrical work.'], allowances: [{ label: 'Door trim allowance', amountMinor: 3000 }],
+      approvalReason: 'Approved customer language and the reviewed sell amount.', clientRequestId: randomUUID(),
+    };
+    expect((await post(path, input, reviewer, 3)).statusCode).toBe(412);
+    const quantities = await post(estimate + '/approve', { reason: 'Checked measured quantities.' }, reviewer, 3);
+    expect(quantities.statusCode, quantities.body).toBe(200);
+    expect((await post(path, input, sales, 4)).statusCode).toBe(403);
+    expect((await call(ctx, 'GET', path, { as: outsider.owner })).statusCode).toBe(404);
+    expect((await post(path, { ...input, templateRevisionId: published.json().id }, reviewer, 4)).statusCode).toBe(412);
+    expect((await post(path, { ...input, pricingCalculationId: randomUUID() }, reviewer, 4)).statusCode).toBe(412);
+    expect((await post(path, { ...input, allowances: [{ label: 'Too high', amountMinor: 25000 }] }, reviewer, 4)).statusCode).toBe(400);
+    const results = await Promise.all([post(path, input, reviewer, 4), post(path, input, reviewer, 4)]);
+    expect(results.map(({ statusCode }) => statusCode).sort(), results.map(({ body }) => body).join('\n')).toEqual([200, 201]);
+    const approval = results[0]!.json();
+    expect(results[1]!.json()).toEqual(approval);
+    expect(approval).toMatchObject({
+      estimateVersion: 4, pricingCalculationId: saved.json().id, templateRevisionId: currentTerms.json().id,
+      scope: { title: input.title, inclusions: input.inclusions, exclusions: input.exclusions,
+        allowances: input.allowances, currency: 'USD', scopeMinor: 21000, taxMinor: 1200, totalMinor: 25200,
+        terms: ['Written change orders are required.'], paymentTerms: template.paymentTerms },
+    });
+    expect(JSON.stringify(approval.scope)).not.toMatch(/Internal staff rate|Fixture township|grossMargin|directMinor|unitPrice/);
+    expect((await post(path, { ...input, exclusions: [] }, reviewer, 4)).statusCode).toBe(409);
+    const read = await call(ctx, 'GET', path, { as: sales });
+    expect(read.statusCode, read.body).toBe(200);
+    expect(read.json()).toMatchObject({ approved: approval, templates: [] });
+    const reviewerRead = await call(ctx, 'GET', path, { as: reviewer });
+    expect(reviewerRead.statusCode, reviewerRead.body).toBe(200);
+    expect(reviewerRead.json().templates).toMatchObject([{ id: currentTerms.json().id, revision: 2 }]);
+    expect((await call(ctx, 'GET', estimate, { as: reviewer })).json()).toEqual(quantities.json());
+    const revised = await post(estimate + '/revise', {
+      reason: 'Review a fresh alternate project scope.', clientRequestId: randomUUID(),
+    }, estimator, 4);
+    expect(revised.statusCode, revised.body).toBe(201);
+    expect((await call(ctx, 'GET', path, { as: sales })).json()).toMatchObject({ approved: null, pricing: null });
+    expect((await post(path, { ...input, clientRequestId: randomUUID() }, reviewer, 4)).statusCode).toBe(412);
+    expect((await post(path, input, reviewer, 4)).json()).toEqual(approval);
+    const tasks = buildTaskList({ platformDb: ctx.platformDb.db, mail: ctx.mail, mailer: createMailerClient(null), config: ctx.config });
+    await runOnce({ connectionString: workerConnectionString(platformTestUrl()),
+      taskList: { 'estimating.proposal_scope_approved': tasks['estimating.proposal_scope_approved']! },
+      noHandleSignals: true, logger: new Logger(() => () => {}),
+    });
+    expect(await ctx.owner.client`
+      select status from public.domain_events where org_id = ${company.orgId}
+        and aggregate_id = ${approval.id} and event_type = 'estimating.proposal_scope_approved'
+    `).toEqual([{ status: 'dispatched' }]);
+    expect(await ctx.owner.client`
+      select recipient_membership_id, channel from public.notifications where org_id = ${company.orgId}
+        and dedupe_key = ${'estimating.proposal_scope_approved:' + approval.id + ':in_app'}
+    `).toEqual([{ recipient_membership_id: reviewer.membershipId, channel: 'in_app' }]);
+  });
+});
+
+describe('Enterprise project estimate proposal delivery and acceptance', () => {
+  it('delivers one exact approved project proposal and keeps the accepted PDF after estimate revision', async () => {
+    const delivery = await createTestContext({ env: { SMTP_URL: 'smtp://127.0.0.1:2598', MAIL_FROM: 'proposal@example.com' } });
+    try {
+      const company = await createCompany(delivery, { roles: ['estimator', 'reviewer', 'salesperson'] });
+      const outsider = await createCompany(delivery);
+      const owner = company.owner;
+      const estimator = company.as('estimator');
+      const reviewer = company.as('reviewer');
+      const sales = company.as('salesperson');
+      const get = (path: string, as = owner) => call(delivery, 'GET', path, { as });
+      const post = (path: string, body: object, as = owner, version?: number) => call(delivery, 'POST', path, {
+        as, body, ...(version === undefined ? {} : { headers: { 'if-match': '"' + version + '"' } }),
+      });
+      const enabled = await call(delivery, 'PUT', '/v1/enterprise/status', { as: owner, body: { enabled: true } });
+      expect(enabled.statusCode, enabled.body).toBe(200);
+      expect((await call(delivery, 'PUT', '/v1/enterprise/status', { as: outsider.owner, body: { enabled: true } })).statusCode).toBe(200);
+      const project = await post(projectRoute, { name: 'Project proposal fixture' });
+      expect(project.statusCode, project.body).toBe(201);
+      const projectId = project.json().id;
+      const root = projectRoute + '/' + projectId;
+      const media = await call(delivery, 'PUT', '/v1/flags/enterprise.jobsite_media', {
+        as: owner, body: { enabled: true, rolloutNote: 'Fixture scoped proposal grant.' },
+      });
+      expect(media.statusCode, media.body).toBe(200);
+      const household = await post('/v1/customers', { kind: 'person', displayName: 'Dale fixture household' });
+      expect(household.statusCode, household.body).toBe(201);
+      const email = 'receives-proposal@example.com';
+      const contact = await post('/v1/customers/' + household.json().id + '/contacts', { displayName: 'Dale Fixture', email });
+      expect(contact.statusCode, contact.body).toBe(201);
+      const recipientId = contact.json().id;
+      const grant = (active: boolean, version: number) => call(delivery, 'PUT', root + '/media/homeowner-shares/recipients/' + recipientId, {
+        as: owner, body: { active, reason: 'Current authorized project contact.', clientRequestId: randomUUID() },
+        headers: { 'if-match': '"' + version + '"' },
+      });
+      const granted = await grant(true, 0);
+      expect(granted.statusCode, granted.body).toBe(200);
+      const draft = await post(root + '/estimates', { title: 'Proposal estimate', currency: 'USD', clientRequestId: randomUUID() }, estimator);
+      expect(draft.statusCode, draft.body).toBe(201);
+      const estimate = root + '/estimates/' + draft.json().id;
+      const line = await post(estimate + '/lines', {
+        description: 'Hidden internal installation costs', unit: 'ea', quantity: '2', unitPriceMinor: 10000, clientRequestId: randomUUID(),
+      }, estimator, 1);
+      expect(line.statusCode, line.body).toBe(201);
+      const pricing = { overheadPercent: '0', pricingMode: { kind: 'markup', percent: '20' },
+        tax: { kind: 'whole_subtotal', percent: '5', ruleReference: 'Private tax policy fixture' } };
+      const preview = await post(estimate + '/recalculation/preview', pricing, estimator, 2);
+      expect(preview.statusCode, preview.body).toBe(200);
+      const calculation = await post(estimate + '/recalculation', {
+        ...pricing, fingerprint: preview.json().calculation.fingerprint, clientRequestId: randomUUID(),
+      }, estimator, 2);
+      expect(calculation.statusCode, calculation.body).toBe(201);
+      const quantities = await post(estimate + '/approve', { reason: 'Checked all measured dimensions.' }, reviewer, 3);
+      expect(quantities.statusCode, quantities.body).toBe(200);
+      const template = await post('/v1/enterprise/sales/proposal-templates/approval', {
+        name: 'Project customer terms', terms: ['Written approval is required for changes.'], paymentTerms: ['Due on completion.'],
+        taxTreatment: 'Sales tax is shown separately.', reason: 'Reviewed customer terms.', clientRequestId: randomUUID(),
+      }, reviewer, 0);
+      expect(template.statusCode, template.body).toBe(201);
+      const path = estimate + '/proposal';
+      const input = { approvalId: randomUUID(), recipientId, validUntil: '2099-12-31', clientRequestId: randomUUID() };
+      expect((await post(path, input, sales, 4)).statusCode).toBe(412);
+      const approval = await post(estimate + '/proposal-approval', {
+        pricingCalculationId: calculation.json().id, templateRevisionId: template.json().id,
+        title: 'Floor installation proposal', inclusions: ['Install the approved flooring.'], exclusions: ['Painting is excluded.'],
+        allowances: [{ label: 'Trim allowance', amountMinor: 3000 }], approvalReason: 'Approved the reviewed proposal.', clientRequestId: randomUUID(),
+      }, reviewer, 4);
+      expect(approval.statusCode, approval.body).toBe(201);
+      input.approvalId = approval.json().id;
+      const options = await get(path, sales);
+      expect(options.statusCode, options.body).toBe(200);
+      expect(options.json()).toMatchObject({ approvalId: input.approvalId, recipients: [{ id: recipientId, name: 'Dale Fixture' }], packet: null });
+      expect((await post(path, input, estimator, 4)).statusCode).toBe(403);
+      expect((await post(path, input, outsider.owner, 4)).statusCode).toBe(404);
+      expect((await post(path, { ...input, recipientId: randomUUID() }, sales, 4)).statusCode).toBe(404);
+      expect((await post(path, { ...input, validUntil: '2000-01-01' }, sales, 4)).statusCode).toBe(400);
+      const results = await Promise.all([post(path, input, sales, 4), post(path, input, sales, 4)]);
+      expect(results.map(({ statusCode }) => statusCode).sort(), results.map(({ body }) => body).join('\n')).toEqual([200, 201]);
+      const packet = results[0]!.json();
+      expect(results[1]!.json()).toEqual(packet);
+      expect(packet).toMatchObject({ approvalId: input.approvalId, totalMinor: 25200, currency: 'USD', delivery: 'queued', acceptedAt: null });
+      const url = new URL(packet.accessUrl);
+      const token = new URLSearchParams(url.hash.slice(1)).get('t');
+      const portal = '/v1/portal/homeowner/projects/' + projectId + '/proposal';
+      const guest = (target: string, body: object) => call(delivery, 'POST', target, { body });
+      expect((await guest(portal.replace(projectId, randomUUID()), { token })).statusCode).toBe(404);
+      const open = await guest(portal, { token });
+      expect(open.statusCode, open.body).toBe(200);
+      expect(open.json()).toMatchObject({ pdfSha256: packet.pdfSha256, recipientName: 'Dale Fixture', scope: { currency: 'USD', totalMinor: 25200 } });
+      expect(open.body).not.toMatch(/Hidden internal|Private tax policy|directMinor|unitPrice|margin|reviewed proposal/i);
+      const doc = await guest(portal + '/pdf', { token });
+      expect(doc.statusCode, doc.body.slice(0, 130)).toBe(200);
+      expect(sha256Hex(doc.rawPayload)).toBe(packet.pdfSha256);
+      expect(doc.headers).toMatchObject({ etag: '"' + packet.pdfSha256 + '"', 'cache-control': 'private, no-store' });
+      const same = await get(path + '/pdf', sales);
+      expect(same.rawPayload).toEqual(doc.rawPayload);
+      const text = await withPlanDocument(new Uint8Array(doc.rawPayload), 10_000, true, async (pdf) => {
+        const collected = await Promise.all(Array.from({ length: pdf.numPages }, async (_, index) => {
+          const page = await pdf.getPage(index + 1);
+          return (await page.getTextContent()).items.flatMap((item) => 'str' in item ? [item.str] : []).join(' ');
+        }));
+        return collected.join(' ');
+      });
+      for (const expected of ['Dale Fixture', 'Trim allowance', 'Painting is excluded.', '252.00']) expect(text).toContain(expected);
+      expect(text).not.toMatch(/Hidden internal|Private tax policy|unitPrice|margin/i);
+      const tasks = buildTaskList({ platformDb: delivery.platformDb.db, mail: delivery.mail, mailer: createMailerClient(null), config: delivery.config });
+      const runWorker = () => runOnce({ connectionString: workerConnectionString(platformTestUrl()),
+        taskList: { 'estimating.proposal_issued': tasks['estimating.proposal_issued']!, 'estimating.proposal_accepted': tasks['estimating.proposal_accepted']! },
+        noHandleSignals: true, logger: new Logger(() => () => {}),
+      });
+      await runWorker();
+      expect(delivery.mail.sent).toHaveLength(1);
+      expect(delivery.mail.sent[0]).toMatchObject({ to: email, idempotencyKey: 'project-estimate-proposal-' + packet.id });
+      expect(delivery.mail.sent[0]!.text).toContain(packet.accessUrl);
+      expect((await get(path, sales)).json().packet).toMatchObject({ id: packet.id, delivery: 'confirmed' });
+      const acceptance = { token, pdfSha256: packet.pdfSha256, confirm: true, clientRequestId: randomUUID() };
+      expect((await guest(portal + '/accept', { ...acceptance, pdfSha256: '9'.repeat(64) })).statusCode).toBe(412);
+      const approvals = await Promise.all([guest(portal + '/accept', acceptance), guest(portal + '/accept', acceptance)]);
+      expect(approvals.map(({ statusCode }) => statusCode), approvals.map(({ body }) => body).join('\n')).toEqual([200, 200]);
+      expect(approvals[0]!.json()).toEqual(approvals[1]!.json());
+      const acceptedAt = approvals[0]!.json().acceptedAt;
+      expect(acceptedAt).toBeTruthy();
+      expect((await guest(portal + '/accept', { ...acceptance, clientRequestId: randomUUID() })).statusCode).toBe(409);
+      await runWorker();
+      expect(delivery.mail.sent).toHaveLength(1);
+      expect(await delivery.owner.client`
+        select event_type, status from public.domain_events where org_id = ${company.orgId} and aggregate_id = ${packet.id} order by event_type
+      `).toEqual([{ event_type: 'estimating.proposal_accepted', status: 'dispatched' }, { event_type: 'estimating.proposal_issued', status: 'dispatched' }]);
+      const revised = await post(estimate + '/revise', { reason: 'New scope requested after acceptance.', clientRequestId: randomUUID() }, estimator, 4);
+      expect(revised.statusCode, revised.body).toBe(201);
+      const other = await get((root + '/estimates/' + revised.json().id) + '/proposal', sales);
+      expect(other.json()).toMatchObject({ approvalId: null, packet: null });
+      expect((await grant(false, 1)).statusCode).toBe(200);
+      expect((await guest(portal, { token })).statusCode).toBe(404);
+      expect((await get(path, sales)).json().packet).toMatchObject({ id: packet.id, acceptedAt, accessUrl: null });
+      expect((await get(path + '/pdf', sales)).rawPayload).toEqual(doc.rawPayload);
+    } finally {
+      const ids = [...delivery.tracked.orgIds];
+      await delivery.owner.client.begin(async (sql) => {
+        await sql`set local session_replication_role = replica`;
+        for (const table of ['project_estimate_proposal_packets', 'project_estimate_proposal_approvals',
+          'project_estimate_pricing_calculations', 'project_estimate_lines', 'project_estimate_revisions', 'project_estimates',
+          'sales_proposal_template_revisions', 'media_homeowner_recipients', 'audit_events', 'projects', 'settings']) {
+          await sql`delete from enterprise_suite.${sql(table)} where org_id = any(${ids}::uuid[])`;
+        }
+      });
+      await delivery.close();
+    }
+  });
+});
+
+describe('Enterprise project estimate budget baseline conversion', () => {
+  it('delivers and accepts one project proposal and converts its reviewed cost to one approved baseline', async () => {
+    const delivery = await createTestContext({ env: { SMTP_URL: 'smtp://127.0.0.1:2598', MAIL_FROM: 'proposal@example.com' } });
+    try {
+      const company = await createCompany(delivery, { roles: ['estimator', 'reviewer', 'salesperson'] });
+      const outsider = await createCompany(delivery);
+      const owner = company.owner;
+      const estimator = company.as('estimator');
+      const reviewer = company.as('reviewer');
+      const sales = company.as('salesperson');
+      const get = (path: string, as = owner) => call(delivery, 'GET', path, { as });
+      const post = (path: string, body: object, as = owner, version?: number) => call(delivery, 'POST', path, {
+        as, body, ...(version === undefined ? {} : { headers: { 'if-match': '"' + version + '"' } }),
+      });
+      const enabled = await call(delivery, 'PUT', '/v1/enterprise/status', { as: owner, body: { enabled: true } });
+      expect(enabled.statusCode, enabled.body).toBe(200);
+      expect((await call(delivery, 'PUT', '/v1/enterprise/status', { as: outsider.owner, body: { enabled: true } })).statusCode).toBe(200);
+      const project = await post(projectRoute, { name: 'Project proposal fixture' });
+      expect(project.statusCode, project.body).toBe(201);
+      const projectId = project.json().id;
+      const root = projectRoute + '/' + projectId;
+      const media = await call(delivery, 'PUT', '/v1/flags/enterprise.jobsite_media', {
+        as: owner, body: { enabled: true, rolloutNote: 'Fixture scoped proposal grant.' },
+      });
+      expect(media.statusCode, media.body).toBe(200);
+      const household = await post('/v1/customers', { kind: 'person', displayName: 'Dale fixture household' });
+      expect(household.statusCode, household.body).toBe(201);
+      const email = 'receives-proposal@example.com';
+      const contact = await post('/v1/customers/' + household.json().id + '/contacts', { displayName: 'Dale Fixture', email });
+      expect(contact.statusCode, contact.body).toBe(201);
+      const recipientId = contact.json().id;
+      const grant = (active: boolean, version: number) => call(delivery, 'PUT', root + '/media/homeowner-shares/recipients/' + recipientId, {
+        as: owner, body: { active, reason: 'Current authorized project contact.', clientRequestId: randomUUID() },
+        headers: { 'if-match': '"' + version + '"' },
+      });
+      const granted = await grant(true, 0);
+      expect(granted.statusCode, granted.body).toBe(200);
+      const draft = await post(root + '/estimates', { title: 'Proposal estimate', currency: 'USD', clientRequestId: randomUUID() }, estimator);
+      expect(draft.statusCode, draft.body).toBe(201);
+      const estimate = root + '/estimates/' + draft.json().id;
+      const line = await post(estimate + '/lines', {
+        description: 'Hidden internal installation costs', unit: 'ea', quantity: '2', unitPriceMinor: 10000, clientRequestId: randomUUID(),
+      }, estimator, 1);
+      expect(line.statusCode, line.body).toBe(201);
+      const pricing = { overheadPercent: '10', pricingMode: { kind: 'markup', percent: '20' },
+        tax: { kind: 'whole_subtotal', percent: '5', ruleReference: 'Private tax policy fixture' } };
+      const preview = await post(estimate + '/recalculation/preview', pricing, estimator, 2);
+      expect(preview.statusCode, preview.body).toBe(200);
+      const calculation = await post(estimate + '/recalculation', {
+        ...pricing, fingerprint: preview.json().calculation.fingerprint, clientRequestId: randomUUID(),
+      }, estimator, 2);
+      expect(calculation.statusCode, calculation.body).toBe(201);
+      const quantities = await post(estimate + '/approve', { reason: 'Checked all measured dimensions.' }, reviewer, 3);
+      expect(quantities.statusCode, quantities.body).toBe(200);
+      const template = await post('/v1/enterprise/sales/proposal-templates/approval', {
+        name: 'Project customer terms', terms: ['Written approval is required for changes.'], paymentTerms: ['Due on completion.'],
+        taxTreatment: 'Sales tax is shown separately.', reason: 'Reviewed customer terms.', clientRequestId: randomUUID(),
+      }, reviewer, 0);
+      expect(template.statusCode, template.body).toBe(201);
+      const finishCode = await post(root + '/purchase-cost-codes', { code: '06', label: 'Finish installation' });
+      const overheadCode = await post(root + '/purchase-cost-codes', { code: 'OH', label: 'Project overhead' });
+      expect(finishCode.statusCode, finishCode.body).toBe(201);
+      expect(overheadCode.statusCode, overheadCode.body).toBe(201);
+      const available = await get(root + '/budget', owner);
+      expect(available.statusCode, available.body).toBe(200);
+      const codeId = (code: string) => available.json().availableCostCodes.find((item: { code: string }) => item.code === code)?.id;
+      const finishCodeId = codeId('06');
+      const overheadCodeId = codeId('OH');
+      expect(finishCodeId).toBeTruthy();
+      expect(overheadCodeId).toBeTruthy();
+      const budgetPath = estimate + '/budget-conversion';
+      const estimateLineId = line.json().lines[0].id;
+      const path = estimate + '/proposal';
+      const input = { approvalId: randomUUID(), recipientId, validUntil: '2099-12-31', clientRequestId: randomUUID() };
+      expect((await post(path, input, sales, 4)).statusCode).toBe(412);
+      const approval = await post(estimate + '/proposal-approval', {
+        pricingCalculationId: calculation.json().id, templateRevisionId: template.json().id,
+        title: 'Floor installation proposal', inclusions: ['Install the approved flooring.'], exclusions: ['Painting is excluded.'],
+        allowances: [{ label: 'Trim allowance', amountMinor: 3000 }], approvalReason: 'Approved the reviewed proposal.', clientRequestId: randomUUID(),
+      }, reviewer, 4);
+      expect(approval.statusCode, approval.body).toBe(201);
+      input.approvalId = approval.json().id;
+      const options = await get(path, sales);
+      expect(options.statusCode, options.body).toBe(200);
+      expect(options.json()).toMatchObject({ approvalId: input.approvalId, recipients: [{ id: recipientId, name: 'Dale Fixture' }], packet: null });
+      expect((await post(path, input, estimator, 4)).statusCode).toBe(403);
+      expect((await post(path, input, outsider.owner, 4)).statusCode).toBe(404);
+      expect((await post(path, { ...input, recipientId: randomUUID() }, sales, 4)).statusCode).toBe(404);
+      expect((await post(path, { ...input, validUntil: '2000-01-01' }, sales, 4)).statusCode).toBe(400);
+      const results = await Promise.all([post(path, input, sales, 4), post(path, input, sales, 4)]);
+      expect(results.map(({ statusCode }) => statusCode).sort(), results.map(({ body }) => body).join('\n')).toEqual([200, 201]);
+      const packet = results[0]!.json();
+      expect(results[1]!.json()).toEqual(packet);
+      expect(packet).toMatchObject({ approvalId: input.approvalId, totalMinor: 27720, currency: 'USD', delivery: 'queued', acceptedAt: null });
+      const url = new URL(packet.accessUrl);
+      const token = new URLSearchParams(url.hash.slice(1)).get('t');
+      const portal = '/v1/portal/homeowner/projects/' + projectId + '/proposal';
+      const guest = (target: string, body: object) => call(delivery, 'POST', target, { body });
+      expect((await guest(portal.replace(projectId, randomUUID()), { token })).statusCode).toBe(404);
+      const open = await guest(portal, { token });
+      expect(open.statusCode, open.body).toBe(200);
+      expect(open.json()).toMatchObject({ pdfSha256: packet.pdfSha256, recipientName: 'Dale Fixture', scope: { currency: 'USD', totalMinor: 27720 } });
+      expect(open.body).not.toMatch(/Hidden internal|Private tax policy|directMinor|unitPrice|margin|reviewed proposal/i);
+      const doc = await guest(portal + '/pdf', { token });
+      expect(doc.statusCode, doc.body.slice(0, 130)).toBe(200);
+      expect(sha256Hex(doc.rawPayload)).toBe(packet.pdfSha256);
+      expect(doc.headers).toMatchObject({ etag: '"' + packet.pdfSha256 + '"', 'cache-control': 'private, no-store' });
+      const same = await get(path + '/pdf', sales);
+      expect(same.rawPayload).toEqual(doc.rawPayload);
+      const text = await withPlanDocument(new Uint8Array(doc.rawPayload), 10_000, true, async (pdf) => {
+        const collected = await Promise.all(Array.from({ length: pdf.numPages }, async (_, index) => {
+          const page = await pdf.getPage(index + 1);
+          return (await page.getTextContent()).items.flatMap((item) => 'str' in item ? [item.str] : []).join(' ');
+        }));
+        return collected.join(' ');
+      });
+      for (const expected of ['Dale Fixture', 'Trim allowance', 'Painting is excluded.', '277.20']) expect(text).toContain(expected);
+      expect(text).not.toMatch(/Hidden internal|Private tax policy|unitPrice|margin/i);
+      const tasks = buildTaskList({ platformDb: delivery.platformDb.db, mail: delivery.mail, mailer: createMailerClient(null), config: delivery.config });
+      const runWorker = () => runOnce({ connectionString: workerConnectionString(platformTestUrl()),
+        taskList: { 'estimating.proposal_issued': tasks['estimating.proposal_issued']!, 'estimating.proposal_accepted': tasks['estimating.proposal_accepted']!, 'budget.estimate_converted': tasks['budget.estimate_converted']! },
+        noHandleSignals: true, logger: new Logger(() => () => {}),
+      });
+      await runWorker();
+      expect(delivery.mail.sent).toHaveLength(1);
+      expect(delivery.mail.sent[0]).toMatchObject({ to: email, idempotencyKey: 'project-estimate-proposal-' + packet.id });
+      expect(delivery.mail.sent[0]!.text).toContain(packet.accessUrl);
+      expect((await get(path, sales)).json().packet).toMatchObject({ id: packet.id, delivery: 'confirmed' });
+      const conversion = {
+        proposalId: packet.id, mappings: [{ estimateLineId, costCodeId: finishCodeId }],
+        overheadCostCodeId: overheadCodeId, reason: 'Approve this cost-code mapping from the accepted estimate.',
+        clientRequestId: randomUUID(),
+      };
+      const beforeAcceptance = await post(budgetPath, conversion, owner, 4);
+      expect(beforeAcceptance.statusCode, beforeAcceptance.body).toBe(412);
+      const acceptance = { token, pdfSha256: packet.pdfSha256, confirm: true, clientRequestId: randomUUID() };
+      expect((await guest(portal + '/accept', { ...acceptance, pdfSha256: '9'.repeat(64) })).statusCode).toBe(412);
+      const approvals = await Promise.all([guest(portal + '/accept', acceptance), guest(portal + '/accept', acceptance)]);
+      expect(approvals.map(({ statusCode }) => statusCode), approvals.map(({ body }) => body).join('\n')).toEqual([200, 200]);
+      expect(approvals[0]!.json()).toEqual(approvals[1]!.json());
+      const acceptedAt = approvals[0]!.json().acceptedAt;
+      expect(acceptedAt).toBeTruthy();
+      expect((await guest(portal + '/accept', { ...acceptance, clientRequestId: randomUUID() })).statusCode).toBe(409);
+      expect((await post(budgetPath, conversion, sales, 4)).statusCode).toBe(403);
+      expect((await post(budgetPath, conversion, outsider.owner, 4)).statusCode).toBe(404);
+      expect((await post(budgetPath, { ...conversion, overheadCostCodeId: null }, owner, 4)).statusCode).toBe(400);
+      expect((await post(budgetPath, { ...conversion, mappings: [{ estimateLineId, costCodeId: randomUUID() }] }, owner, 4)).statusCode).toBe(400);
+      const converted = await Promise.all([post(budgetPath, conversion, owner, 4), post(budgetPath, conversion, owner, 4)]);
+      expect(converted.map(({ statusCode }) => statusCode).sort(), converted.map(({ body }) => body).join('\n')).toEqual([200, 201]);
+      const budget = converted[0]!.json();
+      expect(converted[1]!.json()).toEqual(budget);
+      expect(budget).toMatchObject({ proposalId: packet.id, currency: 'USD', totalMinor: '22000', budgetRevision: 4,
+        lines: [{ costCodeId: finishCodeId, amountMinor: '20000', sourceEstimateLineIds: [estimateLineId], overheadMinor: '0' },
+          { costCodeId: overheadCodeId, amountMinor: '2000', sourceEstimateLineIds: [], overheadMinor: '2000' }],
+      });
+      expect((await post(budgetPath, { ...conversion, clientRequestId: randomUUID() }, owner, 4)).statusCode).toBe(409);
+      const budgetView = await get(root + '/budget', owner);
+      expect(budgetView.statusCode, budgetView.body).toBe(200);
+      expect(budgetView.json()).toMatchObject({ allocation: { baselineMinor: '22000', currentMinor: '22000' },
+        baseline: { id: budget.budgetId, status: 'approved', revision: 4 }, });
+      expect((await get(budgetPath, owner)).json()).toMatchObject({ existingBudget: true, receipt: budget });
+      await runWorker();
+      expect(delivery.mail.sent).toHaveLength(1);
+      expect(await delivery.owner.client`
+        select event_type, status from public.domain_events where org_id = ${company.orgId} and aggregate_id = ${packet.id} order by event_type
+      `).toEqual([{ event_type: 'estimating.proposal_accepted', status: 'dispatched' }, { event_type: 'estimating.proposal_issued', status: 'dispatched' }]);
+      expect(await delivery.owner.client`
+        select event_type, status from public.domain_events where org_id = ${company.orgId} and aggregate_id = ${budget.budgetId}
+      `).toEqual([{ event_type: 'budget.estimate_converted', status: 'dispatched' }]);
+      expect(await delivery.owner.client`
+        select recipient_membership_id, channel from public.notifications where org_id = ${company.orgId}
+          and dedupe_key = ${'budget.estimate_converted:' + budget.id + ':in_app'}
+      `).toEqual([{ recipient_membership_id: owner.membershipId, channel: 'in_app' }]);
+      const revised = await post(estimate + '/revise', { reason: 'New scope requested after acceptance.', clientRequestId: randomUUID() }, estimator, 4);
+      expect(revised.statusCode, revised.body).toBe(201);
+      const other = await get((root + '/estimates/' + revised.json().id) + '/proposal', sales);
+      expect(other.json()).toMatchObject({ approvalId: null, packet: null });
+      expect((await grant(false, 1)).statusCode).toBe(200);
+      expect((await guest(portal, { token })).statusCode).toBe(404);
+      expect((await get(path, sales)).json().packet).toMatchObject({ id: packet.id, acceptedAt, accessUrl: null });
+      expect((await get(path + '/pdf', sales)).rawPayload).toEqual(doc.rawPayload);
+    } finally {
+      const ids = [...delivery.tracked.orgIds];
+      await delivery.owner.client.begin(async (sql) => {
+        await sql`set local session_replication_role = replica`;
+        for (const table of ['project_estimate_budget_conversions', 'finance_budget_approvals', 'finance_budget_lines', 'finance_budget_baselines', 'purchase_cost_codes', 'project_estimate_proposal_packets', 'project_estimate_proposal_approvals',
+          'project_estimate_pricing_calculations', 'project_estimate_lines', 'project_estimate_revisions', 'project_estimates',
+          'sales_proposal_template_revisions', 'media_homeowner_recipients', 'audit_events', 'projects', 'settings']) {
+          await sql`delete from enterprise_suite.${sql(table)} where org_id = any(${ids}::uuid[])`;
+        }
+      });
+      await delivery.close();
+    }
   });
 });
 

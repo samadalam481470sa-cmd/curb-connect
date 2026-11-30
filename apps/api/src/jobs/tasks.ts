@@ -84,6 +84,9 @@ import { EstimateScheduleEvent, notifyEstimateSchedule } from '../modules/enterp
 import { QuestionnaireEvent, notifyQuestionnaireEvent } from '../modules/enterprise/estimateQuestionnaireNotifications';
 import { BidAwardEvent, notifyBidAward } from '../modules/enterprise/bidAwardNotifications';
 import { PurchaseDeliveryLinkEvent, notifySavedPurchaseDelivery } from '../modules/enterprise/purchaseDeliveryNotifications';
+import { ProjectProposalApprovalEvent, notifyProjectProposalApproval } from '../modules/enterprise/estimateProposalApprovalNotifications';
+import { ProjectProposalPacketEvent, deliverProjectProposalPacket, notifyAcceptedProjectProposal } from '../modules/enterprise/estimateProposalPacketEvents';
+import { EstimateBudgetConversionEvent, notifyEstimateBudgetConversion } from '../modules/enterprise/estimateBudgetConversionEvents';
 import { JOB_TASKS, type JobTask } from './outbox';
 import { outreachTasks } from './outreach';
 import { permitSourcesTasks } from './permitSources';
@@ -1202,6 +1205,23 @@ const HANDLERS: Record<JobTask, Handler> = {
     const event = PurchaseDeliveryLinkEvent.parse(payload);
     await inOrg(deps, payload.orgId, (tx) =>
       notifySavedPurchaseDelivery(tx, payload.orgId, payload.eventId, event),
+    );
+  },
+  'budget.estimate_converted': async (payload, deps) => {
+    const event = EstimateBudgetConversionEvent.parse(payload);
+    await inOrg(deps, payload.orgId, (tx) => notifyEstimateBudgetConversion(tx, payload.orgId, payload.eventId, event));
+  },
+  'estimating.proposal_issued': async (payload, deps) => {
+    await deliverProjectProposalPacket(deps, payload.orgId, ProjectProposalPacketEvent.parse(payload));
+  },
+  'estimating.proposal_accepted': async (payload, deps) => {
+    const event = ProjectProposalPacketEvent.parse(payload);
+    await inOrg(deps, payload.orgId, (tx) => notifyAcceptedProjectProposal(tx, payload.orgId, payload.eventId, event));
+  },
+  'estimating.proposal_scope_approved': async (payload, deps) => {
+    const event = ProjectProposalApprovalEvent.parse(payload);
+    await inOrg(deps, payload.orgId, (tx) =>
+      notifyProjectProposalApproval(tx, payload.orgId, payload.eventId, event),
     );
   },
   'estimating.price_calculated': async (payload, deps) => {

@@ -22,6 +22,9 @@ import { orgKey, useApi, useSession } from '../../lib/session';
 import { EstimateTakeoffImport } from './EstimateTakeoffImport';
 import { EstimateQuestionnaires } from './EstimateQuestionnaires';
 import { EstimateScheduleDraftsView } from './EstimateScheduleDraftsView';
+import { EstimateProposalApproval } from './EstimateProposalApproval';
+import { EstimateProposalIssue } from './EstimateProposalIssue';
+import { EstimateBudgetConversion } from './EstimateBudgetConversion';
 import { EstimatePricingReview } from './EstimatePricingReview';
 import { EstimateAssemblyPicker } from './EstimateAssemblyPicker';
 import { EstimateRevisionComparison } from './EstimateRevisionComparison';
@@ -461,6 +464,9 @@ function EstimateDetail({
         currency={draft.currency} lines={draft.lines}
         canGenerate={draft.status !== 'superseded' && session.can('estimate:write')}
         canPublish={session.can('schedule:write')} reload={() => get.refetch()} />
+      <EstimateProposalApproval path={path} selectionKey={selectionKey} revision={draft.revision} refresh={() => get.refetch()} />
+      <EstimateBudgetConversion projectId={projectId} path={path} selectionKey={selectionKey} revision={draft.revision} refresh={() => get.refetch()} />
+      <EstimateProposalIssue path={path} selectionKey={selectionKey} revision={draft.revision} refresh={() => get.refetch()} />
       <EstimatePricingReview path={path} selectionKey={selectionKey} revision={draft.revision}
         editable={canEdit} onRefresh={() => get.refetch()} />
       {canEdit && (

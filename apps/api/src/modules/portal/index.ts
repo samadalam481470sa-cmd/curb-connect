@@ -23,6 +23,7 @@ import { JOB_STAGES, customerStageLabel, jobStatusTokenHash } from './jobStatus'
 import homeownerGallery from './jobsiteHomeownerGallery';
 import homeownerFinancePortal from './homeownerFinancePortal';
 import homeownerEstimateQuestionnaires from './homeownerEstimateQuestionnaires';
+import homeownerEstimateProposals from './homeownerEstimateProposals';
 import jobsiteContractorMedia from './jobsiteContractorMedia';
 
 /**
@@ -258,6 +259,7 @@ const portalModule: FastifyPluginAsyncZod = async (app) => {
   await app.register(homeownerGallery);
   await app.register(homeownerFinancePortal);
   await app.register(homeownerEstimateQuestionnaires);
+  await app.register(homeownerEstimateProposals);
   await app.register(jobsiteContractorMedia);
   app.post(
     '/portal/job-status',
