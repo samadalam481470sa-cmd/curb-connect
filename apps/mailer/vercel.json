@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "cd ../.. && npm ci --include=dev",
+  "buildCommand": "npx tsup && mkdir -p public && touch public/.keep",
+  "outputDirectory": "public",
+  "regions": ["cle1"],
+  "functions": {
+    "api/index.mjs": { "maxDuration": 60, "includeFiles": "dist/**" }
+  },
+  "rewrites": [{ "source": "/(.*)", "destination": "/api/index" }]
+}
