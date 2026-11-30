@@ -207,12 +207,12 @@ describe('Dispatch Pilot assignment approval', () => {
       as: company.owner,
       body: {
         truckAssetId: truckId,
-        inspectedOn: DATE,
-        tripType: 'pre_trip',
-        items: [{ key: 'drum_rollers', label: 'Drum rollers', result: 'defect' }],
+        inspectionDate: DATE,
+        kind: 'pre_trip',
+        items: [{ key: 'drum_rollers', label: 'Drum rollers', status: 'defect' }],
       },
     });
-    expect(dvir.statusCode).toBeLessThan(300);
+    expect(dvir.statusCode, dvir.body).toBe(201);
     const recs = await call(ctx, 'GET', `/v1/concrete/pilot/loads/${loadId}/recommendations`, {
       as: company.owner,
     });

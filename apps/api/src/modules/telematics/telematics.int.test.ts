@@ -47,14 +47,14 @@ describe('Telematics device + ingestion chain', () => {
       body: {
         truckAssetId: truckId,
         adapterKind: 'j1939_gateway',
-        connectorType: 'nine_pin_green',
+        connectorType: '9pin_green_type2',
         protocol: 'j1939',
         serial: 'SAMPLE-GW-1',
       },
     });
     expect(created.statusCode).toBeLessThan(300);
-    const device = created.json() as { id: string; deviceKey: string };
-    expect(device.deviceKey.length).toBeGreaterThan(10);
+    const device = created.json() as { id: string; apiKey: string };
+    expect(device.apiKey.length).toBeGreaterThan(10);
 
     const payload = {
       adapterKind: 'j1939_gateway',
@@ -71,18 +71,21 @@ describe('Telematics device + ingestion chain', () => {
     });
     expect(badKey.statusCode).toBe(401);
 
-    const ingest = await call(ctx, 'POST', '/v1/telematics/ingest', {
+    const report = () => call(ctx, 'POST', '/v1/telematics/ingest', {
       body: payload,
-      headers: { 'x-device-key': device.deviceKey },
+      headers: { 'x-device-key': device.apiKey },
     });
+    const [ingest, concurrent] = await Promise.all([report(), report()]);
     expect(ingest.statusCode).toBe(200);
     const ingestBody = ingest.json() as { accepted: boolean; telemetryId: string };
     expect(ingestBody.accepted).toBe(true);
+    expect(concurrent.statusCode).toBe(200);
+    expect(concurrent.json().telemetryId).toBe(ingestBody.telemetryId);
 
     // Gateway retry of the identical report must dedupe, not double-write.
     const retry = await call(ctx, 'POST', '/v1/telematics/ingest', {
       body: payload,
-      headers: { 'x-device-key': device.deviceKey },
+      headers: { 'x-device-key': device.apiKey },
     });
     expect(retry.statusCode).toBe(200);
     expect((retry.json() as { telemetryId: string }).telemetryId).toBe(ingestBody.telemetryId);
@@ -126,7 +129,8 @@ describe('Telematics device + ingestion chain', () => {
       as: company.owner,
       body: { truckAssetId: truckId, adapterKind: 'oem_api', connectorType: 'oem_builtin', serial: 'SAMPLE-OEM-1' },
     });
-    const deviceKey = (created.json() as { deviceKey: string }).deviceKey;
+    expect(created.statusCode).toBe(201);
+    const deviceKey = (created.json() as { apiKey: string }).apiKey;
 
     const ingest = await call(ctx, 'POST', '/v1/telematics/ingest', {
       body: {
@@ -137,9 +141,12 @@ describe('Telematics device + ingestion chain', () => {
     });
     expect(ingest.statusCode).toBe(200);
     const body = ingest.json() as { stageEventsCreated: number };
-    expect(body.stageEventsCreated).toBeGreaterThanOrEqual(0);
+    expect(body.stageEventsCreated).toBe(1);
 
     const stages = await call(ctx, 'GET', `/v1/concrete/pilot/loads/${loadId}/stages`, { as: company.owner });
     expect(stages.statusCode).toBe(200);
+    expect(stages.json().items).toMatchObject([{
+      loadId, stage: 'loading', source: 'gps', zoneId: zone.json().id,
+    }]);
   });
 });

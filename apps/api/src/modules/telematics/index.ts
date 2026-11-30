@@ -27,6 +27,7 @@ import {
   UpdateDeviceRequestSchema,
   WaitCycleRowSchema,
 } from '@fieldline/contracts';
+import { canonicalJson } from '@fieldline/pdf';
 import { and, asc, desc, eq, gte, inArray, lte } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -71,7 +72,7 @@ const DvirParams = z.object({ inspectionId: UUID });
 const ServiceParams = z.object({ itemId: UUID });
 
 const hashKey = (key: string) => createHash('sha256').update(key).digest('hex');
-const payloadHash = (raw: unknown) => createHash('sha256').update(JSON.stringify(raw)).digest('hex');
+const payloadHash = (raw: unknown) => createHash('sha256').update(canonicalJson(raw)).digest('hex');
 
 function keyMatches(provided: string, storedHash: string | null): boolean {
   if (!storedHash) return false;
@@ -313,6 +314,7 @@ const telematicsModule: FastifyPluginAsyncZod = async (app) => {
           .select()
           .from(truckDevices)
           .where(eq(truckDevices.apiKeyHash, providedHash))
+          .for('update')
           .limit(1);
         if (!device || !keyMatches(provided, device.apiKeyHash)) {
           throw problem('unauthenticated', 'Unknown device key.');

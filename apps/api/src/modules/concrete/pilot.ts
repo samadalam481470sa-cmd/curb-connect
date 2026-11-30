@@ -1266,7 +1266,7 @@ export function registerPilotRoutes(app: Parameters<FastifyPluginAsyncZod>[0]): 
               .values({
                 orgId,
                 name: r.parsed.name,
-                kind: 'mixer_truck',
+                kind: 'vehicle',
                 identifier: r.parsed.identifier,
                 status: 'in_service',
               })
@@ -1455,7 +1455,7 @@ export function registerPilotRoutes(app: Parameters<FastifyPluginAsyncZod>[0]): 
             (
               await tx
                 .insert(fleetAssets)
-                .values({ orgId, name: s.name, kind: 'mixer_truck', status: 'in_service' })
+                .values({ orgId, name: s.name, kind: 'vehicle', status: 'in_service' })
                 .returning()
             )[0];
           if (!asset) throw problem('internal');
