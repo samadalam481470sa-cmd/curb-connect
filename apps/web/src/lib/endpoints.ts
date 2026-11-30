@@ -144,6 +144,36 @@ import {
   AdsSelectAccountRequestSchema,
   AdsStatusSchema,
   AdsSuggestionsResponseSchema,
+  CreateSteelForecastSchema,
+  CreateSteelFrameSchema,
+  CreateSteelMachineSchema,
+  CreateSteelManifestSchema,
+  CreateSteelProductionLogSchema,
+  SignSteelManifestSchema,
+  SteelDashboardSchema,
+  SteelForecastListSchema,
+  SteelForecastSchema,
+  SteelFrameListSchema,
+  SteelFrameSchema,
+  SteelHouseOverlaySchema,
+  SteelJobOptionListSchema,
+  SteelMachineListSchema,
+  SteelMachineSchema,
+  SteelMachineStatusSchema,
+  SteelManifestFramesSchema,
+  SteelManifestListSchema,
+  SteelManifestSchema,
+  SteelProductionLogListSchema,
+  SteelProductionLogSchema,
+  SteelRescheduleApplyResultSchema,
+  SteelRescheduleApplySchema,
+  SteelReschedulePreviewSchema,
+  SteelRescheduleRequestSchema,
+  SteelTelemetryResultSchema,
+  UpdateSteelFrameSchema,
+  UpdateSteelMachineSchema,
+  UpdateSteelManifestSchema,
+  UpdateSteelProductionLogSchema,
   CreateAdCampaignDraftSchema,
   GovOpportunitiesResponseSchema,
   GovRefreshResponseSchema,
@@ -277,6 +307,28 @@ export const API_PATHS = {
   adsDraftActivate: (id: string) => `/v1/ads/drafts/${encodeURIComponent(id)}/activate`,
   adsLeadIntake: '/v1/ads/leads/intake',
   adsLeads: '/v1/ads/leads',
+  steelJobs: '/v1/steel-framing/jobs',
+  steelFrames: '/v1/steel-framing/frames',
+  steelFrame: (id: string) => `/v1/steel-framing/frames/${encodeURIComponent(id)}`,
+  steelHouseOverlay: (studioHouseId: string) =>
+    `/v1/steel-framing/houses/${encodeURIComponent(studioHouseId)}/overlay`,
+  steelDashboard: '/v1/steel-framing/dashboard',
+  steelProductionLogs: '/v1/steel-framing/production-logs',
+  steelProductionLog: (id: string) => `/v1/steel-framing/production-logs/${encodeURIComponent(id)}`,
+  steelReschedulePreview: '/v1/steel-framing/reschedule/preview',
+  steelRescheduleApply: '/v1/steel-framing/reschedule/apply',
+  steelForecasts: '/v1/steel-framing/forecasts',
+  steelForecast: (id: string) => `/v1/steel-framing/forecasts/${encodeURIComponent(id)}`,
+  steelManifests: '/v1/steel-framing/manifests',
+  steelManifest: (id: string) => `/v1/steel-framing/manifests/${encodeURIComponent(id)}`,
+  steelManifestFrames: (id: string) =>
+    `/v1/steel-framing/manifests/${encodeURIComponent(id)}/frames`,
+  steelManifestSign: (id: string) => `/v1/steel-framing/manifests/${encodeURIComponent(id)}/sign`,
+  steelMachines: '/v1/steel-framing/machines',
+  steelMachine: (id: string) => `/v1/steel-framing/machines/${encodeURIComponent(id)}`,
+  steelMachineStatus: '/v1/steel-framing/machines/status',
+  steelMachineTelemetry: (id: string) =>
+    `/v1/steel-framing/machines/${encodeURIComponent(id)}/telemetry`,
   mediaUploads: '/v1/media/uploads',
 
   // cross-company network (workstreams 06-09)
@@ -838,6 +890,159 @@ export function createEndpoints(api: ApiClient) {
 
     adsLeads: (signal?: AbortSignal) =>
       api.get(API_PATHS.adsLeads, { schema: AdsLeadsSummarySchema, signal }),
+
+    steelJobs: (signal?: AbortSignal) =>
+      api.get(API_PATHS.steelJobs, { schema: SteelJobOptionListSchema, signal }),
+
+    steelFrames: (
+      query: { jobId?: string; stage?: string; studioHouseId?: string } = {},
+      signal?: AbortSignal,
+    ) =>
+      api.get(API_PATHS.steelFrames, {
+        schema: SteelFrameListSchema,
+        query: {
+          ...(query.jobId ? { jobId: query.jobId } : {}),
+          ...(query.stage ? { stage: query.stage } : {}),
+          ...(query.studioHouseId ? { studioHouseId: query.studioHouseId } : {}),
+        },
+        signal,
+      }),
+
+    steelCreateFrame: (input: unknown, signal?: AbortSignal) =>
+      api.post(API_PATHS.steelFrames, CreateSteelFrameSchema.parse(input), {
+        schema: SteelFrameSchema,
+        signal,
+      }),
+
+    steelUpdateFrame: (id: string, input: unknown, signal?: AbortSignal) =>
+      api.patch(API_PATHS.steelFrame(id), UpdateSteelFrameSchema.parse(input), {
+        schema: SteelFrameSchema,
+        signal,
+      }),
+
+    steelDeleteFrame: (id: string, signal?: AbortSignal) =>
+      api.delete(API_PATHS.steelFrame(id), {
+        schema: z.object({ deleted: z.literal(true) }),
+        signal,
+      }),
+
+    steelHouseOverlay: (studioHouseId: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.steelHouseOverlay(studioHouseId), {
+        schema: SteelHouseOverlaySchema,
+        signal,
+      }),
+
+    steelDashboard: (jobId?: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.steelDashboard, {
+        schema: SteelDashboardSchema,
+        query: jobId ? { jobId } : {},
+        signal,
+      }),
+
+    steelProductionLogs: (jobId?: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.steelProductionLogs, {
+        schema: SteelProductionLogListSchema,
+        query: jobId ? { jobId } : {},
+        signal,
+      }),
+
+    steelCreateProductionLog: (input: unknown, signal?: AbortSignal) =>
+      api.post(API_PATHS.steelProductionLogs, CreateSteelProductionLogSchema.parse(input), {
+        schema: SteelProductionLogSchema,
+        signal,
+      }),
+
+    steelUpdateProductionLog: (id: string, input: unknown, signal?: AbortSignal) =>
+      api.patch(API_PATHS.steelProductionLog(id), UpdateSteelProductionLogSchema.parse(input), {
+        schema: SteelProductionLogSchema,
+        signal,
+      }),
+
+    steelDeleteProductionLog: (id: string, signal?: AbortSignal) =>
+      api.delete(API_PATHS.steelProductionLog(id), {
+        schema: z.object({ deleted: z.literal(true) }),
+        signal,
+      }),
+
+    steelReschedulePreview: (input: unknown, signal?: AbortSignal) =>
+      api.post(API_PATHS.steelReschedulePreview, SteelRescheduleRequestSchema.parse(input), {
+        schema: SteelReschedulePreviewSchema,
+        signal,
+      }),
+
+    steelRescheduleApply: (input: unknown, signal?: AbortSignal) =>
+      api.post(API_PATHS.steelRescheduleApply, SteelRescheduleApplySchema.parse(input), {
+        schema: SteelRescheduleApplyResultSchema,
+        signal,
+      }),
+
+    steelForecasts: (jobId?: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.steelForecasts, {
+        schema: SteelForecastListSchema,
+        query: jobId ? { jobId } : {},
+        signal,
+      }),
+
+    steelCreateForecast: (input: unknown, signal?: AbortSignal) =>
+      api.post(API_PATHS.steelForecasts, CreateSteelForecastSchema.parse(input), {
+        schema: SteelForecastSchema,
+        signal,
+      }),
+
+    steelManifests: (jobId?: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.steelManifests, {
+        schema: SteelManifestListSchema,
+        query: jobId ? { jobId } : {},
+        signal,
+      }),
+
+    steelCreateManifest: (input: unknown, signal?: AbortSignal) =>
+      api.post(API_PATHS.steelManifests, CreateSteelManifestSchema.parse(input), {
+        schema: SteelManifestSchema,
+        signal,
+      }),
+
+    steelUpdateManifest: (id: string, input: unknown, signal?: AbortSignal) =>
+      api.patch(API_PATHS.steelManifest(id), UpdateSteelManifestSchema.parse(input), {
+        schema: SteelManifestSchema,
+        signal,
+      }),
+
+    steelAddManifestFrames: (id: string, frameIds: string[], signal?: AbortSignal) =>
+      api.post(API_PATHS.steelManifestFrames(id), SteelManifestFramesSchema.parse({ frameIds }), {
+        schema: SteelManifestSchema,
+        signal,
+      }),
+
+    steelSignManifest: (id: string, input: unknown, signal?: AbortSignal) =>
+      api.post(API_PATHS.steelManifestSign(id), SignSteelManifestSchema.parse(input), {
+        schema: SteelManifestSchema,
+        signal,
+      }),
+
+    steelMachines: (signal?: AbortSignal) =>
+      api.get(API_PATHS.steelMachines, { schema: SteelMachineListSchema, signal }),
+
+    steelMachineStatus: (signal?: AbortSignal) =>
+      api.get(API_PATHS.steelMachineStatus, { schema: SteelMachineStatusSchema, signal }),
+
+    steelCreateMachine: (input: unknown, signal?: AbortSignal) =>
+      api.post(API_PATHS.steelMachines, CreateSteelMachineSchema.parse(input), {
+        schema: SteelMachineSchema,
+        signal,
+      }),
+
+    steelUpdateMachine: (id: string, input: unknown, signal?: AbortSignal) =>
+      api.patch(API_PATHS.steelMachine(id), UpdateSteelMachineSchema.parse(input), {
+        schema: SteelMachineSchema,
+        signal,
+      }),
+
+    steelMachineTelemetry: (id: string, signal?: AbortSignal) =>
+      api.post(API_PATHS.steelMachineTelemetry(id), {}, {
+        schema: SteelTelemetryResultSchema,
+        signal,
+      }),
 
     notificationPreferences: () =>
       api.get(API_PATHS.meNotificationPreferences, {

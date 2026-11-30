@@ -73,6 +73,7 @@ export * from './tradeFinder';
 export * from './requisitions';
 export * from './portalCapture';
 export * from './ads';
+export * from './steelFraming';
 export * from './roofAgents';
 export * from './laborRates';
 export * from './planTakeoff';

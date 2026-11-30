@@ -56,6 +56,7 @@ export * from './templates';
 export * from './reports';
 export * from './integrations';
 export * from './ads';
+export * from './steelFraming';
 export * from './assignments';
 export * from './assistant';
 export * from './aiSearch';

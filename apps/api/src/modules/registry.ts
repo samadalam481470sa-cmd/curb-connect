@@ -74,6 +74,7 @@ import tradeFinderModule from './tradeFinder';
 import requisitionsModule from './requisitions';
 import portalCaptureModule from './portalCapture';
 import adsModule from './ads';
+import steelFramingModule from './steelFraming';
 import reportsModule from './reports';
 import templatesModule from './templates';
 import integrationsModule from './integrations';
@@ -474,5 +475,11 @@ export const apiModules: readonly ApiModule[] = [
     summary:
       'Facebook Ads section (Meta Business Manager): recorded connection steps with honest not-connected states (no Meta token stored), read-only campaign performance shape (figures only as returned by Meta, empty until connected), suggestions grounded in stored hail-swath / lead-source / permit-funnel data with cited evidence or honest insufficient-data, local campaign drafts created PAUSED with activation as a separate owner-approved step stating the daily budget, and lead intake into sales leads under a per-org "Facebook Ads" source.',
     plugin: adsModule,
+  },
+  {
+    name: 'steelFraming',
+    summary:
+      'Steel framing production: frame/panel tracking across five stages linked to jobs, land houses, House Studio plans and PM schedule tasks; production dashboard from entered logs only; capacity-aware rescheduling with previewed changes (linked tasks shift, critical-path flagged via the CPM engine); material forecasts from booked frames and takeoff assemblies with entered lead time/waste; per-truck load manifests with typed-name signed dockets and delivery photos; machine registry with honest not-connected monitoring (no fake readings).',
+    plugin: steelFramingModule,
   },
 ];

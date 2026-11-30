@@ -245,6 +245,12 @@ export const POLICY = {
   'ads:read': ['owner', 'admin', 'salesperson', 'estimator', 'finance', 'read_only'],
   'ads:write': ['owner', 'admin', 'salesperson', 'estimator', 'finance'],
   'ads:manage': ['owner', 'admin'],
+  // Steel framing production: frames, production logs, rescheduling,
+  // forecasts and load manifests follow the concrete dispatch writers;
+  // the machine registry stays owner/admin.
+  'steel:read': ALL,
+  'steel:write': ['owner', 'admin', 'estimator', 'crew_manager', 'finance'],
+  'steel:manage': ['owner', 'admin'],
   'lien_release:read': ['owner', 'admin', 'finance', 'read_only', 'reviewer'],
   'lien_release:write': ['owner', 'admin', 'finance'],
   'sales:read': ALL,

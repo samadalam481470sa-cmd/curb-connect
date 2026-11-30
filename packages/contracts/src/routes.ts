@@ -809,6 +809,19 @@ export const PRIMARY_ROUTES = [
     icon: 'chart',
     requirementIds: ['OPS-079'],
   },
+  {
+    id: 'steelFraming',
+    path: '/steel-framing',
+    label: 'Steel Framing',
+    permission: 'steel:read',
+    analyticsEvent: 'steel_framing_viewed',
+    nav: 'primary',
+    navOrder: 86,
+    section: 'operations',
+    subsection: 'orders-bids',
+    icon: 'truck',
+    requirementIds: ['OPS-080'],
+  },
 ] as const satisfies readonly RouteDefinition[];
 
 /** Deep-linkable detail and flow routes. `:param` segments are filled by routePath(). */

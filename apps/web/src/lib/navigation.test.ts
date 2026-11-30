@@ -87,6 +87,7 @@ describe('navigation (PLT-011)', () => {
       'truckTelematics',
       'concreteQuality',
       'ads',
+      'steelFraming',
       'team',
       'supplierOrders',
       'settings',
