@@ -81,6 +81,7 @@ import { notifyProjectEstimateDraft } from '../modules/enterprise/projectEstimat
 import { notifyAssemblyEvent, ProjectAssemblyEvent } from '../modules/enterprise/estimateAssemblyNotifications';
 import { EstimatePricingSavedEvent, notifyEstimatePricingSaved } from '../modules/enterprise/estimatePricingNotification';
 import { EstimateScheduleEvent, notifyEstimateSchedule } from '../modules/enterprise/estimateScheduleNotifications';
+import { QuestionnaireEvent, notifyQuestionnaireEvent } from '../modules/enterprise/estimateQuestionnaireNotifications';
 import { JOB_TASKS, type JobTask } from './outbox';
 import { outreachTasks } from './outreach';
 import { permitSourcesTasks } from './permitSources';
@@ -693,6 +694,15 @@ function notifyEstimateScheduleChange(phase: 'drafted' | 'published'): Handler {
   };
 }
 
+function notifyEstimateQuestionnaire(phase: 'prepared' | 'answers_submitted' | 'scope_released'): Handler {
+  return async (payload, deps) => {
+    const event = QuestionnaireEvent.parse(payload);
+    await inOrg(deps, payload.orgId, (tx) =>
+      notifyQuestionnaireEvent(tx, payload.orgId, payload.eventId, event, phase),
+    );
+  };
+}
+
 const notifySalesEstimate: Handler = async (payload, deps) => {
   const scope = z.object({ opportunityId: z.uuid(), estimateId: z.uuid() }).parse(payload);
   await inOrg(deps, payload.orgId, (tx) =>
@@ -1164,6 +1174,9 @@ const HANDLERS: Record<JobTask, Handler> = {
   'sales.lead_assigned': notifySalesAssignment,
   'sales.follow_up_due': notifySalesFollowUp,
   'sales.stage_changed': notifyPipelineStage,
+  'estimating.questionnaire_prepared': notifyEstimateQuestionnaire('prepared'),
+  'estimating.questionnaire_answers_submitted': notifyEstimateQuestionnaire('answers_submitted'),
+  'estimating.questionnaire_scope_released': notifyEstimateQuestionnaire('scope_released'),
   'estimating.draft_created': async (payload, deps) => {
     const scope = z.object({ projectId: z.uuid(), estimateId: z.uuid() }).parse(payload);
     await inOrg(deps, payload.orgId, (tx) =>

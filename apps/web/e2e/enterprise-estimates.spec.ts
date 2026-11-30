@@ -656,3 +656,174 @@ test('reviews mapped estimate scope and publishes its schedule from the draft', 
     if (!suite.enabled) await api('PUT', '/enterprise/status', 200, { enabled: false });
   }
 });
+
+test('shares an approved estimate questionnaire and reviews homeowner answers without repricing', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.skip(process.env.E2E_ENTERPRISE_DEV !== '1', 'Requires the seeded development company.');
+  test.setTimeout(90_000);
+  const origin = new URL(baseURL ?? 'http://localhost:3000').origin;
+  await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise%2Festimating');
+  if (process.env.FIELDPRO_E2E_EVIDENCE_ACTORS === '1') {
+    await chooseDevIdentity(page, 'demo-roof-owner');
+  }
+  await page.waitForURL('**/enterprise/estimating');
+  await expect(page.getByRole('navigation', { name: 'Enterprise Suite modules' })).toBeVisible();
+  async function api(
+    method: string,
+    path: string,
+    expected: number,
+    data?: object,
+    revision?: number,
+  ) {
+    const response = await page.request.fetch('/v1' + path, {
+      method,
+      data,
+      headers: { origin, ...(revision === undefined ? {} : { 'if-match': '"' + revision + '"' }) },
+    });
+    expect(response.status(), await response.text()).toBe(expected);
+    return response.json();
+  }
+  const suite = await api('GET', '/enterprise/status', 200);
+  if (!suite.enabled)
+    await page.getByRole('button', { name: 'Enable isolated Enterprise Suite' }).click();
+  await expect(page.getByRole('button', { name: 'Disable access', exact: true })).toBeVisible();
+  const flagPath = '/flags/enterprise.jobsite_media';
+  const priorFlag = await api('GET', '/flags', 200);
+  const flagWasEnabled = priorFlag.flags?.['enterprise.jobsite_media'] === true;
+  const guest = await browser.newContext({
+    baseURL,
+    viewport: page.viewportSize(),
+    serviceWorkers: 'block',
+  });
+  try {
+    if (!flagWasEnabled)
+      await api('PUT', flagPath, 200, {
+        enabled: true,
+        rolloutNote: 'Synthetic questionnaire browser fixture.',
+      });
+    const token = randomUUID().slice(0, 8);
+    const project = await api('POST', '/enterprise/projects', 201, {
+      name: 'Finish project ' + token,
+      originalContractMinor: 250_000,
+    });
+    const root = '/enterprise/projects/' + project.id;
+    const customer = await api('POST', '/customers', 201, {
+      kind: 'person',
+      displayName: 'Household ' + token,
+    });
+    const contact = await api('POST', '/customers/' + customer.id + '/contacts', 201, {
+      displayName: 'Household member ' + token,
+    });
+    await api(
+      'PUT',
+      root + '/media/homeowner-shares/recipients/' + contact.id,
+      200,
+      {
+        active: true,
+        reason: 'Current approved homeowner recipient.',
+        clientRequestId: randomUUID(),
+      },
+      0,
+    );
+    const name = 'Flooring choices ' + token;
+    const template = await api('POST', '/estimate-templates', 201, {
+      name,
+      questionnaire: [
+        {
+          key: 'floor',
+          prompt: 'Choose your floor finish',
+          kind: 'choice',
+          choices: ['Oak', 'Tile'],
+        },
+        { key: 'pets', prompt: 'Will pets be onsite?', kind: 'yes_no' },
+      ],
+    });
+    const version = await api(
+      'POST',
+      '/enterprise/sales/estimate-templates/approval',
+      201,
+      {
+        sourceTemplateId: template.id,
+        laborAssumptions: 'Standard installation.',
+        reason: 'Approved customer questionnaire.',
+        clientRequestId: randomUUID(),
+      },
+      0,
+    );
+    const draft = await api('POST', root + '/estimates', 201, {
+      title: 'Priced finish scope',
+      currency: 'USD',
+      clientRequestId: randomUUID(),
+    });
+    const estimate = root + '/estimates/' + draft.id;
+    const priced = await api(
+      'POST',
+      estimate + '/lines',
+      201,
+      {
+        description: 'Floor finish allowance',
+        unit: 'ea',
+        quantity: '1',
+        unitPriceMinor: 30000,
+        clientRequestId: randomUUID(),
+      },
+      1,
+    );
+    const approved = await api(
+      'POST',
+      estimate + '/approve',
+      200,
+      { reason: 'Verified figure for planning.' },
+      2,
+    );
+    await page.goto(root + '/estimate');
+    const staff = page.getByRole('region', { name: 'Estimate detail' });
+    await staff.getByText('Homeowner scope questionnaires', { exact: true }).click();
+    const prepare = staff.getByRole('form', { name: 'Prepare homeowner questionnaire' });
+    await prepare
+      .getByRole('combobox', { name: 'Approved questionnaire revision' })
+      .selectOption(version.id);
+    await prepare.getByRole('combobox', { name: 'Homeowner contact' }).selectOption(contact.id);
+    await prepare.getByRole('button', { name: 'Prepare questionnaire link' }).click();
+    const opening = staff.getByRole('link', { name: 'Open homeowner questionnaire' });
+    await expect(opening).toBeVisible();
+    const link = await opening.getAttribute('href');
+    if (!link) throw new Error('Questionnaire link missing');
+    const homeowner = await guest.newPage();
+    await homeowner.goto(link);
+    const answers = homeowner.getByRole('form', { name: 'Project questionnaire answers' });
+    await answers.getByRole('combobox', { name: 'Choose your floor finish' }).selectOption('Oak');
+    await answers.getByRole('button', { name: 'Save answers for review' }).click();
+    await expect(homeowner.getByText('Answers saved for builder review.')).toBeVisible();
+    await answers.getByRole('combobox', { name: 'Choose your floor finish' }).selectOption('Tile');
+    await answers.getByRole('button', { name: 'Save answers for review' }).click();
+    await expect(answers.getByRole('button', { name: 'Save answers for review' })).toBeEnabled();
+
+    await page.reload();
+    await staff.getByText('Homeowner scope questionnaires', { exact: true }).click();
+    const review = staff.getByRole('region', { name: name + ' questionnaire' });
+    await expect(review.getByText('Tile', { exact: true })).toBeVisible();
+    await expect(review.getByText('Required answer outstanding', { exact: true })).toBeVisible();
+    await review
+      .getByRole('combobox', { name: 'Suggested estimate line for Choose your floor finish' })
+      .selectOption(priced.lines[0].id);
+    await review
+      .getByLabel('Reason for releasing with required answers outstanding')
+      .fill('Staff will coordinate pet access separately.');
+    await review.getByLabel('Scope review reason').fill('Approved captured finish preference.');
+    await review.getByRole('button', { name: 'Approve questionnaire scope' }).click();
+    await expect(review.getByText(/Scope reviewed and released/)).toBeVisible();
+    await expect(
+      review.getByRole('list', { name: 'Reviewed estimate scope suggestions' }),
+    ).toContainText('Tile · Floor finish allowance');
+    expect(await api('GET', estimate, 200)).toEqual(approved);
+  } finally {
+    await guest.close();
+    if (!flagWasEnabled)
+      await api('PUT', flagPath, 200, { enabled: false, rolloutNote: 'Restore fixture flag.' });
+    if (!suite.enabled) await api('PUT', '/enterprise/status', 200, { enabled: false });
+  }
+});

@@ -20,6 +20,7 @@ import { z } from 'zod';
 import { errorHint, isApiError } from '../../lib/api';
 import { orgKey, useApi, useSession } from '../../lib/session';
 import { EstimateTakeoffImport } from './EstimateTakeoffImport';
+import { EstimateQuestionnaires } from './EstimateQuestionnaires';
 import { EstimateScheduleDraftsView } from './EstimateScheduleDraftsView';
 import { EstimatePricingReview } from './EstimatePricingReview';
 import { EstimateAssemblyPicker } from './EstimateAssemblyPicker';
@@ -471,6 +472,8 @@ function EstimateDetail({
           onApplied={() => client.invalidateQueries({ queryKey: selectionKey })}
         />
       )}
+      <EstimateQuestionnaires path={path} keyPrefix={key} estimateVersion={draft.revision}
+        estimateClosed={draft.status === 'superseded'} lines={draft.lines} reloadEstimate={() => get.refetch()} />
       {draft.lines.length > 0 && (
         <div className="enterprise-scroll">
           <table>

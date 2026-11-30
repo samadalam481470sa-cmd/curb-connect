@@ -85,6 +85,7 @@ import jobsiteMedia from './jobsiteMedia';
 import takeoffConditions from './takeoffConditions';
 import takeoffReviews from './takeoffReviews';
 import projectEstimates from './estimates';
+import estimateQuestionnaires from './estimateQuestionnaires';
 import estimateScheduleDrafts from './estimateScheduleDrafts';
 import projectEstimatePricing from './projectEstimatePricing';
 import estimateAssemblies from './estimateAssemblies';
@@ -924,6 +925,7 @@ const enterpriseModule: FastifyPluginAsyncZod = async (app) => {
   await app.register(estimateTransfers);
   await app.register(approvedTakeoffSources);
   await app.register(estimateRevisions);
+  await app.register(estimateQuestionnaires);
   await app.register(estimateScheduleDrafts);
   await app.register(projectEstimatePricing);
   await app.register(estimateAssemblies);

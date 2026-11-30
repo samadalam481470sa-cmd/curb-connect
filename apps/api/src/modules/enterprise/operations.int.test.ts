@@ -64,6 +64,10 @@ afterEach(async () => {
       await sql`delete from enterprise_suite.project_estimate_assembly_applications where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.estimate_assembly_revisions where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.project_estimate_pricing_calculations where org_id = any(${orgIds}::uuid[])`;
+      await sql`delete from enterprise_suite.project_estimate_questionnaire_responses where org_id = any(${orgIds}::uuid[])`;
+      await sql`delete from enterprise_suite.project_estimate_questionnaires where org_id = any(${orgIds}::uuid[])`;
+      await sql`delete from enterprise_suite.media_homeowner_recipients where org_id = any(${orgIds}::uuid[])`;
+      await sql`delete from enterprise_suite.sales_estimate_template_revisions where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.project_estimate_revisions where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.project_estimates where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.takeoff_measurement_reviews where org_id = any(${orgIds}::uuid[])`;
@@ -3833,6 +3837,159 @@ describe('Enterprise estimate schedule drafts', () => {
     expect(updateEstimate.statusCode, updateEstimate.body).toBe(201);
     expect((await post(path + '/' + afterReview.json().id + '/publish', decision, manager, 1)).statusCode)
       .toBe(412);
+  });
+});
+
+describe('Enterprise project estimate questionnaires', () => {
+  it('revisions homeowner answers for scoped review and preserves estimate pricing', async () => {
+    const company = await createCompany(ctx, { roles: ['salesperson', 'reviewer', 'estimator'] });
+    const outsider = await createCompany(ctx);
+    const projectId = await project(company, 'Questionnaire project');
+    const outsideId = await project(outsider, 'Unrelated private project');
+    const owner = company.owner;
+    const reviewer = company.as('reviewer');
+    const sales = company.as('salesperson');
+    const post = (path: string, body: object, as = owner, revision?: number) =>
+      call(ctx, 'POST', path, {
+        as, body, ...(revision === undefined ? {} : { headers: { 'if-match': '"' + revision + '"' } }),
+      });
+    const flag = await call(ctx, 'PUT', '/v1/flags/enterprise.jobsite_media', {
+      as: owner, body: { enabled: true, rolloutNote: 'Test project contact access.' },
+    });
+    expect(flag.statusCode, flag.body).toBe(200);
+    const customer = await post('/v1/customers', { kind: 'person', displayName: 'Fixture household' });
+    expect(customer.statusCode, customer.body).toBe(201);
+    const contact = await post('/v1/customers/' + customer.json().id + '/contacts', { displayName: 'Private household member' });
+    expect(contact.statusCode, contact.body).toBe(201);
+    const recipientId = contact.json().id;
+    const root = projectRoute + '/' + projectId;
+    const grant = (active: boolean, base: number) => call(ctx, 'PUT', root + '/media/homeowner-shares/recipients/' + recipientId, {
+      as: owner, headers: { 'if-match': '"' + base + '"' },
+      body: { active, reason: 'Current homeowner contact access.', clientRequestId: randomUUID() },
+    });
+    const template = await post('/v1/estimate-templates', {
+      name: 'Finish questionnaire', questionnaire: [
+        { key: 'surface', prompt: 'Which surface finish?', kind: 'choice', choices: ['Oak', 'Tile'] },
+        { key: 'pets', prompt: 'Do pets need accommodation?', kind: 'yes_no' },
+      ],
+    });
+    expect(template.statusCode, template.body).toBe(201);
+    const approval = await post('/v1/enterprise/sales/estimate-templates/approval', {
+      sourceTemplateId: template.json().id, laborAssumptions: 'Reviewed normal fit-out scope.',
+      reason: 'Approved prompts for this project.', clientRequestId: randomUUID(),
+    }, owner, 0);
+    expect(approval.statusCode, approval.body).toBe(201);
+    const created = await post(root + '/estimates', {
+      title: 'Approved finish costs', currency: 'USD', clientRequestId: randomUUID(),
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const estimate = root + '/estimates/' + created.json().id;
+    const priced = await post(estimate + '/lines', {
+      description: 'Floor finish allowance', unit: 'ea', quantity: '1', unitPriceMinor: 30_000,
+      clientRequestId: randomUUID(),
+    }, owner, 1);
+    expect(priced.statusCode, priced.body).toBe(201);
+    const pricedLine = priced.json().lines[0];
+    const approved = await post(estimate + '/approve', { reason: 'Verified price and quantity.' }, reviewer, 2);
+    expect(approved.statusCode, approved.body).toBe(200);
+    const base = approved.json();
+
+    const path = estimate + '/questionnaires';
+    const input = { questionnaireRevisionId: approval.json().id, recipientId, clientRequestId: randomUUID() };
+    expect((await post(path, input, sales, 3)).statusCode).toBe(404);
+    expect((await grant(true, 0)).statusCode).toBe(200);
+    const options = await call(ctx, 'GET', path + '/options', { as: sales });
+    expect(options.statusCode, options.body).toBe(200);
+    expect(options.json()).toMatchObject({ recipients: [{ id: recipientId }], approvedTemplates: [{ id: approval.json().id, questionCount: 2 }] });
+    expect((await post(path, input, company.as('estimator'), 3)).statusCode).toBe(403);
+    const prepared = await Promise.all([post(path, input, sales, 3), post(path, input, sales, 3)]);
+    expect(prepared.map(({ statusCode }) => statusCode).sort(), prepared.map(({ body }) => body).join('\n')).toEqual([200, 201]);
+    expect(prepared[0]!.json()).toEqual(prepared[1]!.json());
+    const invitation = prepared[0]!.json();
+    const url = new URL(invitation.shareUrl);
+    const token = new URLSearchParams(url.hash.slice(1)).get('t');
+    const publicUrl = '/v1' + url.pathname;
+    expect((await call(ctx, 'POST', publicUrl, { body: { token: 'a'.repeat(43) } })).statusCode).toBe(404);
+    expect((await call(ctx, 'POST', publicUrl.replace(projectId, outsideId), { body: { token } })).statusCode).toBe(404);
+    const read = await call(ctx, 'POST', publicUrl, { body: { token } });
+    expect(read.statusCode, read.body).toBe(200);
+    expect(read.json()).toMatchObject({ name: 'Finish questionnaire', questions: [{ key: 'surface' }, { key: 'pets' }] });
+    expect(read.json()).not.toHaveProperty('recipientName');
+    expect(read.body).not.toContain('30000');
+    const answer = (value: string, revision: number, clientRequestId = randomUUID()) =>
+      call(ctx, 'POST', publicUrl + '/answers', {
+        headers: { 'if-match': '"' + revision + '"' },
+        body: { token, answers: [{ key: 'surface', value }], clientRequestId },
+      });
+    expect((await answer('Unauthorized choice', 1)).statusCode).toBe(400);
+    const requestId = randomUUID();
+    const first = await answer('Oak', 1, requestId);
+    expect(first.statusCode, first.body).toBe(200);
+    expect((await answer('Oak', 1, requestId)).json()).toEqual(first.json());
+    expect(first.json()).toMatchObject({ revision: 2, state: 'review_required', currentResponse: { missingRequiredKeys: ['pets'] } });
+    const second = await answer('Tile', 2);
+    expect(second.statusCode, second.body).toBe(200);
+    expect(second.json()).toMatchObject({ revision: 3, state: 'review_required' });
+    expect((await answer('Oak', 2)).statusCode).toBe(412);
+    const complete = path + '/' + invitation.id + '/complete';
+    const decision = { responseRevisionId: second.json().currentResponse.id,
+      reason: 'Scope reviewed with the household.', clientRequestId: randomUUID() };
+    expect((await post(complete, decision, sales, 3)).statusCode).toBe(403);
+    expect((await post(complete, decision, reviewer, 3)).statusCode).toBe(409);
+    const scope = await post(complete, {
+      ...decision, missingRequiredException: 'Property manager will confirm pet access separately.',
+      suggestions: [{ questionKey: 'surface', estimateLineId: pricedLine.id }],
+    }, reviewer, 3);
+    expect(scope.statusCode, scope.body).toBe(200);
+    expect(scope.json()).toMatchObject({
+      state: 'released', revision: 4, scopeSuggestions: [{ questionKey: 'surface', answer: 'Tile', estimateLineId: pricedLine.id }],
+    });
+    expect((await answer('Oak', 4)).statusCode).toBe(409);
+    const estimateAfter = await call(ctx, 'GET', estimate, { as: owner });
+    expect(estimateAfter.json()).toEqual(base);
+    expect((await grant(false, 1)).statusCode).toBe(200);
+    expect((await call(ctx, 'POST', publicUrl, { body: { token } })).statusCode).toBe(404);
+    const history = await ctx.owner.client`
+      select revision, answers from enterprise_suite.project_estimate_questionnaire_responses
+      where org_id = ${company.orgId} and questionnaire_id = ${invitation.id} order by revision
+    `;
+    expect(history).toEqual([
+      { revision: 2, answers: [{ key: 'surface', value: 'Oak' }] },
+      { revision: 3, answers: [{ key: 'surface', value: 'Tile' }] },
+    ]);
+    const tasks = buildTaskList({
+      platformDb: ctx.platformDb.db, mail: ctx.mail, mailer: createMailerClient(null), config: ctx.config,
+    });
+    await runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      taskList: {
+        'estimating.questionnaire_prepared': tasks['estimating.questionnaire_prepared']!,
+        'estimating.questionnaire_answers_submitted': tasks['estimating.questionnaire_answers_submitted']!,
+        'estimating.questionnaire_scope_released': tasks['estimating.questionnaire_scope_released']!,
+      },
+      noHandleSignals: true,
+      logger: new Logger(() => () => {}),
+    });
+    const events = await ctx.owner.client`
+      select status, event_type, payload from public.domain_events where org_id = ${company.orgId}
+        and aggregate_id = ${invitation.id} order by created_at
+    `;
+    expect(events.map(({ event_type, status }) => ({ event_type, status }))).toEqual([
+      { event_type: 'estimating.questionnaire_prepared', status: 'dispatched' },
+      { event_type: 'estimating.questionnaire_answers_submitted', status: 'dispatched' },
+      { event_type: 'estimating.questionnaire_answers_submitted', status: 'dispatched' },
+      { event_type: 'estimating.questionnaire_scope_released', status: 'dispatched' },
+    ]);
+    expect(JSON.stringify(events)).not.toContain('Oak');
+    expect(JSON.stringify(events)).not.toContain('Tile');
+    const notices = await ctx.owner.client`
+      select recipient_membership_id, channel from public.notifications where org_id = ${company.orgId}
+        and dedupe_key like 'estimating.questionnaire_%'
+    `;
+    expect(notices).toEqual(Array.from({ length: 4 }, () => ({
+      recipient_membership_id: sales.membershipId, channel: 'in_app',
+    })));
+
   });
 });
 
