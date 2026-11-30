@@ -74,10 +74,12 @@ describe('PLT-020-QA notifications', () => {
     expect(first.created.map((c) => [c.channel, c.status])).toEqual([
       ['in_app', 'delivered'],
       ['email', 'queued'],
+      // Push is a default channel; with no registered device it is recorded as suppressed.
+      ['push', 'suppressed'],
     ]);
     const again = await notifyMember(a, a.owner.membershipId, 'estimate-approved:e-1');
     expect(again.created).toEqual([]);
-    expect(again.deduplicated).toEqual(['in_app', 'email']);
+    expect(again.deduplicated).toEqual(['in_app', 'email', 'push']);
 
     const inbox = await call(ctx, 'GET', '/v1/notifications', { as: a.owner });
     expect(inbox.json().items).toHaveLength(1);

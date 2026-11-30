@@ -61,10 +61,11 @@ describe('new-user journey', () => {
 
     // Wrong password is refused; the right one signs back in (login regression inside the journey).
     const wrong = await call(ctx, 'POST', '/v1/auth/password/sign-in', {
-      body: { username, password: 'not-the-password-1' },
+      body: { login: username, password: 'not-the-password-1' },
       headers: ORIGIN,
     });
-    expect(wrong.statusCode).toBe(401);
+    expect(wrong.statusCode).toBe(400);
+    expect(wrong.json().detail).toBe('Wrong username or password.');
 
     // 2. Create the company: the 7-day trial starts and the session lands in the new workspace.
     const orgRes = await call(ctx, 'POST', '/v1/orgs', {
@@ -161,7 +162,7 @@ describe('new-user journey', () => {
     expect(billingAfter.json()).toMatchObject({ access: 'expired' });
 
     const signIn = await call(ctx, 'POST', '/v1/auth/password/sign-in', {
-      body: { username, password: PASSWORD },
+      body: { login: username, password: PASSWORD },
       headers: ORIGIN,
     });
     expect(signIn.statusCode, signIn.body).toBe(200);

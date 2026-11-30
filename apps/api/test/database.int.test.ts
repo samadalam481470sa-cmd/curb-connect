@@ -53,6 +53,9 @@ describe('database integration (fieldline_test)', () => {
   it('GET /v1/health/ready reports ready when the database answers', async () => {
     const res = await app.inject({ method: 'GET', url: '/v1/health/ready' });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ status: 'ready', checks: { database: 'ok' } });
+    expect(res.json()).toEqual({
+      status: 'ready',
+      checks: { database: 'ok', alerts: 'not_configured' },
+    });
   });
 });
