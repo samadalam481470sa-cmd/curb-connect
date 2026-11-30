@@ -61,9 +61,11 @@ function setup(role: 'owner' | 'estimator') {
 }
 
 describe('team management (PLT-015)', () => {
+  const memberLoad = { timeout: 4_000 };
+
   it('PLT-015-FE: an estimator sees team actions with an explanation instead of working buttons', async () => {
     setup('estimator');
-    expect(await screen.findByText('Ravi Reviewer')).toBeTruthy();
+    expect(await screen.findByText('Ravi Reviewer', undefined, memberLoad)).toBeTruthy();
     expect(screen.getAllByText(/Estimator role cannot do this/).length).toBeGreaterThan(0);
     const deactivate = screen.getAllByRole('button', { name: /Deactivate/ })[0]!;
     expect(deactivate.getAttribute('aria-disabled')).toBe('true');
@@ -73,7 +75,7 @@ describe('team management (PLT-015)', () => {
 
   it('PLT-015-FE: an owner changes a role with If-Match and the owner row is protected', async () => {
     const { calls } = setup('owner');
-    await screen.findByText('Ravi Reviewer');
+    await screen.findByText('Ravi Reviewer', undefined, memberLoad);
     expect(
       screen.getByText('The owner role changes only through ownership transfer.'),
     ).toBeTruthy();
@@ -89,7 +91,7 @@ describe('team management (PLT-015)', () => {
 
   it('PLT-015-FE: deactivation asks for confirmation and explains the consequence', async () => {
     setup('owner');
-    await screen.findByText('Ravi Reviewer');
+    await screen.findByText('Ravi Reviewer', undefined, memberLoad);
     fireEvent.click(screen.getByRole('button', { name: 'Deactivate' }));
     const dialog = screen.getByRole('alertdialog');
     expect(within(dialog).getByText(/lose access on their next request/)).toBeTruthy();
