@@ -10,6 +10,7 @@ import {
   EnterpriseEstimatePage,
   EnterpriseEstimateRevision,
   EnterpriseEstimateUnit,
+  ProjectEstimateCreateOptions,
   ReviseEnterpriseEstimate,
 } from '@fieldline/contracts';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -69,6 +70,9 @@ export function EnterpriseEstimating({
   const root = '/v1/enterprise/projects/' + projectId + '/estimates';
   const key = [...orgKey(session.orgId, 'enterprise'), 'estimates', projectId];
   const [selected, setSelected] = useState('');
+  const [currency, setCurrency] = useState('USD');
+  const [templateRevisionId, selectTemplate] = useState('');
+  const [catalogRevisionId, selectCatalog] = useState('');
   const [error, setError] = useState('');
   const createRetry = useRef<Request | null>(null);
   const revisions = useInfiniteQuery({
@@ -78,6 +82,12 @@ export function EnterpriseEstimating({
       api.get(root, { schema: EnterpriseEstimatePage, query: { cursor: pageParam } }),
     getNextPageParam: (page) => page.nextCursor,
   });
+  const options = useQuery({
+    queryKey: [...key, 'create-options'],
+    enabled: revisions.isSuccess && session.can('estimate:write'),
+    queryFn: () => api.get(root + '/create-options', { schema: ProjectEstimateCreateOptions }),
+  });
+  const catalogs = options.data?.catalogs.filter((catalog) => catalog.currency === currency) ?? [];
   const drafts = revisions.data?.pages.flatMap((page) => page.items) ?? [];
   const activeId = selected || drafts[0]?.id;
   const create = useMutation({
@@ -96,12 +106,17 @@ export function EnterpriseEstimating({
         title: String(fields.get('title')).trim(),
         currency: String(fields.get('currency')).trim().toUpperCase(),
         quantityPrecision: Number(fields.get('precision')),
+        ...(templateRevisionId ? { templateRevisionId } : {}),
+        ...(catalogRevisionId ? { catalogRevisionId } : {}),
       };
       const created = await create.mutateAsync(
         CreateEnterpriseEstimate.parse({ ...data, clientRequestId: requestId(createRetry, data) }),
       );
       createRetry.current = null;
       form.reset();
+      setCurrency('USD');
+      selectTemplate('');
+      selectCatalog('');
       setSelected(created.id);
       await client.invalidateQueries({ queryKey: key });
     } catch (cause) {
@@ -141,7 +156,11 @@ export function EnterpriseEstimating({
             Currency code{' '}
             <input
               name="currency"
-              defaultValue="USD"
+              value={currency}
+              onChange={(event) => {
+                setCurrency(event.target.value.trim().toUpperCase());
+                selectCatalog('');
+              }}
               autoCapitalize="characters"
               minLength={3}
               maxLength={3}
@@ -152,8 +171,60 @@ export function EnterpriseEstimating({
             Quantity decimal places{' '}
             <input name="precision" type="number" min={0} max={8} required defaultValue={3} />
           </label>
+          {options.isPending && <p role="status">Loading approved pricing sources…</p>}
+          {options.isError && (
+            <div>
+              <p role="alert" className="enterprise-error">
+                {message(options.error)}
+              </p>
+              <button type="button" onClick={() => void options.refetch()}>
+                Retry loading pricing sources
+              </button>
+            </div>
+          )}
+          {options.data && (
+            <>
+              <label>
+                Estimate template
+                <select
+                  value={templateRevisionId}
+                  onChange={(event) => selectTemplate(event.target.value)}
+                >
+                  <option value="">Blank estimate</option>
+                  {options.data.approvedTemplates.map((template) => (
+                    <option key={template.id} value={template.id}>
+                      {template.name} · revision {template.revision}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Price catalog revision
+                <select
+                  value={catalogRevisionId}
+                  onChange={(event) => selectCatalog(event.target.value)}
+                >
+                  <option value="">
+                    {new Set(catalogs.map(({ id }) => id)).size === 1
+                      ? 'Latest approved revision'
+                      : 'Choose a catalog (optional)'}
+                  </option>
+                  {catalogs.map((catalog) => (
+                    <option key={catalog.revisionId} value={catalog.revisionId}>
+                      {catalog.name} · revision {catalog.revisionNumber}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p>Pricing date · {options.data.pricingAsOf}</p>
+            </>
+          )}
           <button type="submit" disabled={create.isPending}>
-            {create.isPending ? 'Creating draft…' : 'Create blank draft'}
+            {create.isPending
+              ? 'Creating draft…'
+              : templateRevisionId
+                ? 'Create from approved template'
+                : 'Create blank draft'}
           </button>
         </form>
       )}
@@ -379,6 +450,7 @@ function EstimateDetail({
         {status} · Revision {draft.revisionNumber} · {draft.currency} · {draft.quantityPrecision}{' '}
         quantity decimal places
       </p>
+      {draft.pricingSnapshot && <EstimatePricingSources snapshot={draft.pricingSnapshot} />}
       {draft.approvalReason && <p>Approval reason · {draft.approvalReason}</p>}
       {draft.revisionReason && <p>Revision reason · {draft.revisionReason}</p>}
       {draft.lines.length > 0 && (
@@ -527,6 +599,45 @@ function EstimateDetail({
         </p>
       )}
     </section>
+  );
+}
+
+function EstimatePricingSources({ snapshot }: { snapshot: NonNullable<Draft['pricingSnapshot']> }) {
+  return (
+    <details>
+      <summary>Saved pricing and labor sources</summary>
+      <dl>
+        <dt>Pricing date</dt>
+        <dd>{snapshot.pricingAsOf}</dd>
+        <dt>Price catalog</dt>
+        <dd>
+          {snapshot.catalog
+            ? snapshot.catalog.name + ' · revision ' + snapshot.catalog.revisionNumber
+            : 'No catalog saved'}
+        </dd>
+        <dt>Estimate template</dt>
+        <dd>
+          {snapshot.template
+            ? snapshot.template.name + ' · revision ' + snapshot.template.revision
+            : 'Blank estimate'}
+        </dd>
+        {snapshot.template && (
+          <>
+            <dt>Template labor assumptions</dt>
+            <dd>{snapshot.template.laborAssumptions}</dd>
+          </>
+        )}
+      </dl>
+      {snapshot.defaultLaborRates.length > 0 && (
+        <ul aria-label="Saved production rates">
+          {snapshot.defaultLaborRates.map((rate) => (
+            <li key={rate.code}>
+              {rate.label} · {rate.unitsPerHour} {rate.unit} per hour · Crew size {rate.crewSize}
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
   );
 }
 

@@ -78,6 +78,7 @@ const estimateRevisions: FastifyPluginAsyncZod = async (app) => {
             revisionRequestHash: hash,
             currency: base.currency,
             quantityPrecision: base.quantityPrecision,
+            pricingSnapshot: base.pricingSnapshot,
             createdByUserId: userId,
           })
           .returning();

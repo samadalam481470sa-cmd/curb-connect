@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, isNull, max } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -9,6 +9,7 @@ import {
   EnterpriseEstimateDetail,
   EnterpriseEstimatePage,
   EnterpriseEstimateRevision,
+  ProjectEstimateCreateOptions,
 } from '@fieldline/contracts';
 import { dec, PricingDecimal } from '@fieldline/pricing';
 import {
@@ -21,7 +22,9 @@ import { requireOrg, tenantTx } from '../../http/context';
 import { beforeCursor, decodeCursor, msTrunc, pageResult } from '../../http/pagination';
 import { problem } from '../../http/problem';
 import { assertRevision, parseIfMatch, setEtag } from '../../http/revision';
+import { enqueue } from '../../jobs/outbox';
 import { audit, checkEnabled, checkProject } from './access';
+import { projectEstimateChoices, projectEstimatePricing } from './projectEstimateSources';
 
 const Project = z.object({ projectId: z.uuid() });
 const Revision = Project.extend({ revisionId: z.uuid() });
@@ -63,6 +66,7 @@ export function revisionDto({
     approvalReason: revision.approvalReason,
     sourceRevisionId: revision.sourceRevisionId,
     revisionReason: revision.revisionReason,
+    ...(revision.pricingSnapshot ? { pricingSnapshot: revision.pricingSnapshot } : {}),
   };
 }
 export function lineDto(row: typeof lines.$inferSelect) {
@@ -177,6 +181,27 @@ const estimatesApi: FastifyPluginAsyncZod = async (app) => {
     },
   );
 
+  app.get(
+    path + '/create-options',
+    {
+      config: write,
+      schema: {
+        tags: ['enterprise'],
+        params: Project,
+        response: { 200: ProjectEstimateCreateOptions },
+      },
+    },
+    async (request, reply) => {
+      const { orgId } = requireOrg(request);
+      const result = await tenantTx(request, async (tx) => {
+        await checkEnabled(tx, orgId);
+        await checkProject(tx, orgId, request.params.projectId);
+        return projectEstimateChoices(tx, orgId);
+      });
+      return reply.header('cache-control', 'private, no-store').send(result);
+    },
+  );
+
   app.post(
     path,
     {
@@ -191,7 +216,14 @@ const estimatesApi: FastifyPluginAsyncZod = async (app) => {
     async (request, reply) => {
       const { orgId, userId } = requireOrg(request);
       const scope = { orgId, ...request.params };
-      const { title, currency, quantityPrecision, clientRequestId } = request.body;
+      const {
+        title,
+        currency,
+        quantityPrecision,
+        clientRequestId,
+        templateRevisionId,
+        catalogRevisionId,
+      } = request.body;
       const saved = await tenantTx(request, async (tx) => {
         await checkEnabled(tx, orgId);
         await checkProject(tx, orgId, scope.projectId, true);
@@ -214,12 +246,21 @@ const estimatesApi: FastifyPluginAsyncZod = async (app) => {
             prior.estimate.createdByUserId !== userId ||
             prior.estimate.title !== title ||
             prior.revision.currency !== currency ||
-            prior.revision.quantityPrecision !== quantityPrecision
+            prior.revision.quantityPrecision !== quantityPrecision ||
+            (prior.revision.pricingSnapshot?.template?.id ?? null) !==
+              (templateRevisionId ?? null) ||
+            (prior.revision.pricingSnapshot?.requestedCatalogRevisionId ?? null) !==
+              (catalogRevisionId ?? null)
           ) {
             throw problem('conflict', 'This request already created a different estimate draft.');
           }
           return { created: false, entry: revisionDto({ title, revision: prior.revision }) };
         }
+        const pricingSnapshot = await projectEstimatePricing(tx, orgId, {
+          currency,
+          templateRevisionId,
+          catalogRevisionId,
+        });
         const [estimate] = await tx
           .insert(estimates)
           .values({ ...scope, title, createdByUserId: userId, clientRequestId })
@@ -233,10 +274,29 @@ const estimatesApi: FastifyPluginAsyncZod = async (app) => {
             revisionNumber: 1,
             currency,
             quantityPrecision,
+            pricingSnapshot,
             createdByUserId: userId,
           })
           .returning();
         if (!revision) throw new Error('Estimate revision creation failed.');
+        if (pricingSnapshot.template?.lines.length) {
+          await tx.insert(lines).values(
+            pricingSnapshot.template.lines.map((line, index) => ({
+              ...scope,
+              estimateRevisionId: revision.id,
+              ordinal: index + 1,
+              description: line.costCode + ' · ' + line.label,
+              unit: 'ea' as const,
+              quantity: null,
+              unitPriceMinor: null,
+              createdByUserId: userId,
+              clientRequestId: randomUUID(),
+              requestHash: createHash('sha256')
+                .update(JSON.stringify([pricingSnapshot.template?.id, index, line]))
+                .digest('hex'),
+            })),
+          );
+        }
         const entry = revisionDto({ title, revision });
         await audit(
           tx,
@@ -248,6 +308,15 @@ const estimatesApi: FastifyPluginAsyncZod = async (app) => {
           null,
           entry,
         );
+        await enqueue(tx, {
+          orgId,
+          task: 'estimating.draft_created',
+          aggregateType: 'project_estimate',
+          aggregateId: estimate.id,
+          payload: { projectId: scope.projectId, estimateId: estimate.id },
+          correlationId: request.id,
+          jobKey: 'estimating.draft_created:' + estimate.id,
+        });
         return { created: true, entry };
       });
       setEtag(reply, saved.entry.revision);

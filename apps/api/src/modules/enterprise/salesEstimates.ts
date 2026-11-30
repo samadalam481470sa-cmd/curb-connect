@@ -5,14 +5,13 @@ import {
   SalesEstimateOptions,
   SalesEstimateSnapshot,
 } from '@fieldline/contracts';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Tx } from '../../db/runtime';
 import { salesEstimateDrafts as drafts } from '../../db/schema/enterpriseSalesEstimates';
 import { enterpriseSalesLeads as leads } from '../../db/schema/enterpriseSalesLeads';
 import { landCommunities as communities, landLots as lots } from '../../db/schema/landManagement';
-import { productionRates } from '../../db/schema/pricebooks';
 import { requireOrg, tenantTx } from '../../http/context';
 import { problem } from '../../http/problem';
 import { assertRevision, parseIfMatch, setEtag } from '../../http/revision';
@@ -22,6 +21,7 @@ import { checkEnabled } from './access';
 import {
   companyPricing,
   pickCatalogs,
+  pickLaborRates,
   pickLots,
   pickOptions,
   pickPlans,
@@ -228,24 +228,7 @@ const salesEstimates: FastifyPluginAsyncZod = async (app) => {
               .from(communities)
               .where(and(eq(communities.orgId, orgId), eq(communities.id, lead.communityId)))
           : [];
-        const laborRates = catalog
-          ? await tx
-              .select({
-                code: productionRates.code,
-                label: productionRates.label,
-                unit: productionRates.unit,
-                unitsPerHour: productionRates.unitsPerHour,
-                crewSize: productionRates.crewSize,
-              })
-              .from(productionRates)
-              .where(
-                and(
-                  eq(productionRates.orgId, orgId),
-                  eq(productionRates.priceBookRevisionId, catalog.revisionId),
-                ),
-              )
-              .orderBy(asc(productionRates.code))
-          : [];
+        const laborRates = catalog ? await pickLaborRates(tx, orgId, catalog.revisionId) : [];
         const snapshot = SalesEstimateSnapshot.parse({
           buyerName: lead.name,
           pricingAsOf: choices.pricingAsOf,

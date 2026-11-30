@@ -3184,6 +3184,144 @@ describe('Enterprise Takeoff measurement review', () => {
 });
 
 describe('Enterprise commercial estimate drafts', () => {
+  it('pins approved template and catalog labor inputs when creating a project estimate', async () => {
+    const company = await createCompany(ctx, { roles: ['estimator', 'reviewer'] });
+    const outsider = await createCompany(ctx);
+    const projectId = await project(company, 'Template estimate target');
+    await project(outsider, 'Other company template estimate');
+    const estimator = company.as('estimator');
+    const reviewer = company.as('reviewer');
+    const root = projectRoute + '/' + projectId + '/estimates';
+    const options = () => call(ctx, 'GET', root + '/create-options', { as: estimator });
+    const post = (path: string, body: object, as = estimator, revision?: number) =>
+      call(ctx, 'POST', path, {
+        as,
+        body,
+        ...(revision === undefined ? {} : { headers: { 'if-match': '"' + revision + '"' } }),
+      });
+    const empty = await options();
+    expect(empty.statusCode, empty.body).toBe(200);
+    expect(empty.json()).toMatchObject({ approvedTemplates: [], catalogs: [] });
+    expect((await call(ctx, 'GET', root + '/create-options', { as: reviewer })).statusCode).toBe(403);
+    expect((await call(ctx, 'GET', root + '/create-options', { as: outsider.owner })).statusCode).toBe(404);
+    const input = {
+      title: 'Approved framing scope',
+      currency: 'USD',
+      clientRequestId: randomUUID(),
+    };
+    expect((await post(root, { ...input, templateRevisionId: randomUUID() })).statusCode).toBe(404);
+    const source = await post('/v1/estimate-templates', {
+      name: 'Framing takeoff scope',
+      budgetLines: [{ costCode: '06', label: 'Framing', budgetMinor: 180_000 }],
+    }, company.owner);
+    expect(source.statusCode, source.body).toBe(201);
+    const approvalPath = '/v1/enterprise/sales/estimate-templates/approval';
+    const approve = (revision: number, assumptions: string) => post(approvalPath, {
+      sourceTemplateId: source.json().id,
+      laborAssumptions: assumptions,
+      reason: 'Approved for this design.',
+      clientRequestId: randomUUID(),
+    }, company.owner, revision);
+    const approved = await approve(0, 'Base framing crew is two people.');
+    expect(approved.statusCode, approved.body).toBe(201);
+    const templateRevisionId = approved.json().id;
+    const [book] = await ctx.owner.client`
+      insert into public.price_books (org_id, name, product_line, currency)
+      values (${company.orgId}, 'Building rates', 'commercial', 'USD') returning id
+    `;
+    if (!book) throw new Error('Missing fixture catalog.');
+    async function approveCatalog(number: number, rate: string) {
+      const [revision] = await ctx.owner.client`
+        insert into public.price_book_revisions (org_id, price_book_id, revision_number, effective_from)
+        values (${company.orgId}, ${book!.id}, ${number}, '2025-01-01') returning id
+      `;
+      if (!revision) throw new Error('Missing fixture catalog revision.');
+      await ctx.owner.client`
+        insert into public.production_rates (org_id, price_book_revision_id, code, label, unit, units_per_hour, crew_size)
+        values (${company.orgId}, ${revision.id}, 'FR-06', 'Framing crew', 'sq_ft', ${rate}, 2)
+      `;
+      await ctx.owner.client`
+        update public.price_book_revisions
+        set status = 'approved', approved_at = now(), approved_by_user_id = ${company.owner.userId}
+        where id = ${revision.id}
+      `;
+      return revision.id;
+    }
+    const catalogId = await approveCatalog(1, '12.5');
+    const choices = await options();
+    expect(choices.statusCode, choices.body).toBe(200);
+    expect(choices.json()).toMatchObject({
+      currency: 'USD',
+      approvedTemplates: [{ id: templateRevisionId, revision: 1 }],
+      catalogs: [{ revisionId: catalogId, revisionNumber: 1 }],
+    });
+    expect((await post(root, { ...input, currency: 'CAD', catalogRevisionId: catalogId })).statusCode).toBe(404);
+    const body = { ...input, templateRevisionId, catalogRevisionId: catalogId };
+    const drafts = await Promise.all([post(root, body), post(root, body)]);
+    expect(drafts.map(({ statusCode }) => statusCode).sort(), drafts.map(({ body }) => body).join('\n'))
+      .toEqual([200, 201]);
+    expect(drafts[0]!.json()).toEqual(drafts[1]!.json());
+    const saved = drafts[0]!.json();
+    expect(saved.pricingSnapshot).toMatchObject({
+      pricingAsOf: choices.json().pricingAsOf,
+      catalog: { name: 'Building rates', revisionId: catalogId, revisionNumber: 1 },
+      template: { id: templateRevisionId, laborAssumptions: 'Base framing crew is two people.' },
+      defaultLaborRates: [{ code: 'FR-06', unitsPerHour: expect.stringMatching(/^12\.50*$/), crewSize: 2 }],
+    });
+    const newerCatalog = await approveCatalog(2, '30');
+    const edited = await call(ctx, 'PATCH', '/v1/estimate-templates/' + source.json().id, {
+      as: company.owner,
+      body: { budgetLines: [{ costCode: '06', label: 'Changed framing', budgetMinor: 480_000 }] },
+    });
+    expect(edited.statusCode, edited.body).toBe(200);
+    const newerTemplate = await approve(1, 'Future framing crew is three people.');
+    expect(newerTemplate.statusCode, newerTemplate.body).toBe(201);
+    const response = await call(ctx, 'GET', root + '/' + saved.id, { as: estimator });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({
+      pricingSnapshot: saved.pricingSnapshot,
+      lines: [{ description: '06 · Framing', quantity: null, unitPriceMinor: null }],
+    });
+    expect((await post(root, body)).json()).toEqual(saved);
+    expect((await post(root, { ...body, catalogRevisionId: newerCatalog })).statusCode).toBe(409);
+    const revised = await post(root + '/' + saved.id + '/revise', {
+      reason: 'Review the inherited scope.',
+      clientRequestId: randomUUID(),
+    }, estimator, 1);
+    expect(revised.statusCode, revised.body).toBe(201);
+    expect(revised.json()).toMatchObject({
+      pricingSnapshot: saved.pricingSnapshot,
+      lines: [{ description: '06 · Framing' }],
+    });
+    const blank = await post(root, { ...input, clientRequestId: randomUUID() });
+    expect(blank.statusCode, blank.body).toBe(201);
+    expect(blank.json().pricingSnapshot).toMatchObject({
+      template: null, catalog: { revisionId: newerCatalog },
+    });
+    const tasks = buildTaskList({
+      platformDb: ctx.platformDb.db, mail: ctx.mail, mailer: createMailerClient(null), config: ctx.config,
+    });
+    await runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      taskList: { 'estimating.draft_created': tasks['estimating.draft_created']! },
+      noHandleSignals: true,
+      logger: new Logger(() => () => {}),
+    });
+    const events = await ctx.owner.client`
+      select status, payload from public.domain_events
+      where org_id = ${company.orgId} and event_type = 'estimating.draft_created'
+        and aggregate_id = ${saved.estimateId}
+    `;
+    expect(events).toEqual([{ status: 'dispatched', payload: { projectId, estimateId: saved.estimateId } }]);
+    const [notice] = await ctx.owner.client`
+      select title, link from public.notifications
+      where org_id = ${company.orgId} and dedupe_key = ${'estimating.draft_created:' + saved.estimateId + ':in_app'}
+    `;
+    expect(notice).toMatchObject({
+      title: 'Project estimate draft saved', link: '/enterprise/projects/' + projectId + '/estimate',
+    });
+  });
+
   it('creates a scoped blank estimate, keeps decimal line quantities, and freezes the approved revision', async () => {
     const company = await createCompany(ctx, { roles: ['estimator', 'reviewer'] });
     const outsider = await createCompany(ctx);

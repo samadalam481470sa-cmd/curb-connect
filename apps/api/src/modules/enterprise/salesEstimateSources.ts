@@ -4,7 +4,7 @@ import { studioHouses } from '../../db/schema/homeBuilder';
 import { salesOptions } from '../../db/schema/homeSales';
 import { landLots } from '../../db/schema/landManagement';
 import { organizations } from '../../db/schema/orgs';
-import { priceBookRevisions, priceBooks } from '../../db/schema/pricebooks';
+import { priceBookRevisions, priceBooks, productionRates } from '../../db/schema/pricebooks';
 import { problem } from '../../http/problem';
 
 export async function companyPricing(tx: Tx, orgId: string) {
@@ -101,4 +101,23 @@ export function pickCatalogs(tx: Tx, orgId: string, effectiveOn: string) {
       ),
     )
     .orderBy(asc(priceBooks.name), desc(priceBookRevisions.revisionNumber));
+}
+
+export function pickLaborRates(tx: Tx, orgId: string, priceBookRevisionId: string) {
+  return tx
+    .select({
+      code: productionRates.code,
+      label: productionRates.label,
+      unit: productionRates.unit,
+      unitsPerHour: productionRates.unitsPerHour,
+      crewSize: productionRates.crewSize,
+    })
+    .from(productionRates)
+    .where(
+      and(
+        eq(productionRates.orgId, orgId),
+        eq(productionRates.priceBookRevisionId, priceBookRevisionId),
+      ),
+    )
+    .orderBy(asc(productionRates.code));
 }

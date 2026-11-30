@@ -15,6 +15,7 @@ import type {
   EnterpriseEstimateStatus,
   EnterpriseEstimateUnit,
   EnterpriseTakeoffTransferResult,
+  ProjectEstimatePricingSnapshot,
 } from '@fieldline/contracts';
 import type { z } from 'zod';
 
@@ -57,6 +58,7 @@ export const enterpriseEstimateRevisions = suite.table('project_estimate_revisio
   revisionReason: text('revision_reason'),
   revisionRequestId: uuid('revision_request_id'),
   revisionRequestHash: varchar('revision_request_hash', { length: 64 }),
+  pricingSnapshot: jsonb('pricing_snapshot').$type<z.infer<typeof ProjectEstimatePricingSnapshot>>(),
 });
 
 export const enterpriseEstimateLines = suite.table('project_estimate_lines', {

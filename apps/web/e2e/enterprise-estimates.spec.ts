@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { pdfFromPages } from '../../api/test/fixtures/plan-pdf';
+import { chooseDevIdentity } from './dev-identity';
+
+test.use({ serviceWorkers: 'block' });
 
 test('creates a blank commercial estimate and preserves approved quantities on the project route', async ({
   page,
@@ -15,25 +18,31 @@ test('creates a blank commercial estimate and preserves approved quantities on t
   const headers = { origin };
   await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise%2Festimating');
   await page.waitForURL('**/enterprise/estimating');
+  await expect(page.getByRole('navigation', { name: 'Enterprise Suite modules' })).toBeVisible();
   const status = await page.request.get('/v1/enterprise/status');
   expect(status.status()).toBe(200);
   const wasEnabled = (await status.json()).enabled === true;
   if (!wasEnabled) {
-    const enabled = await page.request.put('/v1/enterprise/status', {
-      headers,
-      data: { enabled: true },
-    });
-    expect(enabled.status()).toBe(200);
+    await page.getByRole('button', { name: 'Enable isolated Enterprise Suite' }).click();
   }
+  await expect(page.getByRole('button', { name: 'Disable access', exact: true })).toBeVisible();
   try {
-    const projectResponse = await page.request.post('/v1/enterprise/projects', {
-      headers,
-      data: { name: 'Estimate browser fixture ' + randomUUID(), originalContractMinor: 250_000 },
-    });
+    await page
+      .getByRole('textbox', { name: 'New commercial project name' })
+      .fill('Estimate browser fixture ' + randomUUID());
+    await page.getByRole('textbox', { name: 'Original contract amount in dollars' }).fill('2500');
+    const [projectResponse] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === '/v1/enterprise/projects' &&
+          response.request().method() === 'POST',
+      ),
+      page.getByRole('button', { name: 'Add project', exact: true }).click(),
+    ]);
     expect(projectResponse.status(), await projectResponse.text()).toBe(201);
     const project = await projectResponse.json();
-    await page.reload();
-    await page.getByRole('combobox', { name: /^Commercial project/ }).selectOption(project.id);
+    const picker = page.getByRole('combobox', { name: 'Commercial project', exact: true });
+    await expect(picker).toHaveValue(project.id);
     await page.getByRole('link', { name: 'Open project estimate workspace' }).click();
     await expect(page).toHaveURL(new RegExp('/enterprise/projects/' + project.id + '/estimate$'));
     const workspace = page.getByRole('region', { name: 'Commercial estimates' });
@@ -137,16 +146,14 @@ test('imports a current approved takeoff from the estimate and applies each mapp
   const headers = { origin: new URL(baseURL ?? 'http://localhost:3000').origin };
   await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise%2Festimating');
   await page.waitForURL('**/enterprise/estimating');
+  await expect(page.getByRole('navigation', { name: 'Enterprise Suite modules' })).toBeVisible();
   const status = await page.request.get('/v1/enterprise/status');
   expect(status.status()).toBe(200);
   const wasEnabled = (await status.json()).enabled === true;
   if (!wasEnabled) {
-    const activated = await page.request.put('/v1/enterprise/status', {
-      headers,
-      data: { enabled: true },
-    });
-    expect(activated.status()).toBe(200);
+    await page.getByRole('button', { name: 'Enable isolated Enterprise Suite' }).click();
   }
+  await expect(page.getByRole('button', { name: 'Disable access', exact: true })).toBeVisible();
   async function create(path: string, data: object, revision?: number) {
     const response = await page.request.post(path, {
       headers: revision === undefined ? headers : { ...headers, 'if-match': '"' + revision + '"' },
@@ -288,5 +295,91 @@ test('imports a current approved takeoff from the estimate and applies each mapp
   } finally {
     if (!wasEnabled)
       await page.request.put('/v1/enterprise/status', { headers, data: { enabled: false } });
+  }
+});
+
+test('opens the saved estimate template and labor assumptions after a newer approval', async ({
+  page,
+  baseURL,
+}) => {
+  test.skip(process.env.E2E_ENTERPRISE_DEV !== '1', 'Requires the seeded development company.');
+  test.setTimeout(80_000);
+  const origin = new URL(baseURL ?? 'http://localhost:3000').origin;
+  await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise%2Festimating');
+  if (process.env.FIELDPRO_E2E_EVIDENCE_ACTORS === '1') {
+    await chooseDevIdentity(page, 'demo-roof-owner');
+  }
+  await page.waitForURL('**/enterprise/estimating');
+  await expect(page.getByRole('navigation', { name: 'Enterprise Suite modules' })).toBeVisible();
+  async function api(
+    method: string,
+    path: string,
+    expected: number,
+    data?: object,
+    revision?: number,
+  ) {
+    const response = await page.request.fetch('/v1' + path, {
+      method,
+      data,
+      headers: { origin, ...(revision === undefined ? {} : { 'if-match': '"' + revision + '"' }) },
+    });
+    expect(response.status(), await response.text()).toBe(expected);
+    return response.json();
+  }
+
+  const status = await api('GET', '/enterprise/status', 200);
+  if (!status.enabled) {
+    await page.getByRole('button', { name: 'Enable isolated Enterprise Suite' }).click();
+  }
+  await expect(page.getByRole('button', { name: 'Disable access', exact: true })).toBeVisible();
+  try {
+    const token = randomUUID().slice(0, 8);
+    const project = await api('POST', '/enterprise/projects', 201, {
+      name: 'Template scope ' + token,
+      originalContractMinor: 200_000,
+    });
+    const template = await api('POST', '/estimate-templates', 201, {
+      name: 'Framing template ' + token,
+      budgetLines: [{ costCode: '06', label: 'Original framing scope', budgetMinor: 220_000 }],
+    });
+    const approve = (revision: number, laborAssumptions: string) =>
+      api(
+        'POST',
+        '/enterprise/sales/estimate-templates/approval',
+        201,
+        {
+          sourceTemplateId: template.id,
+          laborAssumptions,
+          reason: 'Checked this framing scope.',
+          clientRequestId: randomUUID(),
+        },
+        revision,
+      );
+    const initial = await approve(0, 'Two-person framing crew.');
+    const route = '/enterprise/projects/' + project.id + '/estimate';
+    await page.goto(route);
+    const workspace = page.getByRole('region', { name: 'Commercial estimates' });
+    const form = workspace.getByRole('form', { name: 'Create estimate draft' });
+    await form.getByLabel('Estimate title').fill('Framing draft');
+    await form.getByLabel('Estimate template').selectOption(initial.id);
+    await form.getByRole('button', { name: 'Create from approved template' }).click();
+    const detail = workspace.getByRole('region', { name: 'Estimate detail' });
+    await expect(detail.getByRole('heading', { name: 'Framing draft' })).toBeVisible();
+    await expect(
+      detail.getByRole('row', { name: /Original framing scope.*Awaiting quantity.*Unpriced/ }),
+    ).toBeVisible();
+    await api('PATCH', '/estimate-templates/' + template.id, 200, {
+      budgetLines: [{ costCode: '06', label: 'Later framing scope', budgetMinor: 440_000 }],
+    });
+    await approve(1, 'Three-person framing crew.');
+    await page.reload();
+    await detail.getByText('Saved pricing and labor sources', { exact: true }).click();
+    await expect(detail.getByText(template.name + ' · revision 1', { exact: true })).toBeVisible();
+    await expect(detail.getByText('Two-person framing crew.', { exact: true })).toBeVisible();
+    await expect(
+      detail.getByRole('row', { name: /Original framing scope.*Awaiting quantity.*Unpriced/ }),
+    ).toBeVisible();
+  } finally {
+    if (!status.enabled) await api('PUT', '/enterprise/status', 200, { enabled: false });
   }
 });

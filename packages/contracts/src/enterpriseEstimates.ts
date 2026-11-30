@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CurrencyCodeSchema, MinorUnitsSchema } from './common';
+import { SalesEstimateSnapshot, SalesEstimateTemplateControls } from './enterpriseSalesEstimate';
 
 export const EnterpriseEstimateUnit = z.enum([
   'ft',
@@ -27,11 +28,28 @@ const Revision = z.number().int().positive();
 const Reason = z.string().trim().min(3).max(1000);
 const UnitPriceMinor = MinorUnitsSchema.nonnegative();
 
+export const ProjectEstimatePricingSnapshot = SalesEstimateSnapshot.pick({
+  pricingAsOf: true,
+  catalog: true,
+  template: true,
+  defaultLaborRates: true,
+}).extend({
+  requestedCatalogRevisionId: z.uuid().nullable(),
+});
+export const ProjectEstimateCreateOptions = z.object({
+  currency: CurrencyCodeSchema,
+  pricingAsOf: z.iso.date(),
+  catalogs: z.array(SalesEstimateSnapshot.shape.catalog.unwrap()),
+  approvedTemplates: SalesEstimateTemplateControls.shape.approved,
+});
+
 export const CreateEnterpriseEstimate = z
   .object({
     title: z.string().trim().min(2).max(180),
     currency: CurrencyCodeSchema,
     quantityPrecision: EnterpriseEstimatePrecision.default(3),
+    templateRevisionId: z.uuid().optional(),
+    catalogRevisionId: z.uuid().optional(),
     clientRequestId: z.uuid(),
   })
   .strict();
@@ -87,6 +105,7 @@ export const EnterpriseEstimateRevision = z.object({
   approvalReason: Reason.nullable(),
   sourceRevisionId: z.uuid().nullable(),
   revisionReason: Reason.nullable(),
+  pricingSnapshot: ProjectEstimatePricingSnapshot.optional(),
 });
 export const EnterpriseEstimateDetail = EnterpriseEstimateRevision.extend({
   lines: z.array(EnterpriseEstimateLine),

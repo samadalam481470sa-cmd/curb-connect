@@ -77,6 +77,7 @@ import { emailConfigured, partnerAdminEmails } from '../services/networkNotify';
 import type { MailAdapter } from '../services/mail';
 import { MailerError, type MailerClient } from '../services/mailer-client';
 import { createStorage, type StorageAdapter } from '../storage';
+import { notifyProjectEstimateDraft } from '../modules/enterprise/projectEstimateNotifications';
 import { JOB_TASKS, type JobTask } from './outbox';
 import { outreachTasks } from './outreach';
 import { permitSourcesTasks } from './permitSources';
@@ -1141,6 +1142,12 @@ const HANDLERS: Record<JobTask, Handler> = {
   'sales.lead_assigned': notifySalesAssignment,
   'sales.follow_up_due': notifySalesFollowUp,
   'sales.stage_changed': notifyPipelineStage,
+  'estimating.draft_created': async (payload, deps) => {
+    const scope = z.object({ projectId: z.uuid(), estimateId: z.uuid() }).parse(payload);
+    await inOrg(deps, payload.orgId, (tx) =>
+      notifyProjectEstimateDraft(tx, { ...scope, orgId: payload.orgId, eventId: payload.eventId }),
+    );
+  },
   'sales.estimate_created': notifySalesEstimate,
   'sales.estimate_pricing_approved': notifyApprovedSalesEstimate,
   'sales.proposal_generated': notifyGeneratedSalesProposal,
