@@ -72,7 +72,7 @@ describe('assembly', () => {
     const whole = new Uint8Array([...a, ...b]);
     const result = assembleChunks([a, b], whole.length, sha256(whole));
     expect(result.ok).toBe(true);
-    if (result.ok) expect(result.bytes).toEqual(whole);
+    if (result.ok) expect(Buffer.compare(result.bytes, whole)).toBe(0);
   });
 
   it('fails when a part is missing (interrupted upload)', () => {
