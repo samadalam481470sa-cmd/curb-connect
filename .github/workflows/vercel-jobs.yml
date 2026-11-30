@@ -1,0 +1,48 @@
+# Timer for the app's background work on Vercel (Hobby plan cron jobs run only once a day).
+# Every 5 minutes: the API runs its scheduled jobs (outreach, permit search, refreshes).
+# Every 30 minutes: the hail-swath worker stores the latest NOAA hail paths.
+# No secrets: each call carries a short-lived GitHub OIDC token that the API and the swath
+# function check (repository and main branch). GitHub may start a scheduled run a few minutes
+# late; every crontab line has a backfill window, so nothing is skipped.
+name: Vercel jobs timer
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: vercel-jobs
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      API_URL: ${{ vars.VERCEL_API_URL || 'https://curb-connect-api-samadalam481470sa-cmd.vercel.app' }}
+      SWATH_URL: ${{ vars.VERCEL_SWATH_URL || 'https://curb-connect-swath-samadalam481470sa-cmd.vercel.app' }}
+    steps:
+      - name: Get a GitHub OIDC token
+        id: oidc
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const token = await core.getIDToken('curb-connect-jobs');
+            core.setSecret(token);
+            core.setOutput('token', token);
+      - name: Hail swath (every 30 minutes)
+        run: |
+          minute=$(date -u +%M)
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ $((10#$minute % 30)) -lt 10 ]; then
+            curl -fsS -X POST --max-time 300 -H "Authorization: Bearer ${{ steps.oidc.outputs.token }}" "$SWATH_URL/run" || echo "swath run failed"
+          else
+            echo "not a swath minute"
+          fi
+      - name: API scheduled jobs
+        run: |
+          curl -fsS -X POST --max-time 300 -H "Authorization: Bearer ${{ steps.oidc.outputs.token }}" "$API_URL/internal/jobs/tick"

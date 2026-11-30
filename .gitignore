@@ -40,3 +40,7 @@ apps/web/public/pdfjs/
 
 # Local credential notes (never commit)
 infra/passsssssss.txt
+
+# Vercel builds (scripts/vercel-build.mjs, apps/mailer/vercel.json)
+apps/api/public/
+apps/mailer/public/

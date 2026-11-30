@@ -1,3 +1,5 @@
 eccodes>=2.40
 shapely>=2.0
 psycopg[binary]>=3.2
+# Vercel function only (api/index.py): verifies the GitHub Actions timer token.
+PyJWT[crypto]>=2.8
