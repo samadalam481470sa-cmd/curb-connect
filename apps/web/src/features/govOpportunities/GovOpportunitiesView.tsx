@@ -13,7 +13,14 @@ import { useState } from 'react';
 import { ErrorNotice, PageHeader } from '../../components/common';
 import { RouteGate } from '../../components/RouteGate';
 import { orgKey, useApi, useSession } from '../../lib/session';
-import { formatCheckedAt, listingLabel } from './govOpportunities';
+import {
+  formatCheckedAt,
+  formatSamDueAt,
+  listingLabel,
+  samOpenLabel,
+  samSetAsideLabel,
+  samVerifiedLabel,
+} from './govOpportunities';
 
 const TRADES = {
   grading: 'Grading and site work',
@@ -81,6 +88,7 @@ function GovOpportunitiesContent() {
 
   const opps = data.data?.opportunities ?? [];
   const listings = data.data?.listings ?? [];
+  const samSolicitations = data.data?.samSolicitations ?? [];
 
   return (
     <div>
@@ -114,6 +122,39 @@ function GovOpportunitiesContent() {
             links found, {refresh.data.unknownCount} could not be checked.
           </p>
         )}
+      </section>
+
+      <section className="web-card" aria-labelledby="gov-sam-heading">
+        <h2 id="gov-sam-heading">Open federal construction jobs (SAM.gov)</h2>
+        <p className="web-muted web-small">
+          Federal construction solicitations verified on their primary SAM.gov pages. Due
+          dates and set-asides are as published there — amendments can move a due date, so
+          check the SAM.gov page before you rely on one.
+        </p>
+        {data.isPending && <p className="web-muted">Loading federal jobs…</p>}
+        {data.data && samSolicitations.length === 0 && (
+          <p className="web-muted">No verified SAM.gov jobs to show right now.</p>
+        )}
+        <ul className="web-list">
+          {samSolicitations.map((job) => (
+            <li key={job.noticeId}>
+              <strong>{job.title}</strong> — {samOpenLabel(job.open)}
+              <p className="web-muted web-small">
+                {job.solicitationNumber} · {job.agency} · {job.location}
+              </p>
+              <p className="web-small">
+                Due {formatSamDueAt(job.dueAt)} · {samSetAsideLabel(job.setAside)}
+              </p>
+              {job.note && <p className="web-small">{job.note}</p>}
+              <p className="web-muted web-small">{samVerifiedLabel(job.verifiedAt, job.source)}</p>
+              <p className="web-small">
+                <a href={job.url} target="_blank" rel="noreferrer">
+                  View on SAM.gov
+                </a>
+              </p>
+            </li>
+          ))}
+        </ul>
       </section>
 
       <section className="web-card" aria-labelledby="gov-listings-heading">

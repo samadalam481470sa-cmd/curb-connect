@@ -38,11 +38,34 @@ error and keeps the page's previous rows — it is never reported as link-free.
   Field Pro never invents page content or a contact email.
 - No scraping of pages behind a login; public .gov pages only. No email is sent.
 
+## Verified SAM.gov solicitations
+
+The finder also shows a short list of federal construction solicitations verified on
+their primary SAM.gov pages (`samSolicitations.ts`, curated in code like the seed pages —
+no database table, no migration). `GET /v1/gov-opportunities` returns them as
+`samSolicitations`, sorted by due date, each with a server-computed `open` flag. The
+`/gov-opportunities` view renders them under "Open federal construction jobs (SAM.gov)"
+with the due date, the set-aside as published (or "No set-aside listed" when SAM.gov
+publishes none), any amendment note, the verification date, and a link to the SAM.gov
+page. Past-due entries stay listed and are labeled "Closed".
+
+Rules for the list:
+
+- Only solicitations confirmed on their primary SAM.gov page (`sam.gov/opp/<id>/view`)
+  go in. Secondary summaries never substitute for the primary page.
+- Every field is copied as published. A field SAM.gov does not publish stays `null` —
+  it is never filled in or guessed.
+- SAM.gov amendments move due dates often. Re-verify an entry on its primary page
+  before relying on it; when you update an entry, set `verifiedAt` to the date you
+  re-checked it. To add an entry, append it to `VERIFIED_SAM_SOLICITATIONS` with the
+  same fields and run the unit tests (`samSolicitations.test.ts`).
+- No email delivery is promised for these jobs — the existing `emailNote` covers that.
+
 ## Endpoints
 
 - `GET /v1/gov-opportunities/status` — scan status per seed page + SAM key state.
 - `GET /v1/gov-opportunities?trade=&company=&city=` — dead-link opportunities for one trade
-  plus SAM.gov / CMBL listing presence.
+  plus SAM.gov / CMBL listing presence plus the verified SAM.gov solicitations.
 - `POST /v1/gov-opportunities/refresh` — re-run the scan now (rate-limited, 2 per 5 min).
 - `POST /v1/gov-opportunities/draft` — draft the outreach email for one opportunity (Qwen;
   honest error when AI is not connected).

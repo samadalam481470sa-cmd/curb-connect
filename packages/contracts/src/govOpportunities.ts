@@ -57,11 +57,34 @@ export const GovListingSchema = z.object({
 });
 export type GovListing = z.infer<typeof GovListingSchema>;
 
+export const GovSamSolicitationSchema = z.object({
+  noticeId: z.string(),
+  solicitationNumber: z.string(),
+  title: z.string(),
+  agency: z.string(),
+  location: z.string(),
+  /** ISO timestamp the offer is due, as published on the primary SAM.gov page. */
+  dueAt: z.string(),
+  /** Set-aside exactly as published, or null when SAM.gov lists none. Never invented. */
+  setAside: z.string().nullable(),
+  url: z.url(),
+  /** Amendment or eligibility note from the primary page, or null when there is none. */
+  note: z.string().nullable(),
+  /** ISO date the entry was verified on its primary SAM.gov page. */
+  verifiedAt: z.string(),
+  source: z.string(),
+  /** Computed server-side: true while dueAt is still in the future. */
+  open: z.boolean(),
+});
+export type GovSamSolicitation = z.infer<typeof GovSamSolicitationSchema>;
+
 export const GovOpportunitiesResponseSchema = z.object({
   trade: z.string(),
   company: z.string(),
   opportunities: z.array(GovOpportunitySchema),
   listings: z.array(GovListingSchema),
+  /** Verified SAM.gov solicitations, sorted by due date. Curated in code; see samSolicitations.ts. */
+  samSolicitations: z.array(GovSamSolicitationSchema),
   /** Newest check across the stored link rows, or null before the first scan. */
   lastCheckedAt: z.string().nullable(),
   /** Email alerts stay off until email is connected — the app tells the contractor here. */

@@ -21,6 +21,7 @@ import { problem } from '../../http/problem';
 import { TRADES } from '../permitLeads/engine';
 import { listingItems } from './listings';
 import { buildOpportunities, draftOutreach } from './opportunities';
+import { samSolicitationsFor } from './samSolicitations';
 import { scanSeedPages, type GovLinkRow, type GovLinkStore } from './scanner';
 import { SEED_PAGES } from './seeds';
 
@@ -188,6 +189,7 @@ const govOpportunitiesModule: FastifyPluginAsyncZod = async (app) => {
         company,
         opportunities: buildOpportunities(inScope, trade),
         listings,
+        samSolicitations: samSolicitationsFor(new Date()),
         lastCheckedAt,
         emailNote: app.config.mailer === null ? EMAIL_NOTE_UNCONNECTED : EMAIL_NOTE_CONNECTED,
         aiConfigured: homeAi !== null || openModel !== null,

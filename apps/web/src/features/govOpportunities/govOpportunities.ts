@@ -22,3 +22,35 @@ export function formatCheckedAt(value: string | null): string {
     minute: '2-digit',
   })}`;
 }
+
+/** Due date for a verified SAM.gov solicitation, in the reader's local time. */
+export function formatSamDueAt(dueAt: string): string {
+  return new Date(dueAt).toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+/** Set-aside label. Null means SAM.gov listed none — say so, never invent one. */
+export function samSetAsideLabel(setAside: string | null): string {
+  return setAside ?? 'No set-aside listed';
+}
+
+/** Open/closed label from the server-computed `open` flag. */
+export function samOpenLabel(open: boolean): string {
+  return open ? 'Open' : 'Closed';
+}
+
+/** "Verified on SAM.gov on Nov 29, 2026" — verifiedAt is an ISO date (YYYY-MM-DD). */
+export function samVerifiedLabel(verifiedAt: string, source: string): string {
+  const date = new Date(`${verifiedAt}T12:00:00.000Z`).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+  return `Verified on ${source} on ${date}`;
+}
