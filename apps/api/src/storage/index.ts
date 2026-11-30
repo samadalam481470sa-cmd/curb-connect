@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AppConfig } from '../config';
 import type { StorageAdapter } from './adapter';
+import { BlobEncryptedStorage } from './blob';
 import { LocalEncryptedStorage } from './local';
 import { S3Storage } from './s3';
 
@@ -48,6 +49,14 @@ export function createStorage(config: AppConfig): StorageAdapter {
     key = randomBytes(32);
   } else {
     throw new Error('STORAGE_ENCRYPTION_KEY is required for STORAGE_DRIVER=local outside tests.');
+  }
+  // On Vercel there is no lasting disk: keep the same encrypted files in the private Blob store.
+  if (process.env.BLOB_READ_WRITE_TOKEN && config.env !== 'test') {
+    return new BlobEncryptedStorage({
+      key,
+      signingSecret: storageSigningSecret(config),
+      publicOrigin: config.apiOrigin,
+    });
   }
   const root = isAbsolute(config.storage.localDir)
     ? config.storage.localDir

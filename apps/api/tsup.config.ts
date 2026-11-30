@@ -7,6 +7,8 @@ export default defineConfig({
   entry: {
     main: 'src/main.ts',
     worker: 'src/worker.ts',
+    // Vercel function entry (api/index.mjs re-exports it).
+    vercel: 'src/vercel.ts',
     migrate: 'src/db/migrate.ts',
     seed: 'src/db/seed.ts',
     // AutoCAD DWG conversion runs in its own thread (services/plan-dwg.ts loads ./dwg-worker.js).
