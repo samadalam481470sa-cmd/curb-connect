@@ -207,6 +207,28 @@ import {
   ScheduleSopRuleSchema,
   SopRuleListSchema,
   UpdateSopRuleRequestSchema,
+  ApplyChangeOrderResultSchema,
+  ApproveBudgetVersionRequestSchema,
+  BudgetApprovalResultSchema,
+  BudgetExportSchema,
+  BudgetLedgerDetailSchema,
+  BudgetLedgerListSchema,
+  BudgetLedgerSchema,
+  BudgetLineSchema,
+  CreateBudgetLedgerRequestSchema,
+  CreateBudgetLineRequestSchema,
+  CreateLedgerChangeOrderRequestSchema,
+  CreateLineFromMeasurementRequestSchema,
+  LedgerChangeOrderListSchema,
+  LedgerChangeOrderSchema,
+  LedgerEstimateOptionListSchema,
+  LedgerMeasurementOptionListSchema,
+  LedgerTrailSchema,
+  LedgerViewSchema,
+  PlanChangesResultSchema,
+  RecomputeBudgetRequestSchema,
+  RecomputeBudgetResultSchema,
+  UpdateBudgetLineRequestSchema,
   CreateAdCampaignDraftSchema,
   GovOpportunitiesResponseSchema,
   GovRefreshResponseSchema,
@@ -398,6 +420,28 @@ export const API_PATHS = {
   scheduleQualityReport: (jobId: string) =>
     `/v1/pm/jobs/${encodeURIComponent(jobId)}/schedule/quality-report`,
   sopRules: '/v1/pm/schedule/sop-rules',
+  budgetLedgers: '/v1/ledger/ledgers',
+  budgetLedger: (id: string) => `/v1/ledger/ledgers/${encodeURIComponent(id)}`,
+  budgetLedgerView: (id: string) => `/v1/ledger/ledgers/${encodeURIComponent(id)}/view`,
+  budgetLedgerLines: (id: string) => `/v1/ledger/ledgers/${encodeURIComponent(id)}/lines`,
+  budgetLedgerLineFromMeasurement: (id: string) =>
+    `/v1/ledger/ledgers/${encodeURIComponent(id)}/lines/from-measurement`,
+  budgetLine: (id: string) => `/v1/ledger/lines/${encodeURIComponent(id)}`,
+  budgetLedgerSubmit: (id: string) => `/v1/ledger/ledgers/${encodeURIComponent(id)}/submit`,
+  budgetLedgerWithdraw: (id: string) => `/v1/ledger/ledgers/${encodeURIComponent(id)}/withdraw`,
+  budgetLedgerApprove: (id: string) => `/v1/ledger/ledgers/${encodeURIComponent(id)}/approve`,
+  budgetLedgerChangeOrders: (id: string) =>
+    `/v1/ledger/ledgers/${encodeURIComponent(id)}/change-orders`,
+  budgetLedgerApplyChangeOrder: (id: string, coId: string) =>
+    `/v1/ledger/ledgers/${encodeURIComponent(id)}/change-orders/${encodeURIComponent(coId)}/apply`,
+  budgetLedgerPlanChanges: (id: string) =>
+    `/v1/ledger/ledgers/${encodeURIComponent(id)}/plan-changes`,
+  budgetLedgerRecompute: (id: string) => `/v1/ledger/ledgers/${encodeURIComponent(id)}/recompute`,
+  budgetLedgerExport: (id: string, versionId: string) =>
+    `/v1/ledger/ledgers/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/export`,
+  budgetLedgerTrail: (id: string) => `/v1/ledger/ledgers/${encodeURIComponent(id)}/trail`,
+  budgetLedgerEstimates: (jobId: string) => `/v1/ledger/jobs/${encodeURIComponent(jobId)}/estimates`,
+  budgetLedgerMeasurements: (id: string) => `/v1/ledger/ledgers/${encodeURIComponent(id)}/measurements`,
   sopRule: (id: string) => `/v1/pm/schedule/sop-rules/${encodeURIComponent(id)}`,
   mediaUploads: '/v1/media/uploads',
 
@@ -1228,6 +1272,96 @@ export function createEndpoints(api: ApiClient) {
     drywallUpdateDelivery: (id: string, input: unknown, signal?: AbortSignal) =>
       api.patch(API_PATHS.drywallDelivery(id), UpdateDrywallDeliveryRequestSchema.parse(input), {
         schema: DrywallDeliverySchema,
+        signal,
+      }),
+
+    budgetLedgers: (jobId?: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.budgetLedgers, {
+        schema: BudgetLedgerListSchema,
+        signal,
+        ...(jobId ? { query: { jobId } } : {}),
+      }),
+    budgetLedgerCreate: (input: unknown, signal?: AbortSignal) =>
+      api.post(API_PATHS.budgetLedgers, CreateBudgetLedgerRequestSchema.parse(input), {
+        schema: BudgetLedgerSchema,
+        signal,
+      }),
+    budgetLedger: (id: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.budgetLedger(id), { schema: BudgetLedgerDetailSchema, signal }),
+    budgetLedgerView: (id: string, versionId?: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.budgetLedgerView(id), {
+        schema: LedgerViewSchema,
+        signal,
+        ...(versionId ? { query: { versionId } } : {}),
+      }),
+    budgetLedgerAddLine: (id: string, input: unknown, signal?: AbortSignal) =>
+      api.post(API_PATHS.budgetLedgerLines(id), CreateBudgetLineRequestSchema.parse(input), {
+        schema: BudgetLineSchema,
+        signal,
+      }),
+    budgetLedgerAddLineFromMeasurement: (id: string, input: unknown, signal?: AbortSignal) =>
+      api.post(
+        API_PATHS.budgetLedgerLineFromMeasurement(id),
+        CreateLineFromMeasurementRequestSchema.parse(input),
+        { schema: BudgetLineSchema, signal },
+      ),
+    budgetLineUpdate: (id: string, revision: number, input: unknown, signal?: AbortSignal) =>
+      api.patch(API_PATHS.budgetLine(id), UpdateBudgetLineRequestSchema.parse(input), {
+        schema: BudgetLineSchema,
+        signal,
+        ifMatch: revision,
+      }),
+    budgetLedgerSubmit: (id: string, signal?: AbortSignal) =>
+      api.post(API_PATHS.budgetLedgerSubmit(id), {}, { schema: BudgetLedgerDetailSchema, signal }),
+    budgetLedgerWithdraw: (id: string, signal?: AbortSignal) =>
+      api.post(API_PATHS.budgetLedgerWithdraw(id), {}, {
+        schema: BudgetLedgerDetailSchema,
+        signal,
+      }),
+    budgetLedgerApprove: (id: string, input: unknown, signal?: AbortSignal) =>
+      api.post(API_PATHS.budgetLedgerApprove(id), ApproveBudgetVersionRequestSchema.parse(input), {
+        schema: BudgetApprovalResultSchema,
+        signal,
+      }),
+    budgetLedgerChangeOrders: (id: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.budgetLedgerChangeOrders(id), {
+        schema: LedgerChangeOrderListSchema,
+        signal,
+      }),
+    budgetLedgerCreateChangeOrder: (id: string, input: unknown, signal?: AbortSignal) =>
+      api.post(
+        API_PATHS.budgetLedgerChangeOrders(id),
+        CreateLedgerChangeOrderRequestSchema.parse(input),
+        { schema: LedgerChangeOrderSchema, signal },
+      ),
+    budgetLedgerApplyChangeOrder: (id: string, coId: string, signal?: AbortSignal) =>
+      api.post(API_PATHS.budgetLedgerApplyChangeOrder(id, coId), {}, {
+        schema: ApplyChangeOrderResultSchema,
+        signal,
+      }),
+    budgetLedgerPlanChanges: (id: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.budgetLedgerPlanChanges(id), { schema: PlanChangesResultSchema, signal }),
+    budgetLedgerRecompute: (id: string, input: unknown, signal?: AbortSignal) =>
+      api.post(API_PATHS.budgetLedgerRecompute(id), RecomputeBudgetRequestSchema.parse(input), {
+        schema: RecomputeBudgetResultSchema,
+        signal,
+      }),
+    budgetLedgerExport: (id: string, versionId: string, format: 'csv' | 'pdf', signal?: AbortSignal) =>
+      api.get(API_PATHS.budgetLedgerExport(id, versionId), {
+        schema: BudgetExportSchema,
+        signal,
+        query: { format },
+      }),
+    budgetLedgerTrail: (id: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.budgetLedgerTrail(id), { schema: LedgerTrailSchema, signal }),
+    budgetLedgerEstimates: (jobId: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.budgetLedgerEstimates(jobId), {
+        schema: LedgerEstimateOptionListSchema,
+        signal,
+      }),
+    budgetLedgerMeasurements: (id: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.budgetLedgerMeasurements(id), {
+        schema: LedgerMeasurementOptionListSchema,
         signal,
       }),
 

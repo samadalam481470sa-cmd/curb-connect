@@ -77,6 +77,7 @@ import adsModule from './ads';
 import steelFramingModule from './steelFraming';
 import vendorPaymentsModule from './vendorPayments';
 import drywallModule from './drywall';
+import productLedgerModule from './productLedger';
 import reportsModule from './reports';
 import templatesModule from './templates';
 import integrationsModule from './integrations';
@@ -495,5 +496,11 @@ export const apiModules: readonly ApiModule[] = [
     summary:
       'Drywall materials: material estimator (board, joint compound, framing) from stored House Studio rooms and/or active plan-takeoff measurements using entered assumptions only — blank inputs stay missing and are named, no default coverage rates; inventory by job site (ordered from stored PO lines matched by keyword + unit, on-site from entered receipts, still-needed null when incomplete, unmatched PO lines listed); planned deliveries anchored to stored schedule tasks with plain timing flags and multi-delivery support, never auto-rescheduled; completion creates exactly one draft invoice tied to the job and original PO (sending stays mailer-gated).',
     plugin: drywallModule,
+  },
+  {
+    name: 'productLedger',
+    summary:
+      'Product Ledger: per-job budget ledgers holding the budget worksheet, versioned estimates and actuals in one view (lines by division/trade with takeoff quantities linked from stored measurements; actuals from job-cost entries only; blank prices stay missing, partial totals labeled). Dual-party approval (builder + customer typed-name attestation with content hash) locks the baseline; locked lines change only through formal change orders, which create new versions while prior versions stay readable. Plan-quantity changes surface as change-order prompts, never auto-adjusted; cost recompute uses stored quantities with entered unit-cost overrides and confidence labels; every change is audit-trailed and any version exports as CSV or PDF labeled with version and approval state.',
+    plugin: productLedgerModule,
   },
 ];

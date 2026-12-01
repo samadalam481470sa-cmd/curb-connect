@@ -261,6 +261,13 @@ export const POLICY = {
   // draft invoice, so it additionally requires invoice:write at the route.
   'drywall:read': ALL,
   'drywall:write': ['owner', 'admin', 'estimator', 'crew_manager', 'finance'],
+  // Product Ledger: versioned job budgets with dual-party baseline lock.
+  // Reads follow job cost; worksheet edits follow the estimators/finance;
+  // approving (locking) a version is a finance decision. (Distinct from
+  // ledger:read above, which is the payments settlement ledger.)
+  'budget_ledger:read': ['owner', 'admin', 'estimator', 'finance', 'read_only', 'reviewer'],
+  'budget_ledger:write': ['owner', 'admin', 'estimator', 'finance'],
+  'budget_ledger:approve': ['owner', 'admin', 'finance'],
   'lien_release:read': ['owner', 'admin', 'finance', 'read_only', 'reviewer'],
   'lien_release:write': ['owner', 'admin', 'finance'],
   'sales:read': ALL,

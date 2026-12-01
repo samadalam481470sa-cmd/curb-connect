@@ -874,6 +874,19 @@ export const PRIMARY_ROUTES = [
     icon: 'shield',
     requirementIds: ['OPS-082'],
   },
+  {
+    id: 'product-ledger',
+    path: '/product-ledger',
+    label: 'Product Ledger',
+    permission: 'budget_ledger:read',
+    analyticsEvent: 'product_ledger_viewed',
+    nav: 'primary',
+    navOrder: 92,
+    section: 'finance',
+    subsection: 'reporting',
+    icon: 'chart',
+    requirementIds: ['OPS-083'],
+  },
 ] as const satisfies readonly RouteDefinition[];
 
 /** Deep-linkable detail and flow routes. `:param` segments are filled by routePath(). */

@@ -93,6 +93,7 @@ describe('navigation (PLT-011)', () => {
       'drywall',
       'team',
       'constructability',
+      'product-ledger',
       'supplierOrders',
       'settings',
       'integrations',

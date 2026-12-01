@@ -599,6 +599,37 @@ export interface ProgressBillingSnapshot {
   invoiceNumber: string | null;
 }
 
+export interface BudgetLedgerLineSnapshot {
+  costCode: string;
+  division: string | null;
+  trade: string | null;
+  label: string;
+  kind: string;
+  /** Null = not entered; never rendered as 0. */
+  quantity: number | null;
+  unit: string | null;
+  unitPriceMinor: number | null;
+  amountMinor: number | null;
+  sourceType: string;
+  confidence: string;
+}
+
+export interface BudgetLedgerSnapshot {
+  kind: 'budget_ledger';
+  meta: DocumentMeta;
+  jobNumber: string;
+  jobTitle: string;
+  ledgerLabel: string;
+  versionNumber: number;
+  versionStatus: string;
+  currency: string;
+  lines: BudgetLedgerLineSnapshot[];
+  /** Sum of priced lines; null when no line is priced. */
+  totalMinor: number | null;
+  unpricedLineCount: number;
+  approvals: { party: string; signerName: string; approvedAt: string }[];
+}
+
 export type AnySnapshot =
   | RoofReportSnapshot
   | CurbEstimateSnapshot
@@ -614,6 +645,7 @@ export type AnySnapshot =
   | ConceptSitePlanSnapshot
   | PitchDeckSnapshot
   | ProgressBillingSnapshot
-  | JobsiteMediaPackageSnapshot;
+  | JobsiteMediaPackageSnapshot
+  | BudgetLedgerSnapshot;
 
 export type TemplateKind = AnySnapshot['kind'];

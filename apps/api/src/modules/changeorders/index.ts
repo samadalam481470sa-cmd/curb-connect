@@ -21,6 +21,15 @@ const LineInput = z.object({
   quantity: z.number().positive().max(1_000_000),
   unit: z.string().trim().min(1).max(40),
   unitPriceMinor: z.number().int().min(0).max(1_000_000_000_000).nullable().optional(),
+  // Product Ledger budget-line adjustments ride on the same lines JSON:
+  // costCode ties the adjustment to a budget line; amountDeltaMinor is a
+  // relative change, setAmountMinor an absolute new amount.
+  costCode: z.string().trim().min(1).max(24).optional(),
+  division: z.string().trim().max(120).nullable().optional(),
+  trade: z.string().trim().max(80).nullable().optional(),
+  kind: z.enum(['work', 'allowance']).optional(),
+  amountDeltaMinor: z.number().int().min(-1_000_000_000_000).max(1_000_000_000_000).optional(),
+  setAmountMinor: z.number().int().min(0).max(1_000_000_000_000).optional(),
 });
 
 const coDto = (r: typeof changeOrders.$inferSelect) => ({

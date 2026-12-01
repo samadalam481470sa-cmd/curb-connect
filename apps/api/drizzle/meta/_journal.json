@@ -1037,6 +1037,13 @@
       "when": 1796601600116,
       "tag": "0147_enterprise_rfq_clarifications",
       "breakpoints": true
+    },
+    {
+      "idx": 148,
+      "version": "7",
+      "when": 1796601600117,
+      "tag": "0148_product_ledger",
+      "breakpoints": true
     }
   ]
 }
