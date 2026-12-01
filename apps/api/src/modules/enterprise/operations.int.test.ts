@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import { sha256Hex } from '@fieldline/pdf';
 import { withPlanDocument } from '../../services/plan-pdf';
 import { extractPlanGeometry } from '../../services/plan-geometry';
-import { CAD_TAKEOFF_FIXTURE, CLASSIC_CAD_TAKEOFF_FIXTURE } from '../../../test/fixtures/takeoff-cad';
+import { CAD_TAKEOFF_FIXTURE, CLASSIC_CAD_TAKEOFF_FIXTURE, CURVED_CAD_TAKEOFF_FIXTURE } from '../../../test/fixtures/takeoff-cad';
 import { pdfFromContent, pdfFromPages } from '../../../test/fixtures/plan-pdf';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -5021,14 +5021,17 @@ describe('Enterprise takeoff CAD plan sources', () => {
     expect(unsupportedResponse.statusCode, unsupportedResponse.body).toBe(201);
     const classic = Buffer.from(CLASSIC_CAD_TAKEOFF_FIXTURE);
     const truncated = Buffer.from(CLASSIC_CAD_TAKEOFF_FIXTURE.replace('SEQEND\n', 'LINE\n'));
+    const curved = Buffer.from(CURVED_CAD_TAKEOFF_FIXTURE);
     const uploadClassic = (payload: Buffer, title: string) => after(route, {
       ...input, title, filename: 'cad-legacy.dxf',
       contentBase64: payload.toString('base64'), clientRequestId: randomUUID(),
     });
     const classicResponse = await uploadClassic(classic, 'Closed classic polyline');
     const truncatedResponse = await uploadClassic(truncated, 'Classic polyline missing its terminator');
+    const curvedResponse = await uploadClassic(curved, 'Classic polyline with a curved edge');
     expect(classicResponse.statusCode, classicResponse.body).toBe(201);
     expect(truncatedResponse.statusCode, truncatedResponse.body).toBe(201);
+    expect(curvedResponse.statusCode, curvedResponse.body).toBe(201);
     const seen: string[] = [];
     const tasks = buildTaskList({
       platformDb: ctx.platformDb.db, mail: ctx.mail, mailer: createMailerClient(null),
@@ -5042,7 +5045,7 @@ describe('Enterprise takeoff CAD plan sources', () => {
       concurrency: 1, noHandleSignals: true, logger: new Logger(() => () => {}),
     });
     expect(seen).toEqual(expect.arrayContaining([sha256Hex(bytes), sha256Hex(Buffer.from(unsupported)),
-      sha256Hex(Buffer.from(malformed)), sha256Hex(classic), sha256Hex(truncated)]));
+      sha256Hex(Buffer.from(malformed)), sha256Hex(classic), sha256Hex(truncated), sha256Hex(curved)]));
     const results = (await call(ctx, 'GET', route, { as: estimator })).json().items;
     expect(results).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: queued.id, state: 'ready', documentVersionId: queued.id,
@@ -5052,13 +5055,17 @@ describe('Enterprise takeoff CAD plan sources', () => {
       expect.objectContaining({ id: classicResponse.json().id, state: 'ready',
         documentVersionId: classicResponse.json().id, cadWidthPoints: 1248, cadHeightPoints: 648, cadUnits: 'feet' }),
       expect.objectContaining({ id: truncatedResponse.json().id, state: 'rejected', errorCode: 'invalid_cad' }),
+      expect.objectContaining({ id: curvedResponse.json().id, state: 'ready',
+        documentVersionId: curvedResponse.json().id, cadWidthPoints: 1248, cadHeightPoints: 1248,
+        cadUnits: 'feet' }),
     ]));
     expect((await call(ctx, 'GET', root + '/takeoff/image-sources', { as: estimator })).json().items).toEqual([]);
     const source = (await call(ctx, 'GET', root + '/takeoff/sources', { as: estimator })).json().items;
-    expect(source).toHaveLength(2);
+    expect(source).toHaveLength(3);
     expect(source).toEqual(expect.arrayContaining([
       expect.objectContaining({ filename: 'cad-a.pdf', scanStatus: 'clean', versionId: queued.id }),
       expect.objectContaining({ filename: 'cad-legacy.pdf', scanStatus: 'clean', versionId: classicResponse.json().id }),
+      expect.objectContaining({ filename: 'cad-legacy.pdf', scanStatus: 'clean', versionId: curvedResponse.json().id }),
     ]));
     const classicPdf = await call(ctx, 'GET',
       root + '/document-versions/' + classicResponse.json().id + '/download', { as: estimator });

@@ -94,3 +94,8 @@ export const CLASSIC_CAD_TAKEOFF_FIXTURE = CAD_TAKEOFF_FIXTURE.replace(
   /0\nLWPOLYLINE\n[\s\S]+?(?=0\nLINE\n)/,
   classicEntities,
 );
+
+export const CURVED_CAD_TAKEOFF_FIXTURE = CLASSIC_CAD_TAKEOFF_FIXTURE.replace(
+  '30\n0\n0\nVERTEX\n',
+  '30\n0\n42\n1\n0\nVERTEX\n',
+);

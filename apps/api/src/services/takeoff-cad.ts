@@ -5,6 +5,7 @@ type CadStroke =
   | { kind: 'polyline'; points: CadPoint[]; closed: boolean }
   | { kind: 'arc'; center: CadPoint; radius: number; start: number; sweep: number };
 type Group = [code: number, value: string];
+type CadVertex = { point: CadPoint; bulge: number };
 const unitLabels: Record<number, string> = {
   1: 'inches',
   2: 'feet',
@@ -96,7 +97,50 @@ function ensurePlanar(groups: Group[]) {
     throw new TakeoffCadError('unsupported_cad');
 }
 
-function polyline(groups: Group[]): CadStroke {
+function readVertex(vertex: Group[]): CadVertex {
+  if ([40, 41].some((code) => numberOr(vertex, code, 0) !== 0))
+    throw new TakeoffCadError('unsupported_cad');
+  return {
+    point: [numeric(get(vertex, 10)), numeric(get(vertex, 20))],
+    bulge: numberOr(vertex, 42, 0),
+  };
+}
+
+function bulgeArc(from: CadPoint, to: CadPoint, bulge: number): CadStroke {
+  const dx = to[0] - from[0];
+  const dy = to[1] - from[1];
+  const chord = Math.hypot(dx, dy);
+  if (!chord) throw new TakeoffCadError('invalid_cad');
+  const distance = (1 - bulge * bulge) / (4 * bulge);
+  const radius = chord * (1 + bulge * bulge) / (4 * Math.abs(bulge));
+  if (!Number.isFinite(radius) || radius > pointLimit)
+    throw new TakeoffCadError('cad_too_complex');
+  const center: CadPoint = [(from[0] + to[0]) / 2 - dy * distance, (from[1] + to[1]) / 2 + dx * distance];
+  return {
+    kind: 'arc',
+    center,
+    radius,
+    start: Math.atan2(from[1] - center[1], from[0] - center[0]),
+    sweep: 4 * Math.atan(bulge),
+  };
+}
+
+function polylineStrokes(vertices: CadVertex[], closed: boolean): CadStroke[] {
+  const edges = closed ? vertices.length : vertices.length - 1;
+  if (!vertices.slice(0, edges).some(({ bulge }) => bulge !== 0))
+    return [{ kind: 'polyline', points: vertices.map(({ point }) => point), closed }];
+  const strokes: CadStroke[] = [];
+  for (let index = 0; index < edges; index += 1) {
+    const { point, bulge } = vertices[index]!;
+    const next = vertices[(index + 1) % vertices.length]!.point;
+    strokes.push(bulge ? bulgeArc(point, next, bulge) : {
+      kind: 'polyline', points: [point, next], closed: false,
+    });
+  }
+  return strokes;
+}
+
+function polyline(groups: Group[]): CadStroke[] {
   const flags = numberOr(groups, 70, 0);
   if ((flags & ~129) !== 0 || numberOr(groups, 43, 0) !== 0)
     throw new TakeoffCadError('unsupported_cad');
@@ -108,12 +152,7 @@ function polyline(groups: Group[]): CadStroke {
   if (vertices.length < 2 || vertices.length !== numberOr(groups, 90, vertices.length))
     throw new TakeoffCadError('invalid_cad');
   if (vertices.length > maxStrokes) throw new TakeoffCadError('cad_too_complex');
-  const points = vertices.map((vertex): CadPoint => {
-    if ([40, 41, 42].some((code) => numberOr(vertex, code, 0) !== 0))
-      throw new TakeoffCadError('unsupported_cad');
-    return [numeric(get(vertex, 10)), numeric(get(vertex, 20))];
-  });
-  return { kind: 'polyline', points, closed: Boolean(flags & 1) };
+  return polylineStrokes(vertices.map(readVertex), Boolean(flags & 1));
 }
 
 function stroke(kind: string, groups: Group[]): CadStroke {
@@ -130,7 +169,6 @@ function stroke(kind: string, groups: Group[]): CadStroke {
       closed: false,
     };
   }
-  if (kind === 'LWPOLYLINE') return polyline(groups);
   if (kind === 'CIRCLE' || kind === 'ARC') {
     const center: CadPoint = [numeric(get(groups, 10)), numeric(get(groups, 20))];
     const radius = numeric(get(groups, 40));
@@ -167,23 +205,25 @@ function classicPolyline(groups: Group[], header: Group[], start: number) {
   )
     throw new TakeoffCadError('unsupported_cad');
 
-  const points: CadPoint[] = [];
+  const vertices: CadVertex[] = [];
   let end = start;
   while (groups[end]?.[1] === 'VERTEX') {
     const next = entityEnd(groups, end);
     const vertex = groups.slice(end + 1, next);
     ensurePlanar(vertex);
-    if ([30, 40, 41, 42, 70].some((code) => numberOr(vertex, code, 0) !== 0))
+    if ([30, 70].some((code) => numberOr(vertex, code, 0) !== 0))
       throw new TakeoffCadError('unsupported_cad');
-    points.push([numeric(get(vertex, 10)), numeric(get(vertex, 20))]);
-    if (points.length > maxStrokes) throw new TakeoffCadError('cad_too_complex');
+    vertices.push(readVertex(vertex));
+    if (vertices.length > maxStrokes) throw new TakeoffCadError('cad_too_complex');
     end = next;
   }
-  if (points.length < 2 || groups[end]?.[1] !== 'SEQEND')
+  if (vertices.length < 2 || groups[end]?.[1] !== 'SEQEND')
     throw new TakeoffCadError('invalid_cad');
 
-  const shape: CadStroke = { kind: 'polyline', points, closed: Boolean(flags & 1) };
-  return { shape, end: entityEnd(groups, end) };
+  return {
+    shapes: polylineStrokes(vertices, Boolean(flags & 1)),
+    end: entityEnd(groups, end),
+  };
 }
 
 function drawables(groups: Group[]) {
@@ -196,10 +236,15 @@ function drawables(groups: Group[]) {
     const fields = groups.slice(index + 1, end);
     if (kind === 'POLYLINE') {
       const classic = classicPolyline(groups, fields, end);
-      strokes.push(classic.shape);
+      strokes.push(...classic.shapes);
       index = classic.end - 1;
     } else {
-      strokes.push(stroke(kind, fields));
+      if (kind === 'LWPOLYLINE') {
+        ensurePlanar(fields);
+        strokes.push(...polyline(fields));
+      } else {
+        strokes.push(stroke(kind, fields));
+      }
       index = end - 1;
     }
     if (strokes.length > maxStrokes) throw new TakeoffCadError('cad_too_complex');
@@ -250,8 +295,9 @@ export function takeoffCadPage(strokes: CadStroke[]) {
       add(polar(center, radius, start + sweep));
       for (let axis = 0; axis < 4; axis += 1) {
         const angle = (axis * Math.PI) / 2;
-        const delta = (((angle - start) % TAU) + TAU) % TAU;
-        if (delta <= sweep) add(polar(center, radius, angle));
+        const offset = (angle - start) * Math.sign(sweep);
+        const delta = ((offset % TAU) + TAU) % TAU;
+        if (delta <= Math.abs(sweep)) add(polar(center, radius, angle));
       }
     }
   }
@@ -277,8 +323,9 @@ export function takeoffCadPage(strokes: CadStroke[]) {
     const scaled = Math.max(0.00001, text(radius * scale));
     const begin = 'M ' + pair(polar(center, radius, start));
     const half = sweep / 2;
+    const direction = sweep > 0 ? '0' : '1';
     const segment = (angle: number) =>
-      ' A ' + scaled + ' ' + scaled + ' 0 0 0 ' + pair(polar(center, radius, angle));
+      ' A ' + scaled + ' ' + scaled + ' 0 0 ' + direction + ' ' + pair(polar(center, radius, angle));
     return begin + segment(start + half) + segment(start + sweep) + (sweep === TAU ? ' Z' : '');
   });
   return { width, height, paths };
