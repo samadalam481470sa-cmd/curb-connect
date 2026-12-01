@@ -244,6 +244,53 @@ test('submits the verified vendor profile through an authenticated return from t
         expect(download.headers()['cache-control']).toBe('private, no-store');
         expect((await download.body()).equals(bytes)).toBe(true);
       });
+
+    if (fixturePdf && process.env.E2E_VENDOR_QUALIFICATION === '1') {
+      await test.step('reviews current insurance and license revisions and approves the vendor', async () => {
+        const bytes = await readFile(fixturePdf);
+        for (const [value, label] of [
+          ['insurance', 'Insurance certificate'],
+          ['license', 'License'],
+        ]) {
+          await portal.getByRole('button', { name: 'Upload compliance document' }).click();
+          await portal.getByLabel('Credential type').selectOption(value);
+          await portal.getByLabel('Credential expiration').fill('2099-01-01');
+          await portal.getByLabel('Private credential file').setInputFiles({
+            name: 'Synthetic-' + value + '-' + nonce + '.pdf',
+            mimeType: 'application/pdf',
+            buffer: bytes,
+          });
+          await portal.getByRole('button', { name: 'Submit credential for review' }).click();
+          await expect(
+            portal.getByRole('status').filter({ hasText: label + ' was submitted for review.' }),
+          ).toBeVisible({ timeout: 20_000 });
+        }
+        await page.locator('summary').filter({ hasText: 'Vendor qualification review' }).click();
+        await page
+          .getByRole('combobox', { name: /^Vendor to review/ })
+          .selectOption({ label: legalName });
+        const qualification = page.getByRole('region', { name: legalName + ' qualification' });
+        await qualification.getByRole('button', { name: 'Record qualification decision' }).click();
+        await qualification.getByLabel('Risk review outcome').selectOption('acceptable');
+        await qualification
+          .getByLabel('Risk review reference')
+          .fill('Verified synthetic risk register ' + nonce);
+        await qualification
+          .getByRole('checkbox', { name: /^Insurance certificate · Revision/ })
+          .check();
+        await qualification.getByRole('checkbox', { name: /^License · Revision/ }).check();
+        await qualification
+          .getByLabel('Decision note')
+          .fill('Reviewed the current insurance and license evidence.');
+        await qualification.getByRole('button', { name: 'Save qualification decision' }).click();
+        await expect(
+          qualification.getByRole('status').filter({ hasText: 'Vendor qualification approved.' }),
+        ).toBeVisible({ timeout: 20_000 });
+        await expect(
+          qualification.getByRole('list', { name: 'Qualification decisions' }),
+        ).toContainText('Insurance certificate revision 1, License revision 1');
+      });
+    }
   } finally {
     await supplier.close();
   }

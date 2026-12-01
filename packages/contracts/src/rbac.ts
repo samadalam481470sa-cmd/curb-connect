@@ -19,6 +19,7 @@ export const POLICY = {
   'org:read': ALL,
   'org:update': MANAGERS,
   'org:settings_update': MANAGERS,
+  'vendor_compliance:review': MANAGERS,
   'org:transfer_ownership': ['owner'],
   'org:close': ['owner'],
   'billing_settings:read': ['owner', 'admin', 'finance'],

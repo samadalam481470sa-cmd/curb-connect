@@ -81,3 +81,19 @@ export async function readVendorCredential(storage: StorageAdapter, file: Vendor
     throw problem('dependency_unavailable', 'The verified credential file is unavailable.');
   return bytes;
 }
+
+export function currentVendorCredentials(tx: Tx, orgId: string, vendorId: string) {
+  return tx
+    .selectDistinctOn([credentials.documentType], { row: credentials, file: uploads })
+    .from(credentials)
+    .innerJoin(
+      uploads,
+      and(
+        eq(uploads.orgId, credentials.orgId),
+        eq(uploads.vendorId, credentials.vendorId),
+        eq(uploads.id, credentials.uploadId),
+      ),
+    )
+    .where(and(eq(credentials.orgId, orgId), eq(credentials.vendorId, vendorId)))
+    .orderBy(credentials.documentType, desc(credentials.revision));
+}

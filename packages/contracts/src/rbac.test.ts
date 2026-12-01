@@ -56,6 +56,17 @@ describe('RBAC policy matrix', () => {
     expect(can('owner', 'enterprise_budget:approve_overrun')).toBe(true);
   });
 
+  it('requires an explicit vendor compliance grant for non-manager reviewers', () => {
+    expect(can('owner', 'vendor_compliance:review')).toBe(true);
+    expect(can('crew_manager', 'vendor_compliance:review')).toBe(false);
+    expect(can('reviewer', 'vendor_compliance:review')).toBe(false);
+    expect(
+      canWithOverrides('reviewer', 'vendor_compliance:review', [
+        { action: 'vendor_compliance:review', effect: 'grant' },
+      ]),
+    ).toBe(true);
+  });
+
   it('deny overrides win, except owner-protected actions', () => {
     expect(
       canWithOverrides('admin', 'team:invite', [{ action: 'team:invite', effect: 'deny' }]),

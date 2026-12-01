@@ -19,7 +19,7 @@ import {
 } from './vendorCredentialData';
 
 const root = '/enterprise/vendors/onboarding/:vendorId/credentials';
-const config = { permission: 'org:settings_update' } as const;
+const config = { permission: 'vendor_compliance:review' } as const;
 const params = z.object({ vendorId: z.uuid() });
 const tags = ['enterprise'];
 const cache = 'private, no-store';

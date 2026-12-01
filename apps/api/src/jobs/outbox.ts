@@ -73,6 +73,7 @@ export const JOB_TASKS = {
   'vendor.onboarding_invitation_queued': { maxAttempts: 4 },
   'vendor.onboarding_profile_submitted': { maxAttempts: 4 },
   'vendor.credential_submitted': { maxAttempts: 4 },
+  'vendor.qualification_decided': { maxAttempts: 4 },
   'bid.rfq_reminder_policy_changed': { maxAttempts: 4 },
   'bid.rfq_prepared': { maxAttempts: 4 },
   'bid.rfq_deadline_extended': { maxAttempts: 4 },

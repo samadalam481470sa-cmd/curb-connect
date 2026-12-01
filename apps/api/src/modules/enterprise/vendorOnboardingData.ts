@@ -1,5 +1,5 @@
 import { createHash, createHmac } from 'node:crypto';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import type { Tx } from '../../db/runtime';
 import { users } from '../../db/schema/auth';
 import { enterpriseSettings } from '../../db/schema/enterprise';
@@ -49,7 +49,11 @@ export async function readOnboardingInvitation(
         gt(enterpriseVendorOnboardingInvites.expiresAt, new Date()),
       ),
     );
-  const [row] = lock ? await query.for('update') : await query;
+  let [row] = await query;
+  if (lock && row) {
+    await lockVendorOnboardingRecord(tx, invitationId);
+    [row] = await query.for('update');
+  }
   if (
     !row ||
     row.expiresAt <= new Date() ||
@@ -86,4 +90,10 @@ export async function claimOnboardingOwner(tx: Tx, row: OnboardingInvite, userId
     )
     .returning({ id: enterpriseVendorOnboardingInvites.id });
   if (!claimed) throw problem('not_found');
+}
+
+export function lockVendorOnboardingRecord(tx: Tx, invitationId: string) {
+  return tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${'vendor-onboarding-record:' + invitationId}, 0))`,
+  );
 }

@@ -1163,6 +1163,13 @@
       "when": 1796601600134,
       "tag": "0165_enterprise_vendor_compliance_documents",
       "breakpoints": true
+    },
+    {
+      "idx": 166,
+      "version": "7",
+      "when": 1796601600135,
+      "tag": "0166_enterprise_vendor_qualification_decisions",
+      "breakpoints": true
     }
   ]
 }
