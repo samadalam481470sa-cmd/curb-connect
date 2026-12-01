@@ -56,12 +56,21 @@ describe('split visits', () => {
     expect(blocked.statusCode).toBe(409);
     expect(JSON.stringify(blocked.json())).toContain('Rough-in');
 
+    const blockedCompletion = await call(ctx, 'PATCH', `/v1/pm/schedule/tasks/${startUp.id}`, {
+      as: company.owner,
+      headers: { 'if-match': `"${startUp.revision}"` },
+      body: { status: 'complete', progressPercent: 100 },
+    });
+    expect(blockedCompletion.statusCode).toBe(409);
+    expect(blockedCompletion.json()).toMatchObject({ detail: expect.stringContaining('Rough-in') });
+
     const done = await call(ctx, 'PATCH', `/v1/pm/schedule/tasks/${roughIn.id}`, {
       as: company.owner,
       headers: { 'if-match': `"${roughIn.revision}"` },
-      body: { status: 'complete' },
+      body: { status: 'complete', progressPercent: 100 },
     });
     expect(done.statusCode).toBe(200);
+    expect(done.json()).toMatchObject({ status: 'complete', progressPercent: 100 });
 
     const started = await call(ctx, 'PATCH', `/v1/pm/schedule/tasks/${startUp.id}`, {
       as: company.owner,

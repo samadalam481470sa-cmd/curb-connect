@@ -31,17 +31,18 @@ async function seedJobWithTasks() {
       body: { title, startsOn, endsOn },
     });
     expect(res.statusCode).toBe(201);
-    return (res.json() as { id: string }).id;
+    return res.json() as { id: string; revision: number };
   };
-  const lateId = await mkTask('Late rough-in', '2026-11-20', '2026-11-25');
-  const openId = await mkTask('Open trim', '2026-11-28', '2026-12-02');
-  const doneId = await mkTask('Done punch', '2026-11-20', '2026-11-24');
-  const done = await call(ctx, 'PATCH', `/v1/pm/schedule/tasks/${doneId}`, {
+  const late = await mkTask('Late rough-in', '2026-11-20', '2026-11-25');
+  const open = await mkTask('Open trim', '2026-11-28', '2026-12-02');
+  const completed = await mkTask('Done punch', '2026-11-20', '2026-11-24');
+  const done = await call(ctx, 'PATCH', `/v1/pm/schedule/tasks/${completed.id}`, {
     as: company.owner,
-    body: { status: 'complete' },
+    headers: { 'if-match': `"${completed.revision}"` },
+    body: { status: 'complete', progressPercent: 100 },
   });
   expect(done.statusCode).toBe(200);
-  return { company, jobId, lateId, openId, doneId };
+  return { company, jobId, lateId: late.id, openId: open.id, openRevision: open.revision, doneId: completed.id };
 }
 
 describe('field tasks feed', () => {
@@ -66,12 +67,13 @@ describe('field tasks feed', () => {
   });
 
   it('delta sync returns newly completed tasks so the offline cache can drop them', async () => {
-    const { company, openId } = await seedJobWithTasks();
+    const { company, openId, openRevision } = await seedJobWithTasks();
     const first = await call(ctx, 'GET', '/v1/pm/field-tasks', { as: company.owner });
     const watermark = (first.json() as { serverTime: string }).serverTime;
     const complete = await call(ctx, 'PATCH', `/v1/pm/schedule/tasks/${openId}`, {
       as: company.owner,
-      body: { status: 'complete' },
+      headers: { 'if-match': `"${openRevision}"` },
+      body: { status: 'complete', progressPercent: 100 },
     });
     expect(complete.statusCode).toBe(200);
     const delta = await call(

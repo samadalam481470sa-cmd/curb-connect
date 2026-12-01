@@ -548,7 +548,7 @@ const projectManagementModule: FastifyPluginAsyncZod = async (app) => {
       // on this job is marked complete (plain refusal naming the blocker).
       const refusal = sequencingRefusal(
         siblings,
-        { ...toVisitLike(current), status: normalized.status, startsOn, endsOn, trade, visitType, visitSequence },
+        { ...toVisitLike(current), startsOn, endsOn, trade, visitType, visitSequence },
         normalized.status,
         normalized.progressPercent,
       );
