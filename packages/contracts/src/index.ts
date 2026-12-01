@@ -59,6 +59,7 @@ export * from './integrations';
 export * from './ads';
 export * from './steelFraming';
 export * from './vendorPayments';
+export * from './drywall';
 export * from './assignments';
 export * from './fieldToday';
 export * from './scheduleVisits';

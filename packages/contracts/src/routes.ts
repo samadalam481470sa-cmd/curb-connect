@@ -848,6 +848,19 @@ export const PRIMARY_ROUTES = [
     icon: 'receipt',
     requirementIds: ['OPS-075'],
   },
+  {
+    id: 'drywall',
+    path: '/drywall',
+    label: 'Drywall Materials',
+    permission: 'drywall:read',
+    analyticsEvent: 'drywall_viewed',
+    nav: 'primary',
+    navOrder: 89,
+    section: 'operations',
+    subsection: 'orders-bids',
+    icon: 'layers',
+    requirementIds: ['OPS-081'],
+  },
 ] as const satisfies readonly RouteDefinition[];
 
 /** Deep-linkable detail and flow routes. `:param` segments are filled by routePath(). */

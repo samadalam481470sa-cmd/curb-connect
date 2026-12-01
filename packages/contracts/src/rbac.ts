@@ -251,6 +251,11 @@ export const POLICY = {
   'steel:read': ALL,
   'steel:write': ['owner', 'admin', 'estimator', 'crew_manager', 'finance'],
   'steel:manage': ['owner', 'admin'],
+  // Drywall materials: estimates, site inventory receipts and planned
+  // deliveries follow the estimator/crew writers; completion creates a
+  // draft invoice, so it additionally requires invoice:write at the route.
+  'drywall:read': ALL,
+  'drywall:write': ['owner', 'admin', 'estimator', 'crew_manager', 'finance'],
   'lien_release:read': ['owner', 'admin', 'finance', 'read_only', 'reviewer'],
   'lien_release:write': ['owner', 'admin', 'finance'],
   'sales:read': ALL,

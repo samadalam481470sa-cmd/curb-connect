@@ -188,6 +188,19 @@ import {
   VendorPaymentBatchListSchema,
   VendorPaymentDetailSchema,
   VendorPaymentSummaryListSchema,
+  CreateDrywallDeliveryRequestSchema,
+  CreateDrywallEstimateRequestSchema,
+  CreateDrywallReceiptRequestSchema,
+  DrywallCompleteResultSchema,
+  DrywallDeliveryListSchema,
+  DrywallDeliverySchema,
+  DrywallEstimateListSchema,
+  DrywallEstimateSchema,
+  DrywallInventorySchema,
+  DrywallReceiptSchema,
+  DrywallScheduleTaskOptionListSchema,
+  UpdateDrywallDeliveryRequestSchema,
+  UpdateDrywallEstimateRequestSchema,
   CreateAdCampaignDraftSchema,
   GovOpportunitiesResponseSchema,
   GovRefreshResponseSchema,
@@ -360,6 +373,21 @@ export const API_PATHS = {
   vendorPaymentDetail: (vendorName: string) =>
     `/v1/vendor-payments/vendor-detail?vendorName=${encodeURIComponent(vendorName)}`,
   paymentsRailStatus: '/v1/integrations/payments-rail/status',
+  drywallEstimates: '/v1/drywall/estimates',
+  drywallEstimate: (id: string) => `/v1/drywall/estimates/${encodeURIComponent(id)}`,
+  drywallEstimateApprove: (id: string) =>
+    `/v1/drywall/estimates/${encodeURIComponent(id)}/approve`,
+  drywallEstimateComplete: (id: string) =>
+    `/v1/drywall/estimates/${encodeURIComponent(id)}/complete`,
+  drywallInventory: (id: string) =>
+    `/v1/drywall/estimates/${encodeURIComponent(id)}/inventory`,
+  drywallReceipts: (id: string) =>
+    `/v1/drywall/estimates/${encodeURIComponent(id)}/receipts`,
+  drywallScheduleTasks: (id: string) =>
+    `/v1/drywall/estimates/${encodeURIComponent(id)}/schedule-tasks`,
+  drywallDeliveries: (id: string) =>
+    `/v1/drywall/estimates/${encodeURIComponent(id)}/deliveries`,
+  drywallDelivery: (id: string) => `/v1/drywall/deliveries/${encodeURIComponent(id)}`,
   mediaUploads: '/v1/media/uploads',
 
   // cross-company network (workstreams 06-09)
@@ -1138,6 +1166,59 @@ export function createEndpoints(api: ApiClient) {
       }),
     paymentsRailStatus: (signal?: AbortSignal) =>
       api.get(API_PATHS.paymentsRailStatus, { schema: PaymentsRailStatusSchema, signal }),
+
+    drywallEstimates: (jobId?: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.drywallEstimates, {
+        schema: DrywallEstimateListSchema,
+        signal,
+        ...(jobId ? { query: { jobId } } : {}),
+      }),
+    drywallCreateEstimate: (input: unknown, signal?: AbortSignal) =>
+      api.post(API_PATHS.drywallEstimates, CreateDrywallEstimateRequestSchema.parse(input), {
+        schema: DrywallEstimateSchema,
+        signal,
+      }),
+    drywallEstimate: (id: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.drywallEstimate(id), { schema: DrywallEstimateSchema, signal }),
+    drywallUpdateEstimate: (id: string, input: unknown, signal?: AbortSignal) =>
+      api.patch(API_PATHS.drywallEstimate(id), UpdateDrywallEstimateRequestSchema.parse(input), {
+        schema: DrywallEstimateSchema,
+        signal,
+      }),
+    drywallApproveEstimate: (id: string, signal?: AbortSignal) =>
+      api.post(API_PATHS.drywallEstimateApprove(id), {}, {
+        schema: DrywallEstimateSchema,
+        signal,
+      }),
+    drywallCompleteEstimate: (id: string, signal?: AbortSignal) =>
+      api.post(API_PATHS.drywallEstimateComplete(id), {}, {
+        schema: DrywallCompleteResultSchema,
+        signal,
+      }),
+    drywallInventory: (id: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.drywallInventory(id), { schema: DrywallInventorySchema, signal }),
+    drywallCreateReceipt: (id: string, input: unknown, signal?: AbortSignal) =>
+      api.post(API_PATHS.drywallReceipts(id), CreateDrywallReceiptRequestSchema.parse(input), {
+        schema: DrywallReceiptSchema,
+        signal,
+      }),
+    drywallScheduleTasks: (id: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.drywallScheduleTasks(id), {
+        schema: DrywallScheduleTaskOptionListSchema,
+        signal,
+      }),
+    drywallDeliveries: (id: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.drywallDeliveries(id), { schema: DrywallDeliveryListSchema, signal }),
+    drywallCreateDelivery: (id: string, input: unknown, signal?: AbortSignal) =>
+      api.post(API_PATHS.drywallDeliveries(id), CreateDrywallDeliveryRequestSchema.parse(input), {
+        schema: DrywallDeliverySchema,
+        signal,
+      }),
+    drywallUpdateDelivery: (id: string, input: unknown, signal?: AbortSignal) =>
+      api.patch(API_PATHS.drywallDelivery(id), UpdateDrywallDeliveryRequestSchema.parse(input), {
+        schema: DrywallDeliverySchema,
+        signal,
+      }),
 
     notificationPreferences: () =>
       api.get(API_PATHS.meNotificationPreferences, {

@@ -130,6 +130,7 @@ describe('route registry (PLT-011)', () => {
       'Ads',
       'Steel Framing',
       'Vendor Payments',
+      'Drywall Materials',
     ]);
     const paths = new Set<string>();
     for (const r of ROUTES) {

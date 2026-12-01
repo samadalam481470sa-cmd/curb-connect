@@ -76,6 +76,7 @@ import portalCaptureModule from './portalCapture';
 import adsModule from './ads';
 import steelFramingModule from './steelFraming';
 import vendorPaymentsModule from './vendorPayments';
+import drywallModule from './drywall';
 import reportsModule from './reports';
 import templatesModule from './templates';
 import integrationsModule from './integrations';
@@ -488,5 +489,11 @@ export const apiModules: readonly ApiModule[] = [
     summary:
       'Vendor payments: spreadsheet invoice intake (stateless preview with row-level exceptions, confirm stores the run and creates captured AP invoices for valid rows only, nothing auto-approved), payment batches grouping approved AP invoices into pay runs with totals from stored amounts, per-vendor statements and remittance references, batch payment recording with the three-way-match gate and job-cost booking, per-vendor paid/pending tracking with lien-waiver state, and provider payout honestly gated until a regulated provider is connected (recorded stays distinct from paid via provider).',
     plugin: vendorPaymentsModule,
+  },
+  {
+    name: 'drywall',
+    summary:
+      'Drywall materials: material estimator (board, joint compound, framing) from stored House Studio rooms and/or active plan-takeoff measurements using entered assumptions only — blank inputs stay missing and are named, no default coverage rates; inventory by job site (ordered from stored PO lines matched by keyword + unit, on-site from entered receipts, still-needed null when incomplete, unmatched PO lines listed); planned deliveries anchored to stored schedule tasks with plain timing flags and multi-delivery support, never auto-rescheduled; completion creates exactly one draft invoice tied to the job and original PO (sending stays mailer-gated).',
+    plugin: drywallModule,
   },
 ];
