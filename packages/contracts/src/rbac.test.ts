@@ -126,6 +126,7 @@ describe('route registry (PLT-011)', () => {
       'Dispatch Pilot',
       'Truck Telematics',
       'Concrete Quality',
+      'Live Operations',
       'Ads',
       'Steel Framing',
       'Vendor Payments',

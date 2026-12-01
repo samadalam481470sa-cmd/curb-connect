@@ -47,6 +47,7 @@ export * from './threeWayMatch';
 export * from './concrete';
 export * from './dispatchPilot';
 export * from './telematics';
+export * from './liveOps';
 export * from './quality';
 export * from './tradeFinder';
 export * from './requisitions';

@@ -36,6 +36,7 @@ import { requireOrg, tenantTx } from '../../http/context';
 import { problem } from '../../http/problem';
 import { auditRequest } from '../../services/audit';
 import { canTransition, invoiceAmountMinor, loadTotals, type ConcreteStatus } from './flow';
+import { registerLiveOpsRoutes } from './liveOps';
 import { registerPilotRoutes } from './pilot';
 import { registerQualityRoutes } from './quality';
 
@@ -807,6 +808,8 @@ const concreteModule: FastifyPluginAsyncZod = async (app) => {
   // Dispatch Pilot (0122): one-plant, dispatcher-approved ready-mix dispatch.
   registerPilotRoutes(app);
   registerQualityRoutes(app);
+  // Live operations (0140): read models over stored dispatch/telematics/quality data.
+  registerLiveOpsRoutes(app);
 };
 
 export default concreteModule;

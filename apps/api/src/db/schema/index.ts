@@ -69,6 +69,7 @@ export * from './gl';
 export * from './threeWayMatch';
 export * from './concrete';
 export * from './telematics';
+export * from './liveOps';
 export * from './tradeFinder';
 export * from './requisitions';
 export * from './portalCapture';
