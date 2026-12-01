@@ -57,11 +57,13 @@ export function VendorRfqResponses({
   token,
   respondingOpen,
   allowAlternates,
+  siteVisitNeeded,
 }: {
   path: string;
   token: string;
   respondingOpen: boolean;
   allowAlternates: boolean;
+  siteVisitNeeded: boolean;
 }) {
   const { api } = useApi();
   const [draft, setDraft] = useState<{ base: Quote | null; expected: number } | null>(null);
@@ -138,6 +140,7 @@ export function VendorRfqResponses({
           token={token}
           base={draft.base}
           allowAlternates={allowAlternates}
+          siteVisitNeeded={siteVisitNeeded}
           expected={draft.expected}
           latestRevision={latest?.revision ?? 0}
           onReviewLatest={(expected) => setDraft({ ...draft, expected })}
@@ -173,6 +176,9 @@ export function VendorRfqResponses({
               </li>
             ))}
           </ul>
+          {quote.siteVisitConfirmation && (
+            <p>{quote.siteVisitConfirmation === 'attended' ? 'Site visit acknowledged' : 'Approved site visit waiver'}</p>
+          )}
           {quote.inclusions.length > 0 && <p>Inclusions · {quote.inclusions.join(' · ')}</p>}
           {quote.exclusions.length > 0 && <p>Exclusions · {quote.exclusions.join(' · ')}</p>}
           {quote.alternates.length > 0 && (
@@ -211,6 +217,7 @@ function VendorQuoteForm({
   token,
   base,
   allowAlternates,
+  siteVisitNeeded,
   expected,
   latestRevision,
   onReviewLatest,
@@ -222,6 +229,7 @@ function VendorQuoteForm({
   token: string;
   base: Quote | null;
   allowAlternates: boolean;
+  siteVisitNeeded: boolean;
   expected: number;
   latestRevision: number;
   onReviewLatest: (revision: number) => void;
@@ -298,6 +306,7 @@ function VendorQuoteForm({
         currency,
         lines: rows,
         ...(alternateRows.length && { alternates: alternateRows }),
+        ...(data.has('siteVisitAttended') && { siteVisitAttended: true }),
         taxMinor: money(data.get('tax') ?? '0', currency),
         leadTimeDays: Number(data.get('leadDays')),
         validUntil: data.get('validUntil'),
@@ -472,6 +481,11 @@ function VendorQuoteForm({
         Quote valid through{' '}
         <input name="validUntil" type="date" required defaultValue={base?.validUntil} />
       </label>
+      {siteVisitNeeded && (
+        <label>
+          <input name="siteVisitAttended" type="checkbox" required /> I attended the required site visit
+        </label>
+      )}
       <label>
         Inclusions, one per line{' '}
         <textarea name="inclusions" defaultValue={base?.inclusions.join('\n')} maxLength={12000} />

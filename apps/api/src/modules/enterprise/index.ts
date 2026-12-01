@@ -48,6 +48,7 @@ import rfqDeadlines from './rfqDeadlines';
 import rfqClarifications from './rfqClarifications';
 import rfqBidResponses from './rfqBidResponses';
 import rfqDelivery from './rfqDelivery';
+import rfqSiteVisitWaivers from './rfqSiteVisitWaivers';
 import reviewedRfqs from './reviewedRfqs';
 import enterpriseDocumentModule from './documents';
 import enterpriseChangePricingModule from './changePricing';
@@ -900,6 +901,7 @@ const enterpriseModule: FastifyPluginAsyncZod = async (app) => {
   await app.register(rfqClarifications);
   await app.register(rfqBidResponses);
   await app.register(rfqDelivery);
+  await app.register(rfqSiteVisitWaivers);
   await app.register(reviewedRfqs);
   await app.register(enterpriseDocumentModule);
   await app.register(enterpriseChangePricingModule);

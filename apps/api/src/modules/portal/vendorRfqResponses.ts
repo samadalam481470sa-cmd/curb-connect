@@ -26,6 +26,7 @@ import { safeFileName } from '../../storage';
 import { getPackage } from '../enterprise/bidding';
 import { ClamdJobsitePhotoScanner } from '../enterprise/jobsitePhotoScanner';
 import type { Delivery } from '../enterprise/rfqDeliveryData';
+import { quoteSiteVisitConfirmation } from '../enterprise/rfqSiteVisitWaivers';
 import { lockRfqVendors } from '../enterprise/rfqVendors';
 import { companyPricing } from '../enterprise/salesEstimateSources';
 import { NoopScanner, type MalwareScanner } from '../media/processing';
@@ -59,6 +60,7 @@ export function rfqResponseDto(row: ResponseRow, files: RfqResponseDocument[]) {
     id,
     revision,
     receivedAt,
+    siteVisitConfirmation,
     currency,
     lines,
     alternates,
@@ -84,6 +86,7 @@ export function rfqResponseDto(row: ResponseRow, files: RfqResponseDocument[]) {
     inclusions,
     exclusions,
     receivedAt: receivedAt.toISOString(),
+    ...(siteVisitConfirmation && { siteVisitConfirmation }),
     attachments: files
       .filter((file) => file.responseId === row.id)
       .map(({ id, filename, bytes, sha256Hex }) => ({ id, filename, bytes, sha256: sha256Hex })),
@@ -210,6 +213,7 @@ const vendorRfqResponses: FastifyPluginAsyncZod = async (app) => {
         expectedRevision,
         attachments: uploaded,
         alternates = [],
+        siteVisitAttended = false,
         ...quote
       } = request.body;
       const { deliveryId } = request.params;
@@ -219,7 +223,11 @@ const vendorRfqResponses: FastifyPluginAsyncZod = async (app) => {
         .update(
           JSON.stringify([
             expectedRevision,
-            { ...quote, ...(alternates.length && { alternates }) },
+            {
+              ...quote,
+              ...(alternates.length && { alternates }),
+              ...(siteVisitAttended && { siteVisitAttended }),
+            },
             files.map(({ filename, sha256Hex }) => [filename, sha256Hex]),
           ]),
         )
@@ -250,6 +258,7 @@ const vendorRfqResponses: FastifyPluginAsyncZod = async (app) => {
           );
         if (!prior && alternates.length && !draft.allowAlternates)
           throw problem('conflict', 'The issued RFQ does not allow alternate quotes.');
+        if (!prior) await quoteSiteVisitConfirmation(tx, delivery, draft.siteVisitRequired, siteVisitAttended);
         return { delivery, prior };
       });
       if (first.prior) {
@@ -279,6 +288,9 @@ const vendorRfqResponses: FastifyPluginAsyncZod = async (app) => {
           );
         if (alternates.length && !draft.allowAlternates)
           throw problem('conflict', 'The issued RFQ does not allow alternate quotes.');
+        const siteVisitConfirmation = await quoteSiteVisitConfirmation(
+          tx, scope, draft.siteVisitRequired, siteVisitAttended,
+        );
         const [current] = await tx
           .select({ revision: responses.revision })
           .from(responses)
@@ -295,6 +307,7 @@ const vendorRfqResponses: FastifyPluginAsyncZod = async (app) => {
             ...scope,
             ...quote,
             alternates,
+            siteVisitConfirmation,
             ...amounts,
             deliveryId: delivery.id,
             clientRequestId,

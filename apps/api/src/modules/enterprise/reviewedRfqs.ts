@@ -219,7 +219,7 @@ const reviewedRfqs: FastifyPluginAsyncZod = async (app) => {
     async (request, reply) => {
       const { orgId, userId } = requireOrg(request);
       const scope = { orgId, ...request.params };
-      const { allowAlternates = false, ...input } = request.body;
+      const { allowAlternates = false, siteVisitRequired = false, ...input } = request.body;
       const dueAt = new Date(input.dueAt);
       const requestHash = hash({
         ...input,
@@ -227,6 +227,7 @@ const reviewedRfqs: FastifyPluginAsyncZod = async (app) => {
         planRevisionIds: [...input.planRevisionIds].sort(),
         costCodeIds: [...input.costCodeIds].sort(),
         ...(allowAlternates && { allowAlternates }),
+        ...(siteVisitRequired && { siteVisitRequired }),
       });
       const saved = await tenantTx(request, async (tx) => {
         await checkEnabled(tx, orgId);
@@ -301,6 +302,7 @@ const reviewedRfqs: FastifyPluginAsyncZod = async (app) => {
             scope: input.scope,
             dueAt,
             allowAlternates,
+            siteVisitRequired,
             tradeId: template.tradeId,
             trade: template.trade,
             templateRevisionId: template.id,
@@ -321,6 +323,7 @@ const reviewedRfqs: FastifyPluginAsyncZod = async (app) => {
           costCodeIds: input.costCodeIds,
           dueAt,
           allowAlternates,
+          siteVisitRequired,
         });
         await enqueue(tx, {
           orgId,
@@ -399,6 +402,7 @@ const reviewedRfqs: FastifyPluginAsyncZod = async (app) => {
           issueId: issue.id,
           templateRevisionId: record.row.templateRevisionId,
           allowAlternates: record.row.allowAlternates,
+          siteVisitRequired: record.row.siteVisitRequired,
           reason: input.reason,
         });
         await enqueue(tx, {

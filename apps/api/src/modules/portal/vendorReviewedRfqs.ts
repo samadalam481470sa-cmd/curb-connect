@@ -11,6 +11,7 @@ import { enterpriseRfqDeliveries as deliveries } from '../../db/schema/enterpris
 import { platformTx } from '../../http/context';
 import { problem } from '../../http/problem';
 import { safeFileName } from '../../storage';
+import { hasRfqSiteVisitWaiver } from '../enterprise/rfqSiteVisitWaivers';
 import { readVerifiedEnterpriseDocument } from '../enterprise/documentStorage';
 import { readRfqDeliveryScope, rfqAccessHash, rfqAccessToken, scopeWhere } from '../enterprise/rfqDeliveryData';
 
@@ -65,6 +66,8 @@ const vendorReviewedRfqs: FastifyPluginAsyncZod = async (app) => {
           dueAt: dueAt.toISOString(),
           respondingOpen,
           allowAlternates: draft.allowAlternates,
+          siteVisitRequired: draft.siteVisitRequired,
+          siteVisitWaived: draft.siteVisitRequired && await hasRfqSiteVisitWaiver(tx, delivery),
           title: draft.title,
           trade: draft.trade,
           scope: draft.scope,

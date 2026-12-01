@@ -137,11 +137,18 @@ export function VendorReviewedRfq({ deliveryId }: { deliveryId: string }) {
                 ))}
               </ul>
               {downloadError && <p role="alert">{downloadError}</p>}
+              {packet.siteVisitWaived && <p>Buyer approved a site visit waiver.</p>}
+              {packet.siteVisitRequired && !packet.siteVisitWaived && packet.respondingOpen && (
+                <button type="button" onClick={() => void query.refetch()} disabled={query.isFetching}>
+                  Check for an approved site visit waiver
+                </button>
+              )}
               <VendorRfqResponses
                 path={path + '/responses'}
                 token={token}
                 respondingOpen={packet.respondingOpen}
                 allowAlternates={packet.allowAlternates}
+                siteVisitNeeded={packet.siteVisitRequired && !packet.siteVisitWaived}
               />
               {packet.respondingOpen && <VendorRfqClarifications path={path} token={token} />}
             </>

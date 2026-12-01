@@ -51,6 +51,7 @@ export const SubmitRfqResponse = z.strictObject({
   inclusions: textItems,
   exclusions: textItems,
   alternates: alternates.optional(),
+  siteVisitAttended: z.boolean().optional(),
   attachments: z.array(AttachmentInput).max(RFQ_ATTACHMENT_LIMIT),
 });
 
@@ -66,6 +67,7 @@ export const RfqResponse = SubmitRfqResponse.omit({
   clientRequestId: true,
   expectedRevision: true,
   attachments: true,
+  siteVisitAttended: true,
 }).extend({
   id: z.uuid(),
   revision: z.number().int().positive(),
@@ -73,6 +75,7 @@ export const RfqResponse = SubmitRfqResponse.omit({
   subtotalMinor: price,
   alternates: alternates.default([]),
   totalMinor: price,
+  siteVisitConfirmation: z.enum(['attended', 'waived']).nullable().optional(),
   attachments: z.array(RfqResponseAttachment),
 });
 export const RfqResponseList = z.object({ items: z.array(RfqResponse) });

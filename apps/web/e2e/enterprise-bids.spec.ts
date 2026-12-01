@@ -1018,6 +1018,7 @@ test('preserves private quote revisions, reviews the offer and opens its award r
     templateRevisionId: template.id,
     title: 'Foundation RFQ ' + marker,
     allowAlternates: true,
+    siteVisitRequired: true,
     scope: template.scope,
     dueAt: '2099-08-10T15:35:00.000Z',
     planRevisionIds: [plan.id],
@@ -1094,6 +1095,22 @@ test('preserves private quote revisions, reviews the offer and opens its award r
     const answers = visitor.getByRole('region', { name: 'Your quote and receipt history' });
     await answers.getByRole('button', { name: 'Prepare quote' }).click();
     const quote = answers.getByRole('form', { name: 'Submit your quote' });
+    await test.step('enforces attendance or a waiver for the exact invited vendor', async () => {
+      const attendance = quote.getByRole('checkbox', { name: 'I attended the required site visit' });
+      await expect(attendance).toBeVisible();
+      await expect(attendance).toHaveAttribute('required', '');
+      await panel.getByText('Site visit waivers', { exact: true }).click();
+      const waiver = panel.getByRole('form', { name: 'Approve site visit waiver' });
+      await waiver.getByLabel('Vendor invitation').selectOption({ label: vendorName });
+      const reason = 'Verified equivalent plan review with the site superintendent.';
+      await waiver.getByLabel('Waiver reason').fill(reason);
+      await waiver.getByRole('button', { name: 'Record site visit waiver' }).click();
+      await expect(panel.getByText('Site visit waiver recorded.', { exact: true })).toBeVisible();
+      await visitor.getByRole('button', { name: 'Check for an approved site visit waiver' }).click();
+      await expect(visitor.getByText('Buyer approved a site visit waiver.')).toBeVisible();
+      await expect(attendance).toHaveCount(0);
+      await expect(visitor.getByText(reason)).toHaveCount(0);
+    });
     await quote.getByLabel('Scope code').fill('SLAB');
     await quote.getByLabel('Line description').fill('Foundation labor');
     await quote.getByLabel('Quantity').fill('2');
@@ -1110,6 +1127,7 @@ test('preserves private quote revisions, reviews the offer and opens its award r
     const original = answers.getByText('Revision 1 · USD 27.00', { exact: true });
     await expect(original).toBeVisible();
     await original.click();
+    await expect(answers.getByText('Approved site visit waiver', { exact: true })).toBeVisible();
     const originalReceipt = answers
       .locator('details')
       .filter({ hasText: /Revision 1 · USD 27\.00/ })

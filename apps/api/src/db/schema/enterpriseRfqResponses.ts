@@ -36,6 +36,7 @@ export const enterpriseRfqResponses = suite.table('bid_rfq_responses', {
     .default([]),
   subtotalMinor: minor('subtotal_minor'),
   taxMinor: minor('tax_minor'),
+  siteVisitConfirmation: text('site_visit_confirmation', { enum: ['attended', 'waived'] }),
   totalMinor: minor('total_minor'),
   inclusions: text('inclusions').array().notNull(),
   exclusions: text('exclusions').array().notNull(),

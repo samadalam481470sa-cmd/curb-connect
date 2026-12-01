@@ -33,6 +33,7 @@ afterEach(async () => {
     for (const table of [
       'bid_rfq_deadline_extensions',
       'bid_rfq_outcomes',
+      'bid_rfq_site_visit_waivers',
       'bid_rfq_review_sources',
       'bid_fx_rates',
       'bid_rfq_clarification_replies',
@@ -529,7 +530,7 @@ describe('Qualified Enterprise RFQ invitations', () => {
 });
 
 describe('Vendor-specific Enterprise RFQ delivery', () => {
-  it('records private vendor outcomes and sends one authorized notice per submitted quote', async () => {
+  it('enforces required site visits with attendance or an authorized invitation waiver', async () => {
     const company = await createCompany(context, { roles: ['reviewer'] });
     const outsider = await createCompany(context);
     const owner = company.owner;
@@ -610,6 +611,7 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
     const draft = await ok('POST', path, 201, {
       title: 'Vendor slab request',
       allowAlternates: true,
+      siteVisitRequired: true,
       tradeId: template.tradeId,
       templateRevisionId: template.id,
       scope: template.scope,
@@ -778,6 +780,7 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
       token: first.token,
       expectedRevision: 0,
       currency: 'USD',
+      siteVisitAttended: true,
       lines: [
         {
           scopeCode: 'SLAB',
@@ -803,6 +806,10 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
         headers: { origin: context.config.appOrigin },
       });
     expect((await guestQuote(quotePath, { ...quote, token: second.token })).statusCode).toBe(404);
+    const missingAttendance = await guestQuote(quotePath, { ...quote, siteVisitAttended: false });
+    expect(missingAttendance.statusCode, missingAttendance.body).toBe(409);
+    expect(missingAttendance.json().detail).toMatch(/required site visit/);
+
     expect(
       (
         await guestQuote(quotePath, {
@@ -825,6 +832,7 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
       responses.map(({ body }) => body).join('\n'),
     ).toEqual([200, 201]);
     const original = responses[0]!.json();
+    expect(original.siteVisitConfirmation).toBe('attended');
     expect(responses[1]!.json()).toEqual(original);
     expect(original).toMatchObject({
       revision: 1,
@@ -1111,9 +1119,48 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
     expect(JSON.stringify(clarificationEvents)).not.toMatch(
       /gate|marked|token|example.test|Private vendor/i,
     );
+    const waiverRoute = target + '/site-visit-waivers';
+    const waiver = {
+      invitationId: secondInvitation.id,
+      packageRevision: frozen.packageRevision,
+      reason: 'Verified equivalent access with the superintendent.',
+      clientRequestId: randomUUID(),
+    };
+    const competitorPath = second.path + '/responses';
+    const unconfirmed = { ...quote, token: second.token, siteVisitAttended: false, clientRequestId: randomUUID() };
+    expect((await guestQuote(competitorPath, unconfirmed)).statusCode).toBe(409);
+    expect((await api('POST', waiverRoute, waiver, undefined, reviewer)).statusCode).toBe(403);
+    expect((await api('POST', waiverRoute, waiver, undefined, outsider.owner)).statusCode).toBe(404);
+    expect((await api('POST', waiverRoute, { ...waiver, packageRevision: 1 })).statusCode).toBe(412);
+    expect((await api('POST', waiverRoute, { ...waiver, invitationId: randomUUID() })).statusCode).toBe(404);
+    const approving = await Promise.all([api('POST', waiverRoute, waiver), api('POST', waiverRoute, waiver)]);
+    expect(approving.map(({ statusCode }) => statusCode).sort(), approving.map(({ body }) => body).join('\n'))
+      .toEqual([200, 201]);
+    expect(approving[0]!.json()).toEqual(approving[1]!.json());
+    expect((await ok('GET', waiverRoute, 200)).items).toEqual([approving[0]!.json()]);
+    const allowed = await guest(second.path, second.token);
+    expect(allowed.statusCode, allowed.body).toBe(200);
+    expect(allowed.json()).toMatchObject({ siteVisitRequired: true, siteVisitWaived: true });
+    expect(allowed.body).not.toContain(waiver.reason);
+    expect((await guest(first.path, first.token)).json().siteVisitWaived).toBe(false);
+    await runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      noHandleSignals: true,
+      concurrency: 1,
+      taskList: { 'bid.rfq_site_visit_waived': tasks['bid.rfq_site_visit_waived']! },
+      logger: new Logger(() => () => {}),
+    });
+    const waiverEvents = await context.owner.client`
+      select status, payload from public.domain_events
+      where org_id = ${company.orgId} and event_type = 'bid.rfq_site_visit_waived'
+    `;
+    expect(waiverEvents).toHaveLength(1);
+    expect(waiverEvents[0]?.status).toBe('dispatched');
+    expect(JSON.stringify(waiverEvents)).not.toContain(waiver.reason);
     const competitor = await guestQuote(second.path + '/responses', {
       ...quote,
       token: second.token,
+      siteVisitAttended: false,
       clientRequestId: randomUUID(),
       lines: [{ ...quote.lines[0], quantity: '288', unit: 'sq_in', unitPriceMinor: 100 }],
       taxMinor: 0,
@@ -1124,6 +1171,7 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
     });
     expect(competitor.statusCode, competitor.body).toBe(201);
     const competitorQuote = competitor.json();
+    expect(competitorQuote.siteVisitConfirmation).toBe('waived');
     const comparisons = target + '/responses/compare';
     const comparison = {
       bidPackageId: draft.packageId,
@@ -1672,6 +1720,7 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
       .statusCode).toBe(403);
     const baseOnly = await ok('POST', path, 201, restricted);
     expect(baseOnly.allowAlternates).toBe(false);
+    expect(baseOnly.siteVisitRequired).toBe(false);
     const basePath = path + '/' + baseOnly.packageId;
     const baseInvited = await ok('POST', basePath + '/invitations', 201, {
       region: 'US-TX', vendorIds: [vendors[1].vendorId], clientRequestId: randomUUID(),

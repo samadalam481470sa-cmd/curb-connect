@@ -16,6 +16,7 @@ import { z } from 'zod';
 import { errorHint, isApiError } from '../../lib/api';
 import { useApi } from '../../lib/session';
 import { RfqDeliveryControls } from './RfqDeliveryControls';
+import { RfqSiteVisitWaivers } from './RfqSiteVisitWaivers';
 
 type Profile = z.infer<typeof ApprovedRfqVendor>;
 type Template = z.infer<typeof PublishedRfqScopeTemplate>;
@@ -236,12 +237,14 @@ export function RfqVendorInvitations({
   path,
   packageId,
   packageRevision,
+  siteVisitRequired,
   keyPrefix,
   onRefresh,
 }: {
   path: string;
   packageId: string;
   packageRevision: number | null;
+  siteVisitRequired: boolean;
   keyPrefix: readonly unknown[];
   onRefresh: () => Promise<unknown>;
 }) {
@@ -392,6 +395,15 @@ export function RfqVendorInvitations({
           eligibleIds={query.data.candidates.flatMap(({ invitationId, eligibilityReasons }) =>
             invitationId && !eligibilityReasons.length ? [invitationId] : [],
           )}
+          keyPrefix={[...keyPrefix, 'vendor-invitations', packageId]}
+          onRefresh={onRefresh}
+        />
+      )}
+      {siteVisitRequired && open && query.data && packageRevision !== null && query.data.invitations.length > 0 && (
+        <RfqSiteVisitWaivers
+          path={path + '/' + packageId + '/site-visit-waivers'}
+          packageRevision={packageRevision}
+          invitations={query.data.invitations}
           keyPrefix={[...keyPrefix, 'vendor-invitations', packageId]}
           onRefresh={onRefresh}
         />

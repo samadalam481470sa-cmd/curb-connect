@@ -33,6 +33,7 @@ export const PrepareReviewedRfq = z.strictObject({
   costCodeIds: ids(30),
   dueAt: z.iso.datetime({ offset: true }),
   allowAlternates: z.boolean().optional(),
+  siteVisitRequired: z.boolean().optional(),
   clientRequestId: z.uuid(),
 });
 export const ReviewedRfqDocument = z.object({
@@ -57,6 +58,7 @@ export const ReviewedRfqDraft = z.object({
   scope: z.string(),
   dueAt: z.iso.datetime(),
   allowAlternates: z.boolean(),
+  siteVisitRequired: z.boolean(),
   documents: z.array(ReviewedRfqDocument),
   costCodes: z.array(ReviewedRfqCostCode),
   preparedAt: z.iso.datetime(),
@@ -79,3 +81,16 @@ export const ReviewedRfqOptions = z.object({
   documents: z.array(ReviewedRfqDocument),
   costCodes: z.array(ReviewedRfqCostCode),
 });
+
+export const ApproveRfqSiteVisitWaiver = z.strictObject({
+  invitationId: z.uuid(),
+  packageRevision: z.number().int().positive(),
+  reason: z.string().trim().min(3).max(700),
+  clientRequestId: z.uuid(),
+});
+
+export const RfqSiteVisitWaiver = ApproveRfqSiteVisitWaiver.omit({ clientRequestId: true }).extend({
+  id: z.uuid(),
+  approvedAt: z.iso.datetime(),
+});
+export const RfqSiteVisitWaiverList = z.object({ items: z.array(RfqSiteVisitWaiver) });

@@ -144,6 +144,9 @@ export function RfqResponseHistory({
           {prepare.error && prepare.variables?.responseId === row.id && (
             <p role="alert">{errorHint(prepare.error)}</p>
           )}
+          {row.siteVisitConfirmation && (
+            <p>{row.siteVisitConfirmation === 'attended' ? 'Site visit acknowledged' : 'Approved site visit waiver'}</p>
+          )}
           {row.inclusions.length > 0 && <p>Inclusions · {row.inclusions.join(' · ')}</p>}
           {row.exclusions.length > 0 && <p>Exclusions · {row.exclusions.join(' · ')}</p>}
           {row.alternates.length > 0 && (

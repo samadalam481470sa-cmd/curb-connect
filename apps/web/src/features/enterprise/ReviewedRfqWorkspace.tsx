@@ -112,6 +112,7 @@ export function ReviewedRfqWorkspace({
           <p>Responses due {new Date(row.dueAt).toLocaleString()}</p>
           <p>{row.scope}</p>
           <p>{row.allowAlternates ? 'Alternate quotes allowed' : 'Base quotes only'}</p>
+          {row.siteVisitRequired && <p>Site visit acknowledgment required</p>}
           <ul aria-label="Pinned plan and specification revisions">
             {row.documents.map(({ versionId, title, version, filename }) => (
               <li key={versionId}>
@@ -161,6 +162,7 @@ export function ReviewedRfqWorkspace({
               path={path}
               packageId={row.packageId}
               packageRevision={row.issue ? row.packageRevision : null}
+              siteVisitRequired={row.siteVisitRequired}
               keyPrefix={key}
               onRefresh={refreshed}
             />
@@ -308,6 +310,7 @@ function RfqDraftForm({
       costCodeIds: fields.getAll('codes'),
       dueAt: date.toISOString(),
       allowAlternates: fields.has('allowAlternates'),
+      siteVisitRequired: fields.has('siteVisitRequired'),
     };
     const key = JSON.stringify(body);
     if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() };
@@ -373,6 +376,9 @@ function RfqDraftForm({
       </label>
       <label>
         <input name="allowAlternates" type="checkbox" /> Allow separate vendor alternates
+      </label>
+      <label>
+        <input name="siteVisitRequired" type="checkbox" /> Require site visit acknowledgment
       </label>
       <fieldset>
         <legend>Approved plan and specification revisions</legend>
