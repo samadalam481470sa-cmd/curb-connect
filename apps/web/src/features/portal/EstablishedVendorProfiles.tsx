@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { createApiClient, errorHint, isApiError } from '../../lib/api';
 import { VendorCredentialForm } from './VendorCredentialForm';
+import { VendorGrantedProjects } from './VendorGrantedProjects';
 
 const api = createApiClient();
 
@@ -61,6 +62,7 @@ export function EstablishedVendorProfiles() {
             <h2>{profile.legalName}</h2>
             <p>{profile.company}</p>
             <VendorCredentialForm key={profile.id} invitationId={profile.id} token={null} />
+            <VendorGrantedProjects key={profile.id + ':projects'} vendorId={profile.id} />
           </section>
         )}
       </section>

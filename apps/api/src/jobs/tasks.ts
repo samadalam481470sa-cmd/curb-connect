@@ -100,6 +100,7 @@ import { VendorOnboardingEvent, deliverVendorOnboarding } from '../modules/enter
 import { VendorProfileEvent, notifyVendorProfile } from '../modules/enterprise/vendorProfileNotifications';
 import { VendorCredentialEvent, notifyCredentialReview } from '../modules/enterprise/vendorCredentialReview';
 import { VendorQualificationEvent, notifyVendorQualification } from '../modules/enterprise/vendorQualification';
+import { VendorAssignmentEvent, notifyVendorAssignment } from '../modules/enterprise/vendorAssignments';
 import { RfqReminderPolicyEvent, notifyRfqReminderPolicy } from '../modules/enterprise/rfqReminders';
 import { RfqSiteVisitEvent, notifyRfqSiteVisitWaiver } from '../modules/enterprise/rfqSiteVisitWaivers';
 import { RfqClarificationEvent, notifyRfqClarification } from '../modules/enterprise/rfqClarificationNotifications';
@@ -1356,6 +1357,10 @@ const HANDLERS: Record<JobTask, Handler> = {
   'vendor.qualification_decided': async (payload, deps) => {
     const event = VendorQualificationEvent.parse(payload);
     await inOrg(deps, payload.orgId, (tx) => notifyVendorQualification(tx, payload.orgId, payload.eventId, event));
+  },
+  'vendor.project_assigned': async (payload, deps) => {
+    const event = VendorAssignmentEvent.parse(payload);
+    await inOrg(deps, payload.orgId, (tx) => notifyVendorAssignment(tx, payload.orgId, payload.eventId, event));
   },
   'bid.rfq_reminder_policy_changed': async (payload, deps) => {
     const event = RfqReminderPolicyEvent.parse(payload);

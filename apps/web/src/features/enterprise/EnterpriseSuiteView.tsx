@@ -18,6 +18,7 @@ import { EnterpriseDailyLogs } from './EnterpriseDailyLogs';
 import { EnterpriseBidding } from './EnterpriseBidding';
 import { VendorOnboarding } from './VendorOnboarding';
 import { VendorQualificationDesk } from './VendorQualificationDesk';
+import { VendorProjectAssignments } from './VendorProjectAssignments';
 import { EnterprisePurchasingSummary } from './EnterprisePurchasing';
 import { EnterpriseTakeoff } from './EnterpriseTakeoff';
 import { EnterpriseEstimating } from './EnterpriseEstimating';
@@ -772,6 +773,9 @@ export function EnterpriseSuiteView({
           )}
           {area === 'bids' && session.orgId && session.can('org:settings_update') && (
             <VendorOnboarding key={'vendor-onboarding:' + session.orgId} orgId={session.orgId} />
+          )}
+          {area === 'bids' && projectId && session.can('vendor_assignment:manage') && (
+            <VendorProjectAssignments key={'vendor-assignment:' + projectId} projectId={projectId} />
           )}
           {area === 'bids' &&
             (projectId ? (

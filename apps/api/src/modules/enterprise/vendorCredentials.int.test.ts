@@ -35,6 +35,8 @@ afterEach(async () => {
   await context.owner.client.begin(async (sql) => {
     await sql`set local session_replication_role = replica`;
     for (const table of [
+      'vendor_project_assignments',
+      'vendor_project_assignment_policies',
       'vendor_qualification_decisions',
       'vendor_onboarding_profile_revisions',
       'vendor_compliance_review_tasks',
@@ -42,6 +44,7 @@ afterEach(async () => {
       'vendor_compliance_uploads',
       'vendor_onboarding_invites',
       'bid_scope_templates',
+      'projects',
       'audit_events',
       'settings',
     ])
@@ -242,6 +245,20 @@ it('freezes current qualification evidence and retains it when an expired creden
     },
   });
   expect(template.statusCode, template.body).toBe(201);
+  const secondTrade = await call(context, 'POST', '/v1/enterprise/bidding/scope-templates', {
+    as: buyer.owner,
+    headers: { 'if-match': '"0"' },
+    body: {
+      tradeId: null,
+      trade: 'Utility review',
+      name: 'Second utility fixture',
+      scope: 'Verify the utility design deliverables.',
+      reason: 'Approved the additional quality scope.',
+      clientRequestId: randomUUID(),
+    },
+  });
+  expect(secondTrade.statusCode, secondTrade.body).toBe(201);
+  const approvedTrades = [template.json().tradeId, secondTrade.json().tradeId];
   const email = 'qualified-vendor@example.test';
   const invited = await call(context, 'POST', '/v1/enterprise/vendors/onboarding/invitations', {
     as: buyer.owner,
@@ -249,7 +266,7 @@ it('freezes current qualification evidence and retains it when an expired creden
       legalName: 'Utility Design Fixture',
       contactEmail: email,
       verificationReference: 'Verified company technical register',
-      tradeIds: [template.json().tradeId],
+      tradeIds: approvedTrades,
       clientRequestId: randomUUID(),
     },
   });
@@ -273,7 +290,7 @@ it('freezes current qualification evidence and retains it when an expired creden
       token,
       legalName: 'Utility Design Fixture',
       contacts: [{ name: 'Test applicant', email, primary: true }],
-      tradeIds: [template.json().tradeId],
+      tradeIds: approvedTrades,
       regionIds: [region.id],
       clientRequestId: randomUUID(),
     },
@@ -449,6 +466,161 @@ it('freezes current qualification evidence and retains it when an expired creden
   expect(events).toHaveLength(1);
   expect(events[0]).toMatchObject({ status: 'dispatched' });
   expect(JSON.stringify(events)).not.toMatch(/QUAL-212|sha256|token|@/i);
+
+  const createProject = (name: string) =>
+    call(context, 'POST', '/v1/enterprise/projects', {
+      as: buyer.owner,
+      body: { name, originalContractMinor: 125_000 },
+    });
+  const [project, hidden, summary] = await Promise.all([
+    createProject('Approved vendor project'),
+    createProject('Unassigned private project'),
+    createProject('Summary only vendor project'),
+  ]);
+  for (const added of [project, hidden, summary]) expect(added.statusCode, added.body).toBe(201);
+  const projectId = project.json().id;
+  const hiddenId = hidden.json().id;
+  const summaryId = summary.json().id;
+  const assignments = (id: string) => '/v1/enterprise/projects/' + id + '/vendor-assignments';
+  const ownerPolicy = {
+    marketRegion: 'US-TX',
+    acceptingAssignments: true,
+    capacity: 1,
+    managerMembershipId: review.membershipId,
+    reason: 'Approved the service region and project vendor capacity.',
+    clientRequestId: randomUUID(),
+  };
+  const policy = (id: string, body: object, revision: number) =>
+    call(context, 'PUT', assignments(id) + '/policy', {
+      as: buyer.owner,
+      body,
+      headers: { 'if-match': String(revision) },
+    });
+  const market = await policy(projectId, { ...ownerPolicy, marketRegion: 'US-WA' }, 0);
+  expect(market.statusCode, market.body).toBe(201);
+  expect(
+    (
+      await policy(
+        hiddenId,
+        { ...ownerPolicy, managerMembershipId: null, acceptingAssignments: false },
+        0,
+      )
+    ).statusCode,
+  ).toBe(201);
+  expect((await policy(summaryId, ownerPolicy, 0)).statusCode).toBe(201);
+  await context.owner.client`
+    insert into public.permission_overrides(org_id, membership_id, action, effect, granted_by_user_id)
+    values (${buyer.orgId}, ${review.membershipId}, 'vendor_assignment:manage', 'grant', ${buyer.owner.userId})
+  `;
+  const commandAssignment = {
+    vendorId,
+    projectId,
+    tradeId: template.json().tradeId,
+    scopeGrant: 'trade_scope',
+    policyRevision: 1,
+    qualificationDecisionId: receipt.id,
+    assignmentReason: 'Vendor assigned to the approved utility design scope.',
+    clientRequestId: randomUUID(),
+  };
+  const assign = (id: string, body: object, as = review) =>
+    call(context, 'POST', assignments(id), { as, body });
+  expect((await assign(projectId, commandAssignment, buyer.as('crew_manager'))).statusCode).toBe(
+    403,
+  );
+  expect((await assign(hiddenId, { ...commandAssignment, projectId: hiddenId })).statusCode).toBe(
+    404,
+  );
+  expect(
+    (await assign(hiddenId, { ...commandAssignment, projectId: hiddenId }, buyer.owner)).statusCode,
+  ).toBe(409);
+  expect((await assign(projectId, commandAssignment)).statusCode).toBe(400);
+  expect(
+    (await policy(projectId, { ...ownerPolicy, clientRequestId: randomUUID() }, 1)).statusCode,
+  ).toBe(201);
+  expect((await assign(projectId, commandAssignment)).statusCode).toBe(412);
+  const currentAssignment = {
+    ...commandAssignment,
+    policyRevision: 2,
+    clientRequestId: randomUUID(),
+  };
+  const parallel = await Promise.all([
+    assign(projectId, currentAssignment),
+    assign(projectId, currentAssignment),
+  ]);
+  expect(
+    parallel.map(({ statusCode }) => statusCode).sort(),
+    parallel.map(({ body }) => body).join('\n'),
+  ).toEqual([200, 201]);
+  const assigned = parallel[0]!.json();
+  expect(parallel[1]!.json()).toEqual(assigned);
+  expect(assigned).toMatchObject({
+    vendorId,
+    projectId,
+    qualificationDecisionId: receipt.id,
+    scopeGrant: 'trade_scope',
+    approvedTradeScope: 'Complete utility design scope.',
+    vendorLegalName: 'Utility Design Fixture',
+  });
+  expect(
+    (await assign(projectId, { ...currentAssignment, clientRequestId: randomUUID() })).statusCode,
+  ).toBe(409);
+  const atCapacity = await assign(projectId, {
+    ...currentAssignment,
+    tradeId: secondTrade.json().tradeId,
+    clientRequestId: randomUUID(),
+  });
+  expect(atCapacity.statusCode).toBe(409);
+  expect(atCapacity.body).toContain('capacity');
+  const summaryGrant = await assign(summaryId, {
+    ...commandAssignment,
+    projectId: summaryId,
+    scopeGrant: 'project_summary',
+    clientRequestId: randomUUID(),
+  });
+  expect(summaryGrant.statusCode, summaryGrant.body).toBe(201);
+  const portalProjectPath = '/v1/portal/vendor/profiles/' + vendorId + '/projects';
+  const granted = await call(context, 'GET', portalProjectPath, { as });
+  expect(granted.statusCode, granted.body).toBe(200);
+  expect(granted.json().items).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        projectId,
+        scopeGrant: 'trade_scope',
+        approvedTradeScope: 'Complete utility design scope.',
+      }),
+      expect.objectContaining({
+        projectId: summaryId,
+        scopeGrant: 'project_summary',
+        approvedTradeScope: null,
+      }),
+    ]),
+  );
+  expect(granted.json().items).toHaveLength(2);
+  expect(JSON.stringify(granted.json())).not.toMatch(
+    /Unassigned private project|125000|private project|assignmentReason|qualificationDecisionId/,
+  );
+  expect((await call(context, 'GET', portalProjectPath, { as: foreign.owner })).statusCode).toBe(
+    404,
+  );
+  expect(
+    (await call(context, 'GET', '/v1/enterprise/projects/' + projectId, { as })).statusCode,
+  ).toBe(403);
+  const assignmentsEvent = 'vendor.project_assigned';
+  await runOnce({
+    connectionString: workerConnectionString(platformTestUrl()),
+    taskList: { [assignmentsEvent]: tasks[assignmentsEvent]! },
+    noHandleSignals: true,
+    logger: new Logger(() => () => {}),
+    concurrency: 1,
+  });
+  const assignedEvents = await context.owner.client`
+    select status, payload from public.domain_events where org_id = ${buyer.orgId} and event_type = ${assignmentsEvent}
+  `;
+  expect(assignedEvents).toHaveLength(2);
+  expect(assignedEvents.every(({ status }) => status === 'dispatched')).toBe(true);
+  expect(JSON.stringify(assignedEvents)).not.toMatch(
+    /Utility Design Fixture|private project|125000/,
+  );
 
   // Advance the isolated fixture past the original invite and review date.
   await context.owner.client`

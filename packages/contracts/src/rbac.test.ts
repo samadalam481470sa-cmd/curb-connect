@@ -67,6 +67,17 @@ describe('RBAC policy matrix', () => {
     ).toBe(true);
   });
 
+  it('reserves vendor project assignments for managers and explicitly delegated actors', () => {
+    expect(can('owner', 'vendor_assignment:manage')).toBe(true);
+    expect(can('crew_manager', 'vendor_assignment:manage')).toBe(false);
+    expect(can('reviewer', 'vendor_assignment:manage')).toBe(false);
+    expect(
+      canWithOverrides('reviewer', 'vendor_assignment:manage', [
+        { action: 'vendor_assignment:manage', effect: 'grant' },
+      ]),
+    ).toBe(true);
+  });
+
   it('deny overrides win, except owner-protected actions', () => {
     expect(
       canWithOverrides('admin', 'team:invite', [{ action: 'team:invite', effect: 'deny' }]),

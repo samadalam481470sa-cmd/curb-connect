@@ -27,6 +27,7 @@ Y = allowed, - = denied.
 | `org:update`                         |   Y   |   Y   |     -     |    -     |      -      |      -       |    -    |     -     |
 | `org:settings_update`                |   Y   |   Y   |     -     |    -     |      -      |      -       |    -    |     -     |
 | `vendor_compliance:review`           |   Y   |   Y   |     -     |    -     |      -      |      -       |    -    |     -     |
+| `vendor_assignment:manage`          |   Y   |   Y   |     -     |    -     |      -      |      -       |    -    |     -     |
 | `org:transfer_ownership`             |   Y   |   -   |     -     |    -     |      -      |      -       |    -    |     -     |
 | `org:close`                          |   Y   |   -   |     -     |    -     |      -      |      -       |    -    |     -     |
 | `billing_settings:read`              |   Y   |   Y   |     -     |    -     |      -      |      -       |    Y    |     -     |

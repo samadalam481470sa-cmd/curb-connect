@@ -321,6 +321,65 @@ test('submits the verified vendor profile through an authenticated return from t
         await expect(history).toContainText('Renewal');
       });
     }
+
+    if (process.env.E2E_VENDOR_ASSIGNMENT === '1') {
+      await test.step('grants access to one approved project and its exact trade scope', async () => {
+        const projectName = 'Assigned vendor project ' + nonce;
+        const hiddenName = 'Unassigned project ' + nonce;
+        const project = await page.request.post('/v1/enterprise/projects', {
+          headers: { origin },
+          data: { name: projectName, originalContractMinor: 100_000 },
+        });
+        expect(project.status(), await project.text()).toBe(201);
+        const hidden = await page.request.post('/v1/enterprise/projects', {
+          headers: { origin },
+          data: { name: hiddenName, originalContractMinor: 600_000 },
+        });
+        expect(hidden.status(), await hidden.text()).toBe(201);
+        const projectId = (await project.json()).id;
+        await page.reload();
+        await page
+          .getByRole('combobox', { name: 'Commercial project', exact: true })
+          .selectOption(projectId);
+        await page.locator('summary').filter({ hasText: 'Project vendor assignments' }).click();
+        await page.getByRole('button', { name: 'Set project assignment policy' }).click();
+        const policy = page.getByRole('form', { name: 'Project assignment policy' });
+        await policy
+          .getByRole('combobox', { name: /^Project service region/ })
+          .selectOption('US-TX');
+        await policy.getByLabel('Vendor capacity').fill('3');
+        await policy
+          .getByLabel('Policy reason')
+          .fill('Approved the project market and available trade capacity.');
+        await policy.getByRole('button', { name: 'Save project assignment policy' }).click();
+        await page.getByRole('button', { name: 'Assign vendor to project' }).click();
+        const editor = page.getByRole('form', { name: 'Project vendor assignment' });
+        await editor
+          .getByRole('combobox', { name: /^Qualified vendor/ })
+          .selectOption({ label: legalName });
+        await editor.getByRole('combobox', { name: /^Assigned trade/ }).selectOption({ index: 1 });
+        await editor.getByRole('combobox', { name: /^Vendor access/ }).selectOption('trade_scope');
+        await editor
+          .getByLabel('Assignment reason')
+          .fill('Assigned only the approved scope for this trade.');
+        await editor.getByRole('button', { name: 'Save vendor assignment' }).click();
+        await expect(page.getByRole('list', { name: 'Approved vendor assignments' })).toContainText(
+          legalName,
+        );
+        await portal.goto('/portal/vendor/profile');
+        const chooser = portal.getByRole('combobox', { name: /^Vendor profile/ });
+        const selected = await chooser
+          .getByRole('option', { name: new RegExp('^' + legalName) })
+          .getAttribute('value');
+        expect(selected).toBeTruthy();
+        await chooser.selectOption(selected!);
+        await portal.locator('summary').filter({ hasText: 'Assigned projects' }).click();
+        const granted = portal.getByRole('list', { name: 'Your approved project assignments' });
+        await expect(granted).toContainText(projectName);
+        await expect(granted).toContainText('Perform the site survey for this scope.');
+        await expect(granted).not.toContainText(hiddenName);
+      });
+    }
   } finally {
     await supplier.close();
   }
