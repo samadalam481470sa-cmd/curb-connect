@@ -1,5 +1,14 @@
 import type { VendorCredentialFileType, VendorCredentialType } from '@fieldline/contracts';
-import { date, integer, pgSchema, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
+import {
+  boolean,
+  date,
+  integer,
+  pgSchema,
+  text,
+  timestamp,
+  uuid,
+  varchar,
+} from 'drizzle-orm/pg-core';
 import type { z } from 'zod';
 
 const suite = pgSchema('enterprise_suite');
@@ -24,6 +33,8 @@ export const enterpriseVendorComplianceCredentials = suite.table('vendor_complia
   documentType: text('document_type').$type<z.infer<typeof VendorCredentialType>>().notNull(),
   revision: integer('revision').notNull(),
   expiresOn: date('expires_on'),
+  isRenewal: boolean('is_renewal').notNull().default(false),
+  renewalOfId: uuid('renewal_of_id'),
   createdByUserId: uuid('created_by_user_id').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   clientRequestId: uuid('client_request_id').notNull(),

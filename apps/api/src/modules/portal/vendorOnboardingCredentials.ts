@@ -1,5 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  EstablishedVendorDirectory,
+  RenewVendorCredential,
+  RequiredVendorQualificationCredentials,
   StageVendorCredentialUpload,
   SubmitVendorCredential,
   VENDOR_COMPLIANCE_MAX_BYTES,
@@ -7,7 +10,7 @@ import {
   VendorCredentialList,
   VendorCredentialReceipt,
   VendorCredentialUpload,
-  VendorOnboardingAccess,
+  VendorCredentialAccess,
 } from '@fieldline/contracts';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
@@ -42,6 +45,7 @@ import {
   type OnboardingInvite,
 } from '../enterprise/vendorOnboardingData';
 import { NoopScanner } from '../media/processing';
+import { establishedVendorDirectory, readEstablishedVendor } from './establishedVendorAccess';
 
 const root = '/portal/vendor/onboarding/:invitationId/credentials';
 const params = z.object({ invitationId: z.uuid() });
@@ -60,7 +64,14 @@ const vendorOnboardingCredentials: FastifyPluginAsyncZod = async (app) => {
     endpoint && app.scanner instanceof NoopScanner
       ? new ClamdJobsitePhotoScanner(endpoint)
       : app.scanner;
-  async function owner(tx: Tx, invitationId: string, token: string, userId: string, lock = false) {
+  async function owner(
+    tx: Tx,
+    invitationId: string,
+    token: string | null,
+    userId: string,
+    lock = false,
+  ) {
+    if (token === null) return readEstablishedVendor(tx, invitationId, userId, lock);
     const { row } = await readOnboardingInvitation(
       tx,
       app.config.session.secret,
@@ -72,6 +83,21 @@ const vendorOnboardingCredentials: FastifyPluginAsyncZod = async (app) => {
     return row;
   }
   const operation = 'portal.vendor_onboarding_credentials';
+
+  app.get(
+    '/portal/vendor/profiles',
+    {
+      config,
+      schema: { tags, response: { 200: EstablishedVendorDirectory } },
+    },
+    async (request, reply) => {
+      const { userId } = requireUser(request);
+      const items = await platformTx(request, operation, (tx) =>
+        establishedVendorDirectory(tx, userId),
+      );
+      return reply.header('cache-control', cache).send({ items });
+    },
+  );
 
   app.post(
     root + '/uploads',
@@ -163,127 +189,157 @@ const vendorOnboardingCredentials: FastifyPluginAsyncZod = async (app) => {
     },
   );
 
-  app.post(
-    root,
-    {
-      config,
-      schema: {
-        tags,
-        params,
-        body: SubmitVendorCredential,
-        response: { 200: VendorCredentialReceipt, 201: VendorCredentialReceipt },
+  function registerSubmission(path: string, renewal: boolean) {
+    app.post(
+      path,
+      {
+        config,
+        schema: {
+          tags,
+          params,
+          body: renewal ? RenewVendorCredential : SubmitVendorCredential,
+          response: { 200: VendorCredentialReceipt, 201: VendorCredentialReceipt },
+        },
       },
-    },
-    async (request, reply) => {
-      const { userId } = requireUser(request);
-      const { token, vendorId, uploadId, documentType, expiresOn, clientRequestId } = request.body;
-      if (vendorId !== request.params.invitationId) throw problem('not_found');
-      const revision = parseIfMatch(request);
-      const hash = onboardingTokenHash(
-        JSON.stringify([revision, vendorId, uploadId, documentType, expiresOn]),
-      );
-      const saved = await platformTx(
-        request,
-        operation,
-        async (tx) => {
-          const invite = await owner(tx, vendorId, token, userId, true);
-          const scope = inVendor(credentials, invite);
-          const [prior] = await tx
-            .select()
-            .from(credentials)
-            .where(and(scope, eq(credentials.clientRequestId, clientRequestId)));
-          if (prior && (prior.createdByUserId !== userId || prior.requestHash !== hash))
-            throw problem('conflict', 'This request already submitted a different credential.');
-          const [file] = await tx
-            .select()
-            .from(uploads)
-            .where(
-              and(
-                inVendor(uploads, invite),
-                eq(uploads.id, uploadId),
-                eq(uploads.ownerUserId, userId),
-              ),
-            );
-          if (!file) throw problem('not_found');
-          if (prior) return { row: prior, file, created: false };
-          const [alreadyUsed] = await tx
-            .select({ id: credentials.id })
-            .from(credentials)
-            .where(and(scope, eq(credentials.uploadId, uploadId)));
-          if (alreadyUsed)
-            throw problem('conflict', 'This scanned upload already has a credential receipt.');
-          const [latest] = await tx
-            .select({ revision: credentials.revision })
-            .from(credentials)
-            .where(and(scope, eq(credentials.documentType, documentType)))
-            .orderBy(desc(credentials.revision))
-            .limit(1);
-          assertRevision(latest?.revision ?? 0, revision);
+      async (request, reply) => {
+        const { userId } = requireUser(request);
+        const { token, vendorId, uploadId, documentType, expiresOn, clientRequestId } =
+          request.body;
+        if (vendorId !== request.params.invitationId) throw problem('not_found');
+        const revision = parseIfMatch(request);
+        const credentialId = 'credentialId' in request.body ? request.body.credentialId : null;
+        const fields = [revision, vendorId, uploadId, documentType, expiresOn];
+        if (renewal) fields.push('renewal', credentialId);
+        const hash = onboardingTokenHash(JSON.stringify(fields));
+        const saved = await platformTx(
+          request,
+          operation,
+          async (tx) => {
+            const invite = await owner(tx, vendorId, token, userId, true);
+            const scope = inVendor(credentials, invite);
+            const [prior] = await tx
+              .select()
+              .from(credentials)
+              .where(and(scope, eq(credentials.clientRequestId, clientRequestId)));
+            if (prior && (prior.createdByUserId !== userId || prior.requestHash !== hash))
+              throw problem('conflict', 'This request already submitted a different credential.');
+            const [file] = await tx
+              .select()
+              .from(uploads)
+              .where(
+                and(
+                  inVendor(uploads, invite),
+                  eq(uploads.id, uploadId),
+                  eq(uploads.ownerUserId, userId),
+                ),
+              );
+            if (!file) throw problem('not_found');
+            if (prior) return { row: prior, file, created: false };
+            const [alreadyUsed] = await tx
+              .select({ id: credentials.id })
+              .from(credentials)
+              .where(and(scope, eq(credentials.uploadId, uploadId)));
+            if (alreadyUsed)
+              throw problem('conflict', 'This scanned upload already has a credential receipt.');
+            const [latest] = await tx
+              .select({ id: credentials.id, revision: credentials.revision })
+              .from(credentials)
+              .where(and(scope, eq(credentials.documentType, documentType)))
+              .orderBy(desc(credentials.revision))
+              .limit(1);
+            assertRevision(latest?.revision ?? 0, revision);
+            if (renewal) {
+              if (latest && credentialId !== latest.id)
+                throw problem(
+                  'precondition_failed',
+                  'Select the current credential revision to renew.',
+                );
+              if (
+                !latest &&
+                (credentialId ||
+                  !RequiredVendorQualificationCredentials.some((type) => type === documentType))
+              )
+                throw problem(
+                  'validation_failed',
+                  'Renew an existing or required credential type.',
+                );
+            }
 
-          if (documentType !== 'w9' && !expiresOn)
-            throw problem(
-              'validation_failed',
-              'Enter the expiration date for this credential type.',
-            );
-          const { effectiveOn } = await companyPricing(tx, invite.orgId);
-          if (expiresOn && expiresOn < effectiveOn)
-            throw problem(
-              'validation_failed',
-              'Upload a credential with a current expiration date.',
-            );
-          await readVendorCredential(app.storage, file);
-          await tx.execute(sql`select set_config('app.org_id', ${invite.orgId}, true)`);
-          const [row] = await tx
-            .insert(credentials)
-            .values({
+            if (documentType !== 'w9' && !expiresOn)
+              throw problem(
+                'validation_failed',
+                'Enter the expiration date for this credential type.',
+              );
+            const { effectiveOn } = await companyPricing(tx, invite.orgId);
+            if (expiresOn && expiresOn < effectiveOn)
+              throw problem(
+                'validation_failed',
+                'Upload a credential with a current expiration date.',
+              );
+            await readVendorCredential(app.storage, file);
+            await tx.execute(sql`select set_config('app.org_id', ${invite.orgId}, true)`);
+            const [row] = await tx
+              .insert(credentials)
+              .values({
+                orgId: invite.orgId,
+                vendorId,
+                uploadId,
+                documentType,
+                revision: revision + 1,
+                expiresOn,
+                isRenewal: renewal,
+                renewalOfId: credentialId,
+                createdByUserId: userId,
+                clientRequestId,
+                requestHash: hash,
+              })
+              .returning();
+            if (!row) throw problem('internal');
+            await tx.insert(reviewTasks).values({
+              credentialId: row.id,
               orgId: invite.orgId,
               vendorId,
-              uploadId,
-              documentType,
-              revision: revision + 1,
-              expiresOn,
-              createdByUserId: userId,
-              clientRequestId,
-              requestHash: hash,
-            })
-            .returning();
-          if (!row) throw problem('internal');
-          await tx.insert(reviewTasks).values({
-            credentialId: row.id,
-            orgId: invite.orgId,
-            vendorId,
-            assignedToUserId: invite.invitedByUserId,
-          });
-          await audit(
-            tx,
-            invite.orgId,
-            userId,
-            'vendor_onboarding',
-            vendorId,
-            'vendor.credential_submitted',
-            null,
-            { credentialId: row.id, documentType, revision: row.revision, expiresOn },
-          );
-          await enqueue(tx, {
-            orgId: invite.orgId,
-            task: 'vendor.credential_submitted',
-            aggregateType: 'vendor_onboarding',
-            aggregateId: vendorId,
-            payload: { credentialId: row.id },
-            correlationId: request.id,
-            jobKey: 'vendor.credential_submitted:' + row.id,
-          });
-          return { row, file, created: true };
-        },
-        { orgId: null, userId },
-      );
-      setEtag(reply, saved.row.revision);
-      return reply
-        .header('cache-control', cache)
-        .code(saved.created ? 201 : 200)
-        .send(vendorCredentialDto(saved.row, saved.file));
-    },
-  );
+              assignedToUserId: invite.invitedByUserId,
+            });
+            await audit(
+              tx,
+              invite.orgId,
+              userId,
+              'vendor_onboarding',
+              vendorId,
+              renewal ? 'vendor.credential_renewed' : 'vendor.credential_submitted',
+              null,
+              {
+                credentialId: row.id,
+                documentType,
+                revision: row.revision,
+                expiresOn,
+                renewalOfId: credentialId,
+              },
+            );
+            await enqueue(tx, {
+              orgId: invite.orgId,
+              task: 'vendor.credential_submitted',
+              aggregateType: 'vendor_onboarding',
+              aggregateId: vendorId,
+              payload: { credentialId: row.id },
+              correlationId: request.id,
+              jobKey: 'vendor.credential_submitted:' + row.id,
+            });
+            return { row, file, created: true };
+          },
+          { orgId: null, userId },
+        );
+        setEtag(reply, saved.row.revision);
+        return reply
+          .header('cache-control', cache)
+          .code(saved.created ? 201 : 200)
+          .send(vendorCredentialDto(saved.row, saved.file));
+      },
+    );
+  }
+  registerSubmission(root, false);
+  registerSubmission(root + '/renewals', true);
 
   app.post(
     root + '/history',
@@ -292,7 +348,7 @@ const vendorOnboardingCredentials: FastifyPluginAsyncZod = async (app) => {
       schema: {
         tags,
         params,
-        body: VendorOnboardingAccess,
+        body: VendorCredentialAccess,
         response: { 200: VendorCredentialList },
       },
     },
@@ -315,7 +371,7 @@ const vendorOnboardingCredentials: FastifyPluginAsyncZod = async (app) => {
       schema: {
         tags,
         params: params.extend({ credentialId: z.uuid() }),
-        body: VendorOnboardingAccess,
+        body: VendorCredentialAccess,
       },
     },
     async (request, reply) => {

@@ -291,6 +291,36 @@ test('submits the verified vendor profile through an authenticated return from t
         ).toContainText(/Insurance certificate revision [1-9]\d*, License revision [1-9]\d*/);
       });
     }
+
+    if (fixturePdf && process.env.E2E_VENDOR_RENEWAL === '1') {
+      await test.step('renews from the owned profile and retains the earlier reviewed document', async () => {
+        await portal.goto('/portal/vendor/profile');
+        const chooser = portal.getByRole('combobox', { name: /^Vendor profile/ });
+        const selected = await chooser
+          .getByRole('option', { name: new RegExp('^' + legalName) })
+          .getAttribute('value');
+        expect(selected).toBeTruthy();
+        await chooser.selectOption(selected!);
+        await portal.locator('summary').filter({ hasText: 'Compliance documents' }).click();
+        await portal.getByRole('button', { name: 'Renew insurance certificate' }).click();
+        await portal.getByLabel('Credential expiration').fill('2099-12-31');
+        await portal.getByLabel('Private credential file').setInputFiles({
+          name: 'Synthetic-renewal-' + nonce + '.pdf',
+          mimeType: 'application/pdf',
+          buffer: await readFile(fixturePdf),
+        });
+        await portal.getByRole('button', { name: 'Submit credential renewal' }).click();
+        await expect(
+          portal
+            .getByRole('status')
+            .filter({ hasText: 'Insurance certificate renewal was submitted for review.' }),
+        ).toBeVisible({ timeout: 20_000 });
+        const history = portal.getByRole('list', { name: 'Credential history' });
+        await expect(history).toContainText('Insurance certificate · Revision 1');
+        await expect(history).toContainText('Synthetic-renewal-' + nonce);
+        await expect(history).toContainText('Renewal');
+      });
+    }
   } finally {
     await supplier.close();
   }

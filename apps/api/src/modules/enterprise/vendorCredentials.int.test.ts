@@ -220,7 +220,7 @@ it('scans and versions the private vendor credential while withholding W-9 docum
   expect((await call(context, 'GET', buyerDownload, { as: buyer.owner })).statusCode).toBe(503);
 }, 90_000);
 
-it('approves only current required credentials and freezes the reviewed qualification evidence', async () => {
+it('freezes current qualification evidence and retains it when an expired credential is renewed', async () => {
   const buyer = await createCompany(context, { roles: ['reviewer', 'crew_manager'] });
   const foreign = await createCompany(context);
   for (const as of [buyer.owner, foreign.owner]) {
@@ -404,7 +404,7 @@ it('approves only current required credentials and freezes the reviewed qualific
     412,
   );
 
-  await credential('insurance', 2, '2099-12-04');
+  const latestInsurance = await credential('insurance', 2, '2099-12-04');
   const latest = await call(context, 'GET', qualified, { as: review });
   expect(latest.json()).toMatchObject({ status: 'approved', history: [receipt] });
   expect(latest.json().credentials[0]).toMatchObject({ type: 'insurance', revision: 3 });
@@ -428,4 +428,76 @@ it('approves only current required credentials and freezes the reviewed qualific
   expect(events).toHaveLength(1);
   expect(events[0]).toMatchObject({ status: 'dispatched' });
   expect(JSON.stringify(events)).not.toMatch(/QUAL-212|sha256|token|@/i);
+
+  // Advance the isolated fixture past the original invite and review date.
+  await context.owner.client`
+    update enterprise_suite.vendor_onboarding_invites
+    set invited_at = now() - interval '8 days', expires_at = now() - interval '1 day'
+    where id = ${vendorId}
+  `;
+  await context.owner.client`
+    update enterprise_suite.vendor_qualification_decisions set next_review_on = '2000-01-01'
+    where id = ${receipt.id}
+  `;
+  const directory = await call(context, 'GET', '/v1/portal/vendor/profiles', { as });
+  expect(directory.statusCode, directory.body).toBe(200);
+  expect(directory.json()).toEqual({
+    items: [{ id: vendorId, legalName: 'Utility Design Fixture', company: buyer.displayName }],
+  });
+  const strangers = await call(context, 'GET', '/v1/portal/vendor/profiles', { as: foreign.owner });
+  expect(strangers.json()).toEqual({ items: [] });
+  expect(
+    (await call(context, 'POST', portal + '/credentials/history', { as, body: { token } }))
+      .statusCode,
+  ).toBe(404);
+  expect(
+    (await call(context, 'POST', portal + '/credentials/history', { as: foreign.owner, body: {} }))
+      .statusCode,
+  ).toBe(404);
+  const renewedFile = await call(context, 'POST', portal + '/credentials/uploads', {
+    as,
+    body: {
+      filename: 'renewed-insurance.pdf',
+      contentBase64: document.toString('base64'),
+      clientRequestId: randomUUID(),
+    },
+  });
+  expect(renewedFile.statusCode, renewedFile.body).toBe(201);
+  const renewal = {
+    vendorId,
+    credentialId: latestInsurance.id,
+    uploadId: renewedFile.json().id,
+    documentType: 'insurance',
+    expiresOn: '2099-12-12',
+    clientRequestId: randomUUID(),
+  };
+  const renew = (body: object, actor = as) =>
+    call(context, 'POST', portal + '/credentials/renewals', {
+      as: actor,
+      body,
+      headers: { 'if-match': '"3"' },
+    });
+  expect((await renew(renewal, foreign.owner)).statusCode).toBe(404);
+  expect((await renew({ ...renewal, credentialId: insurance.id })).statusCode).toBe(412);
+  expect((await renew({ ...renewal, expiresOn: undefined })).statusCode).toBe(400);
+  const replayed = await Promise.all([renew(renewal), renew(renewal)]);
+  expect(
+    replayed.map(({ statusCode }) => statusCode).sort(),
+    replayed.map(({ body }) => body).join('\n'),
+  ).toEqual([200, 201]);
+  const replacement = replayed[0]!.json();
+  expect(replayed[1]!.json()).toEqual(replacement);
+  expect(replacement).toMatchObject({
+    renewal: true,
+    renewalOfId: latestInsurance.id,
+    revision: 4,
+    status: 'awaiting_review',
+  });
+  const history = await call(context, 'POST', portal + '/credentials/history', { as, body: {} });
+  expect(history.json().items).toEqual(expect.arrayContaining([latestInsurance, replacement]));
+  const stillDue = await call(context, 'GET', qualified, { as: review });
+  expect(stillDue.json()).toMatchObject({
+    status: 'review_due',
+    history: [{ id: receipt.id, reviewedCredentials: receipt.reviewedCredentials }],
+  });
 }, 90_000);

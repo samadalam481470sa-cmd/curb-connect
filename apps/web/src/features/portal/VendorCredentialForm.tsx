@@ -1,6 +1,8 @@
 'use client';
 
 import {
+  RenewVendorCredential,
+  RequiredVendorQualificationCredentials,
   StageVendorCredentialUpload,
   SubmitVendorCredential,
   VENDOR_COMPLIANCE_MAX_BYTES,
@@ -28,11 +30,12 @@ export function VendorCredentialForm({
   token,
 }: {
   invitationId: string;
-  token: string;
+  token: string | null;
 }) {
   const endpoint = '/v1/portal/vendor/onboarding/' + invitationId + '/credentials';
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [renewal, setRenewal] = useState<{ id: string | null; revision: number } | null>(null);
   const [documentType, setType] = useState<z.infer<typeof VendorCredentialType>>('insurance');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -55,19 +58,30 @@ export function VendorCredentialForm({
     mutationFn: ({
       command,
       revision,
+      renew,
     }: {
-      command: z.infer<typeof SubmitVendorCredential>;
+      command: z.infer<typeof SubmitVendorCredential> | z.infer<typeof RenewVendorCredential>;
       revision: number;
-    }) => api.post(endpoint, command, { schema: VendorCredentialReceipt, ifMatch: revision }),
+      renew: boolean;
+    }) =>
+      api.post(renew ? endpoint + '/renewals' : endpoint, command, {
+        schema: VendorCredentialReceipt,
+        ifMatch: revision,
+      }),
     onSuccess: async (receipt) => {
-      setNotice(labels[receipt.documentType] + ' was submitted for review.');
+      setNotice(
+        labels[receipt.documentType] +
+          (receipt.renewal ? ' renewal was submitted for review.' : ' was submitted for review.'),
+      );
+      setRenewal(null);
       setEditing(false);
       attempt.current = null;
       submission.current = null;
       await history.refetch();
     },
   });
-  const latest = history.data?.items.find((item) => item.documentType === documentType);
+  const records = history.data?.items ?? [];
+  const latest = records.find((item) => item.documentType === documentType);
   const busy = pendingFile || submitCredential.isPending;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -98,20 +112,21 @@ export function VendorCredentialForm({
           { schema: VendorCredentialUpload },
         );
       const uploadId = attempt.current.file.id;
-      const revision = latest?.revision ?? 0;
-      const key = JSON.stringify([uploadId, documentType, expiresOn, revision]);
+      const revision = renewal?.revision ?? latest?.revision ?? 0;
+      const key = JSON.stringify([uploadId, documentType, expiresOn, revision, renewal?.id]);
       if (submission.current?.key !== key) submission.current = { key, id: crypto.randomUUID() };
-      await submitCredential.mutateAsync({
-        command: SubmitVendorCredential.parse({
-          vendorId: invitationId,
-          token,
-          uploadId,
-          documentType,
-          expiresOn,
-          clientRequestId: submission.current.id,
-        }),
-        revision,
-      });
+      const input = {
+        vendorId: invitationId,
+        token,
+        uploadId,
+        documentType,
+        expiresOn,
+        clientRequestId: submission.current.id,
+      };
+      const command = renewal
+        ? RenewVendorCredential.parse({ ...input, credentialId: renewal.id })
+        : SubmitVendorCredential.parse(input);
+      await submitCredential.mutateAsync({ command, revision, renew: Boolean(renewal) });
     } catch (cause) {
       setError(
         cause instanceof z.ZodError
@@ -144,14 +159,51 @@ export function VendorCredentialForm({
               {labels[row.documentType]} · Revision {row.revision} · Awaiting review ·{' '}
               {row.file.filename}
               {row.expiresOn && ' · Expires ' + row.expiresOn}
+              {row.renewal && ' · Renewal'}
+              {!editing &&
+                history.data?.items.find((item) => item.documentType === row.documentType)?.id ===
+                  row.id && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError('');
+                      setNotice('');
+                      setType(row.documentType);
+                      setRenewal(row);
+                      setEditing(true);
+                    }}
+                  >
+                    Renew {labels[row.documentType].toLowerCase()}
+                  </button>
+                )}
             </li>
           ))}
         </ul>
       )}
+      {history.data &&
+        !editing &&
+        RequiredVendorQualificationCredentials.filter(
+          (type) => !records.some((row) => row.documentType === type),
+        ).map((type) => (
+          <button
+            key={type}
+            type="button"
+            onClick={() => {
+              setError('');
+              setNotice('');
+              setType(type);
+              setRenewal({ id: null, revision: 0 });
+              setEditing(true);
+            }}
+          >
+            Renew required {labels[type].toLowerCase()}
+          </button>
+        ))}
       {history.data && !editing && (
         <button
           type="button"
           onClick={() => {
+            setRenewal(null);
             setEditing(true);
             setNotice('');
           }}
@@ -166,7 +218,7 @@ export function VendorCredentialForm({
             <select
               name="documentType"
               value={documentType}
-              disabled={busy}
+              disabled={busy || Boolean(renewal)}
               onChange={(event) => setType(VendorCredentialType.parse(event.target.value))}
             >
               {VendorCredentialType.options.map((value) => (
@@ -177,9 +229,15 @@ export function VendorCredentialForm({
             </select>
           </label>
           {latest && <p>Current submission is revision {latest.revision}.</p>}
+          {renewal?.id && <p>This renewal replaces revision {renewal.revision} after review.</p>}
           <label>
             Credential expiration
-            <input name="expiresOn" type="date" disabled={busy} required={documentType !== 'w9'} />
+            <input
+              name="expiresOn"
+              type="date"
+              disabled={busy}
+              required={Boolean(renewal) || documentType !== 'w9'}
+            />
           </label>
           <label>
             Private credential file
@@ -193,13 +251,18 @@ export function VendorCredentialForm({
           </label>
           {error && <p role="alert">{error}</p>}
           <button type="submit" disabled={busy}>
-            {busy ? 'Verifying document…' : 'Submit credential for review'}
+            {busy
+              ? 'Verifying document…'
+              : renewal
+                ? 'Submit credential renewal'
+                : 'Submit credential for review'}
           </button>
           <button
             type="button"
             disabled={busy}
             onClick={() => {
               setEditing(false);
+              setRenewal(null);
               setError('');
               attempt.current = null;
               submission.current = null;

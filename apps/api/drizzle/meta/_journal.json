@@ -1170,6 +1170,13 @@
       "when": 1796601600135,
       "tag": "0166_enterprise_vendor_qualification_decisions",
       "breakpoints": true
+    },
+    {
+      "idx": 167,
+      "version": "7",
+      "when": 1796601600136,
+      "tag": "0167_enterprise_vendor_credential_renewals",
+      "breakpoints": true
     }
   ]
 }

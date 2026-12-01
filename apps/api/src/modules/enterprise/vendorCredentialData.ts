@@ -30,6 +30,8 @@ export function vendorCredentialDto(row: VendorCredential, file: VendorUpload) {
     documentType: row.documentType,
     revision: row.revision,
     expiresOn: row.expiresOn,
+    renewal: row.isRenewal,
+    renewalOfId: row.renewalOfId,
     file: credentialUploadDto(file),
     createdAt: row.createdAt.toISOString(),
     status: 'awaiting_review',
