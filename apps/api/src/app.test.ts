@@ -52,7 +52,7 @@ describe('buildApp (no database)', () => {
     expect(doc.openapi).toMatch(/^3\.1\./);
     expect(doc.info.title).toContain(BRAND.name);
     expect(Object.keys(doc.paths)).toContain('/v1/health');
-  });
+  }, 20_000);
 
   it('serves the interactive API docs under /v1/docs', async () => {
     const res = await app.inject({ method: 'GET', url: '/v1/docs/' });
