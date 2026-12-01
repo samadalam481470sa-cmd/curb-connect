@@ -374,6 +374,7 @@ function PlanImportForm({
       title: fields.get('title'),
       revisionLabel: fields.get('revisionLabel'),
       versionIds: selected,
+      prepareTiles: fields.get('prepareTiles') === 'on',
     };
     try {
       const key = JSON.stringify(values);
@@ -397,6 +398,10 @@ function PlanImportForm({
       </label>
       <label>
         Revision label <input name="revisionLabel" required maxLength={60} />
+      </label>
+      <label>
+        <input type="checkbox" name="prepareTiles" defaultChecked disabled={mutation.isPending} />
+        Prepare high-resolution tiles for scanned sheets
       </label>
       <fieldset disabled={mutation.isPending}>
         <legend>Plan PDFs from the Document Vault</legend>

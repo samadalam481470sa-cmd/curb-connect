@@ -12,6 +12,7 @@ export const EnterpriseTakeoffPlanInput = z
       .min(1)
       .max(MAX_TAKEOFF_SOURCE_FILES)
       .refine((ids) => new Set(ids).size === ids.length, 'Add each document version once.'),
+    prepareTiles: z.boolean().optional(),
     clientRequestId: z.uuid(),
   })
   .strict();

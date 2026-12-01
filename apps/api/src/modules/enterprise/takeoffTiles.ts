@@ -10,9 +10,14 @@ import { enterpriseTakeoffTilePreparations as preparations } from '../../db/sche
 import { requireOrg, tenantTx } from '../../http/context';
 import { problem } from '../../http/problem';
 import { assertRevision, setEtag } from '../../http/revision';
-import { enqueue } from '../../jobs/outbox';
-import { audit, checkEnabled, checkProject } from './access';
+import { checkEnabled, checkProject } from './access';
 import { readVerifiedEnterpriseDocument } from './documentStorage';
+import {
+  preparationScope,
+  queueTakeoffTiles,
+  type TilePreparation,
+  type TileScope,
+} from './takeoffTilePreparation';
 import { takeoffTileObjectKey } from './takeoffTileWorker';
 
 const root = '/enterprise/projects/:projectId/takeoff/plan-sets/:planId/sheets/:sheetId/tiles';
@@ -30,20 +35,9 @@ const write = {
 } as const;
 const tags = ['enterprise'];
 const cache = 'private, no-store';
-type Scope = z.infer<typeof params> & { orgId: string };
-type Preparation = typeof preparations.$inferSelect;
 type ScanStatus = (typeof versions.$inferSelect)['scanStatus'];
 
-function preparationScope(scope: Scope) {
-  return and(
-    eq(preparations.orgId, scope.orgId),
-    eq(preparations.projectId, scope.projectId),
-    eq(preparations.planId, scope.planId),
-    eq(preparations.sheetId, scope.sheetId),
-  );
-}
-
-async function visibleSheet(tx: Tx, scope: Scope, sourceVersionId: string, edit = false) {
+async function visibleSheet(tx: Tx, scope: TileScope, sourceVersionId: string, edit = false) {
   await checkEnabled(tx, scope.orgId);
   await checkProject(tx, scope.orgId, scope.projectId, edit);
   const [row] = await tx
@@ -71,10 +65,10 @@ async function visibleSheet(tx: Tx, scope: Scope, sourceVersionId: string, edit 
 }
 
 function dto(
-  scope: Scope,
+  scope: TileScope,
   sourceVersionId: string,
   sourceScanStatus: ScanStatus,
-  row?: Preparation,
+  row?: TilePreparation,
 ) {
   return TakeoffTileStatus.parse({
     sheetId: scope.sheetId,
@@ -138,50 +132,13 @@ const takeoffTiles: FastifyPluginAsyncZod = async (app) => {
         assertRevision(prior?.revision ?? 0, expectedRevision);
         if (prior && prior.state !== 'failed')
           return { started: false, status: dto(scope, sourceVersionId, scanStatus, prior) };
-        const values = {
-          state: 'queued' as const,
-          errorCode: null,
-          revision: expectedRevision + 1,
-          requestId: clientRequestId,
+        const row = await queueTakeoffTiles(tx, scope, {
+          sourceVersionId,
+          clientRequestId,
+          expectedRevision,
           requestHash,
-          requestedByUserId: userId,
-          updatedAt: new Date(),
-        };
-        const [row] = prior
-          ? await tx
-              .update(preparations)
-              .set(values)
-              .where(and(filter, eq(preparations.revision, expectedRevision)))
-              .returning()
-          : await tx
-              .insert(preparations)
-              .values({ ...scope, sourceVersionId, ...values })
-              .returning();
-        if (!row) throw problem('conflict', 'The preparation changed. Refresh and try again.');
-        await audit(
-          tx,
-          orgId,
           userId,
-          'takeoff_tile_preparation',
-          row.id,
-          'takeoff.tiles_queued',
-          null,
-          { sheetId: scope.sheetId, sourceVersionId, revision: row.revision },
-        );
-        await enqueue(tx, {
-          orgId,
-          task: 'takeoff.tiles_prepare',
-          aggregateType: 'takeoff_tile_preparation',
-          aggregateId: row.id,
-          payload: {
-            projectId: scope.projectId,
-            planId: scope.planId,
-            sheetId: scope.sheetId,
-            preparationId: row.id,
-            queuedRevision: row.revision,
-          },
           correlationId: request.id,
-          jobKey: 'takeoff.tiles_prepare:' + row.id + ':' + row.revision,
         });
         return { started: true, status: dto(scope, sourceVersionId, scanStatus, row) };
       });

@@ -49,6 +49,95 @@ afterAll(async () => {
 });
 
 describe('Scoped high-resolution Takeoff tiles', () => {
+  it('queues each scanned sheet during import and deduplicates concurrent plan requests', async () => {
+    const company = await createCompany(ctx, { roles: ['estimator'] });
+    const estimator = company.as('estimator');
+    const api = (method: 'GET' | 'POST' | 'PUT', url: string, body?: object, as = estimator) =>
+      call(ctx, method, url, { as, body });
+    expect(
+      (await api('PUT', '/v1/enterprise/status', { enabled: true }, company.owner)).statusCode,
+    ).toBe(200);
+    const project = await api(
+      'POST',
+      '/v1/enterprise/projects',
+      { name: 'Scanned site plans' },
+      company.owner,
+    );
+    expect(project.statusCode, project.body).toBe(201);
+    const root = '/v1/enterprise/projects/' + project.json().id;
+    const pdf = Buffer.from(
+      pdfFromPages([
+        { width: 240, height: 180, content: '0 0 0 rg 15 15 120 90 re f' },
+        { width: 360, height: 250, content: '0 0 0 rg 15 15 200 120 re f' },
+      ]),
+    );
+    const source = await api(
+      'POST',
+      root + '/documents',
+      {
+        title: 'Scanned site drawings',
+        category: 'plans',
+        filename: 'scanned-site.pdf',
+        contentBase64: pdf.toString('base64'),
+        clientRequestId: randomUUID(),
+      },
+      company.owner,
+    );
+    expect(source.statusCode, source.body).toBe(201);
+    const version = source.json();
+    expect(version.scanStatus).toBe('clean');
+    const imports = root + '/takeoff/plan-sets';
+    const request = {
+      title: 'Imported scanned site',
+      revisionLabel: 'A',
+      versionIds: [version.id],
+      clientRequestId: randomUUID(),
+    };
+    const imported = await Promise.all([
+      api('POST', imports, request),
+      api('POST', imports, request),
+    ]);
+    expect(
+      imported.map(({ statusCode }) => statusCode).sort(),
+      imported.map(({ body }) => body).join('\n'),
+    ).toEqual([200, 201]);
+    const saved = imported[0]!.json();
+    expect(imported[1]!.json()).toEqual(saved);
+    expect(saved.sheetCount).toBe(2);
+    expect((await api('POST', imports, { ...request, prepareTiles: false })).statusCode).toBe(409);
+    const set = imports + '/' + saved.id;
+    const detail = await api('GET', set);
+    expect(detail.statusCode, detail.body).toBe(200);
+    const tilePaths = (detail.json() as { sheets: { id: string }[] }).sheets.map(
+      ({ id }: { id: string }) => set + '/sheets/' + id + '/tiles?sourceVersionId=' + version.id,
+    );
+    const initial = await Promise.all(tilePaths.map((path: string) => api('GET', path)));
+    expect(initial.map((rsp) => rsp.json().state)).toEqual(['queued', 'queued']);
+    const worker = buildTaskList({
+      platformDb: ctx.platformDb.db,
+      mail: ctx.mail,
+      mailer: createMailerClient(null),
+      config: ctx.config,
+      jobsiteMedia: { storage: ctx.storage, scanner: null },
+    });
+    await runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      noHandleSignals: true,
+      concurrency: 1,
+      taskList: { 'takeoff.tiles_prepare': worker['takeoff.tiles_prepare']! },
+      logger: new Logger(() => () => {}),
+    });
+    const ready = await Promise.all(tilePaths.map((path: string) => api('GET', path)));
+    expect(ready.map((rsp) => rsp.json().state)).toEqual(['ready', 'ready']);
+    expect(ready.map((rsp) => rsp.json().manifest.sourceSha256)).toEqual([
+      sha256Hex(pdf),
+      sha256Hex(pdf),
+    ]);
+    const events = await ctx.owner
+      .client`select status from public.domain_events where org_id = ${company.orgId} and event_type = 'takeoff.tiles_prepare'`;
+    expect(events).toEqual([{ status: 'dispatched' }, { status: 'dispatched' }]);
+  });
+
   it('prepares exact checked tiles for an earlier sheet and denies foreign access', async () => {
     const company = await createCompany(ctx, { roles: ['estimator', 'reviewer'] });
     const outsiders = await createCompany(ctx);
@@ -93,6 +182,7 @@ describe('Scoped high-resolution Takeoff tiles', () => {
       {
         title: 'Approved takeoff drawing',
         revisionLabel: 'Original A',
+        prepareTiles: false,
         versionIds: [initial.id],
         clientRequestId: randomUUID(),
       },

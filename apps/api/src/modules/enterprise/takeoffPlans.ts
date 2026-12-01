@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import {
@@ -26,6 +26,7 @@ import { problem } from '../../http/problem';
 import { PlanSheetLimitError, readPlanPdfSheets } from '../../services/plan-pdf';
 import { audit, checkEnabled, checkProject } from './access';
 import { readVerifiedEnterpriseDocument } from './documentStorage';
+import { queueTakeoffTiles } from './takeoffTilePreparation';
 
 const Project = z.object({ projectId: z.uuid() });
 const Plan = Project.extend({ planId: z.uuid() });
@@ -260,9 +261,22 @@ const takeoffPlans: FastifyPluginAsyncZod = async (app) => {
     async (request, reply) => {
       const { orgId, userId } = requireOrg(request);
       const { projectId } = request.params;
-      const { title, revisionLabel, versionIds, clientRequestId } = request.body;
+      const {
+        title,
+        revisionLabel,
+        versionIds,
+        clientRequestId,
+        prepareTiles = true,
+      } = request.body;
       const hash = createHash('sha256')
-        .update(JSON.stringify({ title, revisionLabel, versionIds }))
+        .update(
+          JSON.stringify({
+            title,
+            revisionLabel,
+            versionIds,
+            ...(!prepareTiles && { prepareTiles }),
+          }),
+        )
         .digest('hex');
       const input = await tenantTx(request, async (tx) => {
         await checkEnabled(tx, orgId);
@@ -276,6 +290,7 @@ const takeoffPlans: FastifyPluginAsyncZod = async (app) => {
             sha256Hex: versions.sha256Hex,
             byteSize: versions.byteSize,
             filename: versions.filename,
+            scanStatus: versions.scanStatus,
           })
           .from(versions)
           .innerJoin(documents, joinDocument())
@@ -320,6 +335,8 @@ const takeoffPlans: FastifyPluginAsyncZod = async (app) => {
       const result = await tenantTx(request, async (tx) => {
         await checkEnabled(tx, orgId);
         await checkProject(tx, orgId, projectId, true);
+        const lock = 'enterprise-takeoff-import:' + orgId + ':' + clientRequestId;
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${lock}, 0))`);
         const prior = await priorImport(tx, orgId, projectId, clientRequestId, hash);
         if (prior) return { plan: prior, created: false };
         const [plan] = await tx
@@ -337,15 +354,42 @@ const takeoffPlans: FastifyPluginAsyncZod = async (app) => {
           })
           .returning();
         if (!plan) throw new Error('Plan set insertion failed.');
-        await tx.insert(sheets).values(
-          parsed.map((page, i) => ({
-            ...page,
-            orgId,
-            projectId,
-            planId: plan.id,
-            ordinal: i + 1,
-          })),
-        );
+        const inserted = await tx
+          .insert(sheets)
+          .values(
+            parsed.map((page, i) => ({
+              ...page,
+              orgId,
+              projectId,
+              planId: plan.id,
+              ordinal: i + 1,
+            })),
+          )
+          .returning({ id: sheets.id, sourceVersionId: sheets.sourceVersionId });
+        if (prepareTiles) {
+          const scanned = new Set(
+            input.available.filter((item) => item.scanStatus === 'clean').map(({ id }) => id),
+          );
+          for (const sheet of inserted) {
+            if (!scanned.has(sheet.sourceVersionId)) continue;
+            const sourceVersionId = sheet.sourceVersionId;
+            const requestHash = createHash('sha256')
+              .update(JSON.stringify(['takeoff.import', sheet.id, sourceVersionId]))
+              .digest('hex');
+            await queueTakeoffTiles(
+              tx,
+              { orgId, projectId, planId: plan.id, sheetId: sheet.id },
+              {
+                sourceVersionId,
+                expectedRevision: 0,
+                clientRequestId,
+                requestHash,
+                userId,
+                correlationId: request.id,
+              },
+            );
+          }
+        }
         await audit(
           tx,
           orgId,
