@@ -251,7 +251,7 @@ test('submits the verified vendor profile through an authenticated return from t
         for (const [value, label] of [
           ['insurance', 'Insurance certificate'],
           ['license', 'License'],
-        ]) {
+        ] as const) {
           await portal.getByRole('button', { name: 'Upload compliance document' }).click();
           await portal.getByLabel('Credential type').selectOption(value);
           await portal.getByLabel('Credential expiration').fill('2099-01-01');
