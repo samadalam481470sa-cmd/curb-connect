@@ -1304,6 +1304,10 @@ const HANDLERS: Record<JobTask, Handler> = {
     const { rateId } = BidFxRateEvent.parse(payload);
     await inOrg(deps, payload.orgId, (tx) => notifyBidFxRate(tx, payload.orgId, payload.eventId, rateId));
   },
+  'bid.vendor_response_review_prepared': async (payload, deps) => {
+    const event = RfqResponseEvent.parse(payload);
+    await inOrg(deps, payload.orgId, (tx) => notifyRfqResponse(tx, payload.orgId, payload.eventId, event, 'bid.vendor_response_review_prepared'));
+  },
   'bid.vendor_response_received': async (payload, deps) => {
     const event = RfqResponseEvent.parse(payload);
     await inOrg(deps, payload.orgId, (tx) => notifyRfqResponse(tx, payload.orgId, payload.eventId, event));

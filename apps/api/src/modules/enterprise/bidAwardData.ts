@@ -20,6 +20,7 @@ import {
 } from '../../db/schema/enterprisePurchasing';
 import type { Tx } from '../../db/runtime';
 import { problem } from '../../http/problem';
+import { assertReviewedVendorQuoteCurrent } from './rfqReviewSources';
 import { approvedBudgetAllocation } from './budgetAllocation';
 import { projectPurchaseCommitments } from './purchaseCommitmentData';
 
@@ -93,6 +94,7 @@ export async function qualifiedBid(
     .from(quotes)
     .where(and(quoteScope(scope), eq(quotes.id, quoteId)));
   if (!quote) throw problem('not_found');
+  await assertReviewedVendorQuoteCurrent(tx, scope, quoteId);
   if (quote.validThrough < companyDay) throw problem('conflict', 'The selected quote expired.');
   if (quote.comparisonDetails && quote.comparisonDetails.sourceCurrency !== 'USD') {
     throw problem('conflict', 'An approved currency conversion is required for this quote.');

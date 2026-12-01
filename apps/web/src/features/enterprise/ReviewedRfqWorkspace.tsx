@@ -35,10 +35,12 @@ export function ReviewedRfqWorkspace({
   projectId,
   keyPrefix,
   onMutated,
+  onOpenPackage,
 }: {
   projectId: string;
   keyPrefix: readonly unknown[];
   onMutated: () => Promise<unknown>;
+  onOpenPackage: (id: string) => void;
 }) {
   const { api } = useApi();
   const canReview = useSession().can('org:settings_update');
@@ -140,6 +142,9 @@ export function ReviewedRfqWorkspace({
             <RfqResponseHistory
               path={path + '/' + row.packageId + '/responses'}
               packageId={row.packageId}
+              packageRevision={row.packageRevision}
+              onPrepared={refreshed}
+              onOpenReview={() => onOpenPackage(row.packageId)}
               queryKey={[...key, row.packageId]}
             />
           )}

@@ -1,8 +1,8 @@
 'use client';
 
-import { ProjectRfqResponseList } from '@fieldline/contracts';
-import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { ProjectRfqResponseList, VendorResponseReviewReceipt } from '@fieldline/contracts';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useRef, useState } from 'react';
 import { errorHint } from '../../lib/api';
 import { useApi } from '../../lib/session';
 import { EnterpriseBidComparison } from './EnterpriseBidComparison';
@@ -11,10 +11,16 @@ import { estimatePrice } from './estimateDisplay';
 export function RfqResponseHistory({
   path,
   packageId,
+  packageRevision,
+  onPrepared,
+  onOpenReview,
   queryKey,
 }: {
   path: string;
   packageId: string;
+  packageRevision: number;
+  onPrepared: () => Promise<unknown>;
+  onOpenReview: () => void;
   queryKey: readonly unknown[];
 }) {
   const { api } = useApi();
@@ -24,6 +30,40 @@ export function RfqResponseHistory({
     queryFn: () => api.get(path, { schema: ProjectRfqResponseList }),
     enabled: open,
   });
+  const attempt = useRef<{ responseId: string; id: string } | null>(null);
+  const prepare = useMutation({
+    mutationFn: ({
+      responseId,
+      clientRequestId,
+    }: {
+      responseId: string;
+      clientRequestId: string;
+    }) =>
+      api.post(
+        path + '/' + responseId + '/prepare-review',
+        {
+          expectedPackageRevision: packageRevision,
+          clientRequestId,
+        },
+        { schema: VendorResponseReviewReceipt },
+      ),
+    onSuccess: async () => {
+      await Promise.all([responses.refetch(), onPrepared()]);
+    },
+    onError: async () => {
+      await Promise.all([responses.refetch(), onPrepared()]);
+    },
+  });
+  const latest = new Map<string, number>();
+  for (const item of responses.data?.items ?? []) {
+    latest.set(item.invitationId, Math.max(item.revision, latest.get(item.invitationId) ?? 0));
+  }
+  function prepareReview(responseId: string) {
+    if (prepare.isPending) return;
+    if (attempt.current?.responseId !== responseId)
+      attempt.current = { responseId, id: crypto.randomUUID() };
+    prepare.mutate({ responseId, clientRequestId: attempt.current.id });
+  }
   return (
     <details onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>Vendor response history</summary>
@@ -71,6 +111,26 @@ export function RfqResponseHistory({
             Subtotal {estimatePrice(row.subtotalMinor, row.currency)} · Tax{' '}
             {estimatePrice(row.taxMinor, row.currency)}
           </p>
+          {row.preparedQuoteId && (
+            <div>
+              <p>Prepared for responsiveness review.</p>
+              <button type="button" onClick={onOpenReview}>
+                Open responsiveness review
+              </button>
+            </div>
+          )}
+          {!row.preparedQuoteId && row.revision === latest.get(row.invitationId) && (
+            <button
+              type="button"
+              disabled={prepare.isPending}
+              onClick={() => prepareReview(row.id)}
+            >
+              Prepare responsiveness review
+            </button>
+          )}
+          {prepare.error && prepare.variables?.responseId === row.id && (
+            <p role="alert">{errorHint(prepare.error)}</p>
+          )}
           {row.inclusions.length > 0 && <p>Inclusions · {row.inclusions.join(' · ')}</p>}
           {row.exclusions.length > 0 && <p>Exclusions · {row.exclusions.join(' · ')}</p>}
           {row.alternates.length > 0 && (

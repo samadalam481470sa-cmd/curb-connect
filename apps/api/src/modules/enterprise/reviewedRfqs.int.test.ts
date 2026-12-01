@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { enterpriseBidReviewCriteria } from '@fieldline/contracts';
 import { Logger, runOnce } from 'graphile-worker';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { pdfFromPages } from '../../../test/fixtures/plan-pdf';
@@ -31,6 +32,7 @@ afterEach(async () => {
     await sql`set local session_replication_role = replica`;
     for (const table of [
       'bid_rfq_deadline_extensions',
+      'bid_rfq_review_sources',
       'bid_fx_rates',
       'bid_rfq_clarification_replies',
       'bid_rfq_clarifications',
@@ -522,7 +524,7 @@ describe('Qualified Enterprise RFQ invitations', () => {
 });
 
 describe('Vendor-specific Enterprise RFQ delivery', () => {
-  it('preserves private bid terms and compares quoted and unpriced alternate options', async () => {
+  it('preserves private bid terms and compares alternates and pins only the current vendor response for review', async () => {
     const company = await createCompany(context, { roles: ['reviewer'] });
     const outsider = await createCompany(context);
     const owner = company.owner;
@@ -1290,7 +1292,7 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
       const expired = await guest(first.path, first.token);
       expect(expired.statusCode, expired.body).toBe(200);
       expect(expired.json()).toMatchObject({ dueAt: draft.dueAt, respondingOpen: false });
-      const late = await guestQuote(quotePath, lateQuote);
+      const late = await guestQuote(quotePath, { ...lateQuote, alternates: alternateEntries });
       expect(late.statusCode, late.body).toBe(409);
       expect(late.json().detail).toMatch(/record an extension/);
       expect((await guestQuote(quotePath, quote)).json()).toEqual(original);
@@ -1352,7 +1354,7 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
       expect(reopened.statusCode, reopened.body).toBe(200);
       expect(reopened.json()).toMatchObject({ dueAt: extension.dueAt, respondingOpen: true });
       expect(reopened.body).not.toContain(extension.reason);
-      const accepted = await guestQuote(quotePath, lateQuote);
+      const accepted = await guestQuote(quotePath, { ...lateQuote, alternates: alternateEntries });
       expect(accepted.statusCode, accepted.body).toBe(201);
       const history = await guest(quotePath + '/history', first.token);
       expect(history.json().items).toEqual([
@@ -1380,6 +1382,123 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
       dueAt: draft.dueAt,
       issue: frozen.issue,
     });
+
+    const nativePath = root + '/bid-packages/' + draft.packageId;
+    const receipts = await ok('GET', target + '/responses', 200);
+    const currentVendorQuote = receipts.items.find(
+      (item: { invitationId: string; revision: number }) =>
+        item.invitationId === firstInvitation.id && item.revision === 3,
+    );
+    const prepareInput = {
+      expectedPackageRevision: frozen.packageRevision,
+      clientRequestId: randomUUID(),
+    };
+    const prepareRoute = (id: string) => target + '/responses/' + id + '/prepare-review';
+    expect((await api('POST', prepareRoute(revision.id), prepareInput)).statusCode).toBe(412);
+    expect(
+      (await api('POST', prepareRoute(currentVendorQuote.id), prepareInput, undefined, reviewer))
+        .statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await api(
+          'POST',
+          prepareRoute(currentVendorQuote.id),
+          prepareInput,
+          undefined,
+          outsider.owner,
+        )
+      ).statusCode,
+    ).toBe(404);
+    const preparing = await Promise.all([
+      api('POST', prepareRoute(currentVendorQuote.id), prepareInput),
+      api('POST', prepareRoute(currentVendorQuote.id), prepareInput),
+    ]);
+    expect(
+      preparing.map(({ statusCode }) => statusCode).sort(),
+      preparing.map(({ body }) => body).join('\n'),
+    ).toEqual([200, 201]);
+    const native = preparing[0]!.json();
+    expect(preparing[1]!.json()).toEqual(native);
+    expect(native).toMatchObject({
+      responseId: currentVendorQuote.id,
+      packageRevision: frozen.packageRevision + 1,
+    });
+    const nativePackage = await ok('GET', nativePath, 200);
+    expect(nativePackage.package).toMatchObject({ status: 'collecting', awardedQuoteId: null });
+    expect(nativePackage.quotes).toEqual([
+      expect.objectContaining({
+        id: native.quoteId,
+        vendorName: 'Private vendor 0',
+        amountMinor: currentVendorQuote.totalMinor,
+        createdAt: currentVendorQuote.receivedAt,
+        requiresAwardApproval: true,
+      }),
+    ]);
+    expect((await ok('GET', target + '/responses', 200)).items).toContainEqual(
+      expect.objectContaining({
+        id: currentVendorQuote.id,
+        preparedQuoteId: native.quoteId,
+        receivedAt: currentVendorQuote.receivedAt,
+        totalMinor: currentVendorQuote.totalMinor,
+      }),
+    );
+    const nativeComparison = await ok('POST', nativePath + '/compare', 200, {
+      bidPackageId: draft.packageId,
+      responseRevisionIds: [native.quoteId],
+      normalizeCurrency: 'USD',
+    });
+    expect(nativeComparison.responses).toMatchObject([
+      {
+        responseRevisionId: native.quoteId,
+        sourceAmountMinor: currentVendorQuote.subtotalMinor,
+        lines: currentVendorQuote.lines,
+        alternates: currentVendorQuote.alternates,
+      },
+    ]);
+    const reviewPath = nativePath + '/quotes/' + native.quoteId + '/reviews';
+    const reviewInput = {
+      outcome: 'responsive',
+      checklist: enterpriseBidReviewCriteria.map((criterion) => ({
+        criterion,
+        result: 'meets',
+        evidence: 'Verified against the current quote terms.',
+      })),
+      rationale: 'Reviewed the vendor scope and qualifications against the issued packet.',
+      exceptionNote: null,
+      clientRequestId: randomUUID(),
+    };
+    const reviewed = await ok('POST', reviewPath, 201, reviewInput, native.packageRevision);
+    expect(reviewed).toMatchObject({ quoteId: native.quoteId, outcome: 'responsive' });
+    expect((await ok('GET', nativePath, 200)).package.status).toBe('collecting');
+    const newerResponse = await guestQuote(quotePath, {
+      ...quote,
+      expectedRevision: 3,
+      clientRequestId: randomUUID(),
+      leadTimeDays: 11,
+    });
+    expect(newerResponse.statusCode, newerResponse.body).toBe(201);
+    const staleReview = await api(
+      'POST',
+      reviewPath,
+      { ...reviewInput, clientRequestId: randomUUID() },
+      reviewed.packageRevision,
+    );
+    expect(staleReview.statusCode, staleReview.body).toBe(412);
+    expect(staleReview.json().detail).toMatch(/latest vendor response/);
+    await runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      noHandleSignals: true,
+      concurrency: 1,
+      taskList: {
+        'bid.vendor_response_review_prepared': tasks['bid.vendor_response_review_prepared']!,
+      },
+      logger: new Logger(() => () => {}),
+    });
+    expect(
+      await context.owner
+        .client`select status from public.domain_events where org_id = ${company.orgId} and event_type = 'bid.vendor_response_review_prepared'`,
+    ).toEqual([{ status: 'dispatched' }]);
 
     const recorded = await context.owner.client`
       select payload from public.domain_events where org_id = ${company.orgId} and event_type = 'bid.rfq_delivery_queued'
@@ -1413,7 +1532,7 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
         quoteId: null,
         note: 'Responses are now closed.',
       },
-      frozen.packageRevision,
+      reviewed.packageRevision,
     );
     expect(
       (
@@ -1428,6 +1547,6 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
       (await ok('GET', target + '/responses', 200)).items
         .filter((item: { invitationId: string }) => item.invitationId === firstInvitation.id)
         .map((item: { revision: number }) => item.revision),
-    ).toEqual([3, 2, 1]);
+    ).toEqual([4, 3, 2, 1]);
   });
 });

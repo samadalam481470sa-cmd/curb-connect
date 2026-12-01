@@ -77,6 +77,7 @@ export * from './enterpriseDocuments';
 export * from './enterpriseRfqInvitations';
 export * from './enterpriseRfqClarifications';
 export * from './enterpriseRfqResponses';
+export * from './enterpriseRfqReviewSource';
 export * from './enterpriseRfqDelivery';
 export * from './enterpriseRfqDeadlines';
 export * from './enterpriseReviewedRfq';

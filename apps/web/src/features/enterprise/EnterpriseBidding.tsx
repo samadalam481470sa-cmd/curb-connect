@@ -49,6 +49,7 @@ export function EnterpriseBidding({ projectId }: { projectId: string }) {
   const key = [...orgKey(session.orgId, 'enterprise'), 'bid-packages', projectId];
   const path = '/v1/enterprise/projects/' + encodeURIComponent(projectId) + '/bid-packages';
   const [selectedId, setSelectedId] = useState('');
+  const packageDetails = useRef<HTMLDivElement>(null);
   const [creating, setCreating] = useState(false);
   const list = useInfiniteQuery({
     queryKey: [...key, 'list'],
@@ -99,7 +100,17 @@ export function EnterpriseBidding({ projectId }: { projectId: string }) {
           {message(list.error)}
         </p>
       )}
-      {list.isSuccess && <ReviewedRfqWorkspace projectId={projectId} keyPrefix={key} onMutated={invalidate} />}
+      {list.isSuccess && (
+        <ReviewedRfqWorkspace
+          projectId={projectId}
+          keyPrefix={key}
+          onMutated={invalidate}
+          onOpenPackage={(id) => {
+            setSelectedId(id);
+            requestAnimationFrame(() => packageDetails.current?.focus());
+          }}
+        />
+      )}
       {list.isSuccess && !items.length && (
         <p className="enterprise-empty">This project has no bid packages.</p>
       )}
@@ -130,7 +141,12 @@ export function EnterpriseBidding({ projectId }: { projectId: string }) {
               </button>
             )}
           </div>
-          <div>
+          <div
+            ref={packageDetails}
+            role="region"
+            aria-label="Selected bid package details"
+            tabIndex={-1}
+          >
             {!selectedId && (
               <p className="enterprise-empty">Select a package to view its quotes.</p>
             )}

@@ -895,7 +895,7 @@ test('sends an approved vendor link and opens the exact plan in a guest browser'
   }
 });
 
-test('preserves quoted and unpriced alternates in the vendor receipt and buyer comparison', async ({
+test('preserves quoted and unpriced alternates and records a responsiveness review', async ({
   page,
   browser,
   baseURL,
@@ -1143,6 +1143,26 @@ test('preserves quoted and unpriced alternates in the vendor receipt and buyer c
     await expect(pricedAlternates).toContainText('Reuse staging panels');
     await expect(pricedAlternates).toContainText('Optional site cover');
     await expect(comparison.getByText(/OPTIONAL · Alternate price unquoted/)).toBeVisible();
+
+    await comparison.getByRole('button', { name: 'Close comparison' }).click();
+    await panel.getByRole('button', { name: 'Prepare responsiveness review' }).click();
+    await expect(panel.getByText('Prepared for responsiveness review.')).toBeVisible();
+    await panel.getByRole('button', { name: 'Open responsiveness review' }).click();
+    const native = page.getByRole('region', { name: 'Selected bid package details' });
+    await native.getByRole('button', { name: 'Review responsiveness' }).click();
+    for (const criterion of ['scope', 'schedule', 'qualifications']) {
+      await native.locator('select[name="' + criterion + '"]').selectOption('meets');
+      await native
+        .locator('textarea[name="' + criterion + 'Evidence"]')
+        .fill('Confirmed against the submitted vendor revision.');
+    }
+    await native.getByLabel('Responsiveness decision').selectOption('responsive');
+    await native
+      .getByLabel('Review rationale')
+      .fill('The current scope and qualifications satisfy this request.');
+    await native.getByRole('button', { name: 'Save responsiveness review' }).click();
+    await expect(native.getByText(/Responsive · Review at revision/)).toBeVisible();
+    await expect(native.getByText(/ · Awarded/)).toHaveCount(0);
 
     const unauthenticated = new URL(link);
     unauthenticated.hash = '';

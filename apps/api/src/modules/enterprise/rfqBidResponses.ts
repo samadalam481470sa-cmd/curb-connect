@@ -2,11 +2,18 @@ import { createHash } from 'node:crypto';
 import {
   CompareEnterpriseBidResponses,
   EnterpriseBidComparison,
+  PrepareVendorResponseReview,
   ProjectRfqResponseList,
+  VendorResponseReviewReceipt,
 } from '@fieldline/contracts';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
+import {
+  enterpriseBidPackages as packages,
+  enterpriseBidQuotes as quotes,
+} from '../../db/schema/enterpriseBidding';
+import { enterpriseRfqReviewSources as reviewedSources } from '../../db/schema/enterpriseRfqReviewSources';
 import { enterpriseReviewedRfqs as drafts } from '../../db/schema/enterpriseReviewedRfq';
 import { enterpriseRfqInvitations as invitations } from '../../db/schema/enterpriseRfqInvitations';
 import {
@@ -15,14 +22,17 @@ import {
 } from '../../db/schema/enterpriseRfqResponses';
 import { requireOrg, tenantTx } from '../../http/context';
 import { problem } from '../../http/problem';
+import { assertRevision } from '../../http/revision';
+import { enqueue } from '../../jobs/outbox';
 import { safeFileName } from '../../storage';
 import { rfqResponseDto } from '../portal/vendorRfqResponses';
-import { checkEnabled, checkProject } from './access';
+import { audit, checkEnabled, checkProject } from './access';
 import { compareBidResponses } from './bidComparison';
 import { loadBidFxRates } from './bidFxData';
 import { getPackage } from './bidding';
 import { companyPricing } from './salesEstimateSources';
 import type { DeliveryScope } from './rfqDeliveryData';
+import { currentReviewedVendorResponse, reviewSourceScope } from './rfqReviewSources';
 
 const root = '/enterprise/projects/:projectId/reviewed-rfqs/:packageId/responses';
 const params = z.object({ projectId: z.uuid(), packageId: z.uuid() });
@@ -60,8 +70,16 @@ const rfqBidResponses: FastifyPluginAsyncZod = async (app) => {
           .where(scopeWhere(drafts, scope));
         if (!draft) throw problem('not_found');
         const found = await tx
-          .select({ row: responses, vendorName: invitations.vendorName })
+          .select({
+            row: responses,
+            vendorName: invitations.vendorName,
+            preparedQuoteId: reviewedSources.quoteId,
+          })
           .from(responses)
+          .leftJoin(
+            reviewedSources,
+            and(reviewSourceScope(scope), eq(reviewedSources.responseId, responses.id)),
+          )
           .innerJoin(
             invitations,
             and(scopeWhere(invitations, scope), eq(invitations.id, responses.invitationId)),
@@ -89,10 +107,11 @@ const rfqBidResponses: FastifyPluginAsyncZod = async (app) => {
             ),
           )
           .orderBy(asc(attachments.position));
-        return found.map(({ vendorName, row }) => ({
+        return found.map(({ vendorName, preparedQuoteId, row }) => ({
           ...rfqResponseDto(row, files),
           vendorName,
           invitationId: row.invitationId,
+          preparedQuoteId,
         }));
       });
       return reply.header('cache-control', cache).send({ items });
@@ -175,6 +194,138 @@ const rfqBidResponses: FastifyPluginAsyncZod = async (app) => {
         };
       });
       return reply.header('cache-control', cache).send(data);
+    },
+  );
+
+  app.post(
+    root + '/:responseId/prepare-review',
+    {
+      config: { ...config, rateLimit: { max: 15, timeWindow: '1 minute' } },
+      schema: {
+        tags,
+        params: params.extend({ responseId: z.uuid() }),
+        body: PrepareVendorResponseReview,
+        response: { 200: VendorResponseReviewReceipt, 201: VendorResponseReviewReceipt },
+      },
+    },
+    async (request, reply) => {
+      const { orgId, userId } = requireOrg(request);
+      const { projectId, packageId, responseId } = request.params;
+      const { expectedPackageRevision, clientRequestId } = request.body;
+      const scope = { orgId, projectId, packageId };
+      const result = await tenantTx(request, async (tx) => {
+        await checkEnabled(tx, orgId);
+        await checkProject(tx, orgId, projectId, 'share');
+        const pack = await getPackage(tx, orgId, projectId, packageId, true);
+        const [prior] = await tx
+          .select()
+          .from(reviewedSources)
+          .where(and(reviewSourceScope(scope), eq(reviewedSources.responseId, responseId)));
+        if (prior) return { row: prior, created: false };
+        assertRevision(pack.revision, expectedPackageRevision);
+        if (pack.status !== 'collecting')
+          throw problem('conflict', 'The bid package has a final decision.');
+        const [response] = await tx
+          .select({ invitationId: responses.invitationId })
+          .from(responses)
+          .where(and(scopeWhere(responses, scope), eq(responses.id, responseId)));
+        if (!response) throw problem('not_found');
+        const { latest, vendorName } = await currentReviewedVendorResponse(
+          tx,
+          scope,
+          response.invitationId,
+          responseId,
+        );
+        const currentQuotes = await tx
+          .select({ requestId: quotes.clientRequestId })
+          .from(quotes)
+          .where(
+            and(
+              eq(quotes.orgId, orgId),
+              eq(quotes.projectId, projectId),
+              eq(quotes.packageId, packageId),
+            ),
+          );
+        if (currentQuotes.some(({ requestId }) => requestId === clientRequestId))
+          throw problem('conflict', 'This request recorded another quote.');
+        if (currentQuotes.length >= 100)
+          throw problem('conflict', 'This package has reached its 100-quote limit.');
+        const [native] = await tx
+          .insert(quotes)
+          .values({
+            ...scope,
+            vendorName,
+            amountMinor: latest.totalMinor,
+            leadDays: latest.leadTimeDays,
+            validThrough: latest.validUntil,
+            qualifications: latest.inclusions.join(' · '),
+            comparisonDetails: {
+              sourceCurrency: latest.currency,
+              sourceBaseMinor: latest.subtotalMinor,
+              baseLines: latest.lines,
+              taxMinor: latest.taxMinor,
+              alternates: latest.alternates,
+              exclusions: latest.exclusions,
+            },
+            clientRequestId,
+            createdByUserId: userId,
+            createdAt: latest.receivedAt,
+          })
+          .returning({ id: quotes.id });
+        if (!native) throw problem('internal');
+        const [linked] = await tx
+          .insert(reviewedSources)
+          .values({
+            ...scope,
+            quoteId: native.id,
+            responseId,
+            invitationId: latest.invitationId,
+            preparedByUserId: userId,
+            packageRevision: pack.revision + 1,
+          })
+          .returning();
+        if (!linked) throw problem('internal');
+        await tx
+          .update(packages)
+          .set({ revision: linked.packageRevision })
+          .where(
+            and(
+              eq(packages.orgId, orgId),
+              eq(packages.projectId, projectId),
+              eq(packages.id, packageId),
+            ),
+          );
+        await audit(
+          tx,
+          orgId,
+          userId,
+          'bid_package',
+          packageId,
+          'bid.vendor_response_review_prepared',
+          null,
+          {
+            responseId,
+            quoteId: native.id,
+            invitationId: latest.invitationId,
+            packageRevision: linked.packageRevision,
+          },
+        );
+        await enqueue(tx, {
+          orgId,
+          task: 'bid.vendor_response_review_prepared',
+          aggregateType: 'bid_rfq_response',
+          aggregateId: responseId,
+          payload: { projectId, packageId, responseId },
+          correlationId: request.id,
+          jobKey: 'bid.vendor_response_review_prepared:' + responseId,
+        });
+        return { row: linked, created: true };
+      });
+      const { quoteId, packageRevision, preparedAt } = result.row;
+      return reply
+        .header('cache-control', cache)
+        .code(result.created ? 201 : 200)
+        .send({ responseId, quoteId, packageRevision, preparedAt: preparedAt.toISOString() });
     },
   );
 

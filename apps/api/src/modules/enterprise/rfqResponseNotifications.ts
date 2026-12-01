@@ -19,6 +19,9 @@ export async function notifyRfqResponse(
   orgId: string,
   eventId: string,
   { projectId, packageId, responseId }: z.infer<typeof RfqResponseEvent>,
+  eventType:
+    | 'bid.vendor_response_received'
+    | 'bid.vendor_response_review_prepared' = 'bid.vendor_response_received',
 ) {
   const action = 'org:settings_update' as const;
   const [record] = await tx
@@ -75,9 +78,12 @@ export async function notifyRfqResponse(
     recipientMembershipId: record.membership,
     category: 'system',
     channels: ['in_app'],
-    title: 'Vendor RFQ response received',
+    title:
+      eventType === 'bid.vendor_response_received'
+        ? 'Vendor RFQ response received'
+        : 'Vendor quote ready for responsiveness review',
     link: '/enterprise/bids',
-    dedupeKey: 'bid.vendor_response_received:' + responseId,
+    dedupeKey: eventType + ':' + responseId,
     correlationId: eventId,
   });
 }

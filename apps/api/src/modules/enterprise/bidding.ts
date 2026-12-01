@@ -37,6 +37,7 @@ import { enqueue } from '../../jobs/outbox';
 import { audit, checkEnabled, checkProject } from './access';
 import { compareBidResponses } from './bidComparison';
 import { loadBidFxRates } from './bidFxData';
+import { assertReviewedVendorQuoteCurrent } from './rfqReviewSources';
 import { requireBudgetProject } from './budgetAccess';
 import { companyPricing } from './salesEstimateSources';
 import {
@@ -423,6 +424,7 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
           .from(quotes)
           .where(and(quoteScope(orgId, projectId, packageId), eq(quotes.id, quoteId)));
         if (!quote) throw problem('not_found');
+        await assertReviewedVendorQuoteCurrent(tx, { orgId, projectId, packageId }, quoteId);
         const hasMissingScope = quote.comparisonDetails?.baseLines.some(
           ({ quantity, unitPriceMinor }) => quantity === null || unitPriceMinor === null,
         );

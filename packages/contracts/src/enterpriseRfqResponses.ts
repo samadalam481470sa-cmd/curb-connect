@@ -79,5 +79,6 @@ export const RfqResponseList = z.object({ items: z.array(RfqResponse) });
 export const ProjectRfqResponse = RfqResponse.extend({
   vendorName: z.string(),
   invitationId: z.uuid(),
+  preparedQuoteId: z.uuid().nullable().optional(),
 });
 export const ProjectRfqResponseList = z.object({ items: z.array(ProjectRfqResponse) });
