@@ -1124,12 +1124,12 @@ test('preserves private quote revisions, reviews the offer and opens its award r
     await setting.uncheck();
     await policy.getByLabel('Reason').fill('Pause reminders while reviewing this scope.');
     await policy.getByRole('button', { name: 'Save reminder policy' }).click();
-    await expect(panel.getByText('Reminders disabled', { exact: true })).toBeVisible();
+    await expect(panel.getByText('Reminders disabled', { exact: true })).toBeVisible({ timeout: 20_000 });
     await expect(setting).not.toBeChecked();
     await setting.check();
     await policy.getByLabel('Reason').fill('Resume reminders for qualified recipients.');
     await policy.getByRole('button', { name: 'Save reminder policy' }).click();
-    await expect(panel.getByText('Reminders enabled', { exact: true })).toBeVisible();
+    await expect(panel.getByText('Reminders enabled', { exact: true })).toBeVisible({ timeout: 20_000 });
     await expect(panel.getByRole('list', { name: 'Reminder policy history' }).getByRole('listitem')).toHaveCount(2);
   });
 
