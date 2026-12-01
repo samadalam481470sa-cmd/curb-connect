@@ -34,6 +34,7 @@ export const PrepareReviewedRfq = z.strictObject({
   dueAt: z.iso.datetime({ offset: true }),
   allowAlternates: z.boolean().optional(),
   siteVisitRequired: z.boolean().optional(),
+  autoRemind: z.boolean().optional(),
   clientRequestId: z.uuid(),
 });
 export const ReviewedRfqDocument = z.object({
@@ -59,6 +60,7 @@ export const ReviewedRfqDraft = z.object({
   dueAt: z.iso.datetime(),
   allowAlternates: z.boolean(),
   siteVisitRequired: z.boolean(),
+  autoRemind: z.boolean(),
   documents: z.array(ReviewedRfqDocument),
   costCodes: z.array(ReviewedRfqCostCode),
   preparedAt: z.iso.datetime(),

@@ -38,6 +38,7 @@ export const enterpriseReviewedRfqs = suite.table('bid_reviewed_rfqs', {
   dueAt: time('due_at').notNull(),
   allowAlternates: boolean('allow_alternates').notNull().default(false),
   siteVisitRequired: boolean('site_visit_required').notNull().default(false),
+  autoRemind: boolean('auto_remind').notNull().default(true),
   documents: jsonb('documents').$type<z.infer<typeof ReviewedRfqDocument>[]>().notNull(),
   costCodes: jsonb('cost_codes').$type<z.infer<typeof ReviewedRfqCostCode>[]>().notNull(),
   preparedByUserId: uuid('prepared_by_user_id').notNull(),

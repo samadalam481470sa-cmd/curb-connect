@@ -1077,6 +1077,25 @@ test('preserves private quote revisions, reviews the offer and opens its award r
   await delivery.getByRole('button', { name: 'Send private RFQ links' }).click();
   await expect(delivery.getByText(/Accepted by mail service/)).toBeVisible({ timeout: 30_000 });
 
+  await test.step('records a reminder override and restores enabled scheduling', async () => {
+    await panel.getByText('Deadline reminders', { exact: true }).click();
+    const policy = panel.getByRole('form', { name: 'Change deadline reminder policy' });
+    const setting = policy.getByLabel('Send reminders before the deadline');
+    await expect(setting).toBeChecked();
+    await expect(panel.getByRole('list', { name: 'Scheduled reminder receipts' }))
+      .toContainText(vendorName + ' · Scheduled');
+    await setting.uncheck();
+    await policy.getByLabel('Reason').fill('Pause reminders while reviewing this scope.');
+    await policy.getByRole('button', { name: 'Save reminder policy' }).click();
+    await expect(panel.getByText('Reminders disabled', { exact: true })).toBeVisible();
+    await expect(setting).not.toBeChecked();
+    await setting.check();
+    await policy.getByLabel('Reason').fill('Resume reminders for qualified recipients.');
+    await policy.getByRole('button', { name: 'Save reminder policy' }).click();
+    await expect(panel.getByText('Reminders enabled', { exact: true })).toBeVisible();
+    await expect(panel.getByRole('list', { name: 'Reminder policy history' }).getByRole('listitem')).toHaveCount(2);
+  });
+
   const recordPath = join(inboxDirectory!, recipient + '.json');
   const note = JSON.parse(await readFile(recordPath, 'utf8'));
   const link = note.text.match(/https?:\/\/\S+#rfq=[a-zA-Z0-9_-]+/)?.[0];

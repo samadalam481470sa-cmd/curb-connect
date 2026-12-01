@@ -219,7 +219,7 @@ const reviewedRfqs: FastifyPluginAsyncZod = async (app) => {
     async (request, reply) => {
       const { orgId, userId } = requireOrg(request);
       const scope = { orgId, ...request.params };
-      const { allowAlternates = false, siteVisitRequired = false, ...input } = request.body;
+      const { allowAlternates = false, siteVisitRequired = false, autoRemind = true, ...input } = request.body;
       const dueAt = new Date(input.dueAt);
       const requestHash = hash({
         ...input,
@@ -228,6 +228,7 @@ const reviewedRfqs: FastifyPluginAsyncZod = async (app) => {
         costCodeIds: [...input.costCodeIds].sort(),
         ...(allowAlternates && { allowAlternates }),
         ...(siteVisitRequired && { siteVisitRequired }),
+        ...(!autoRemind && { autoRemind }),
       });
       const saved = await tenantTx(request, async (tx) => {
         await checkEnabled(tx, orgId);
@@ -303,6 +304,7 @@ const reviewedRfqs: FastifyPluginAsyncZod = async (app) => {
             dueAt,
             allowAlternates,
             siteVisitRequired,
+            autoRemind,
             tradeId: template.tradeId,
             trade: template.trade,
             templateRevisionId: template.id,
@@ -324,6 +326,7 @@ const reviewedRfqs: FastifyPluginAsyncZod = async (app) => {
           dueAt,
           allowAlternates,
           siteVisitRequired,
+          autoRemind,
         });
         await enqueue(tx, {
           orgId,
@@ -403,6 +406,7 @@ const reviewedRfqs: FastifyPluginAsyncZod = async (app) => {
           templateRevisionId: record.row.templateRevisionId,
           allowAlternates: record.row.allowAlternates,
           siteVisitRequired: record.row.siteVisitRequired,
+          autoRemind: record.row.autoRemind,
           reason: input.reason,
         });
         await enqueue(tx, {

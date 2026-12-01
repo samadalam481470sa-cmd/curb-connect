@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { enterpriseBidReviewCriteria } from '@fieldline/contracts';
 import { Logger, runOnce } from 'graphile-worker';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -34,6 +35,8 @@ afterEach(async () => {
       'bid_rfq_deadline_extensions',
       'bid_rfq_outcomes',
       'bid_rfq_site_visit_waivers',
+      'bid_rfq_reminders',
+      'bid_rfq_reminder_policies',
       'bid_rfq_review_sources',
       'bid_fx_rates',
       'bid_rfq_clarification_replies',
@@ -530,8 +533,11 @@ describe('Qualified Enterprise RFQ invitations', () => {
 });
 
 describe('Vendor-specific Enterprise RFQ delivery', () => {
-  it('enforces required site visits with attendance or an authorized invitation waiver', async () => {
+  it('schedules zoned RFQ reminders and delivers one message to a qualified outstanding invitee', async () => {
     const company = await createCompany(context, { roles: ['reviewer'] });
+    await context.owner.client`
+      update public.organizations set timezone = 'America/Chicago' where id = ${company.orgId}
+    `;
     const outsider = await createCompany(context);
     const owner = company.owner;
     const reviewer = company.as('reviewer');
@@ -709,6 +715,19 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
       ),
     ).toBe(true);
     expect(JSON.stringify(queued)).not.toContain(recipientA);
+    const reminderPath = target + '/reminders';
+    expect(frozen.autoRemind).toBe(true);
+    expect((await api('GET', reminderPath, undefined, undefined, reviewer)).statusCode).toBe(403);
+    expect((await api('GET', reminderPath, undefined, undefined, outsider.owner)).statusCode).toBe(404);
+    const planned = (await ok('GET', reminderPath, 200)).items;
+    expect(planned).toHaveLength(2);
+    for (const record of planned) {
+      expect(record).toMatchObject({
+        status: 'queued', timezone: 'America/Chicago',
+        dueAt: draft.dueAt, scheduledAt: '2099-07-31T15:00:00.000Z',
+      });
+    }
+
     const tasks = buildTaskList({
       platformDb: context.platformDb.db,
       mail: context.mail,
@@ -723,6 +742,42 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
         taskList: { 'bid.rfq_delivery_queued': tasks['bid.rfq_delivery_queued']! },
         logger: new Logger(() => () => {}),
       });
+    const policyPath = target + '/reminder-policy';
+    expect(await ok('GET', policyPath, 200)).toEqual({
+      enabled: true, revision: 0, collecting: true, history: [],
+    });
+    const disabledPolicy = {
+      enabled: false, expectedRevision: 0, reason: 'Pause deadline reminders during procurement review.',
+      clientRequestId: randomUUID(),
+    };
+    expect((await api('PUT', policyPath, disabledPolicy, undefined, reviewer)).statusCode).toBe(403);
+    expect((await api('PUT', policyPath, disabledPolicy, undefined, outsider.owner)).statusCode).toBe(404);
+    const changes = await Promise.all([
+      api('PUT', policyPath, disabledPolicy), api('PUT', policyPath, disabledPolicy),
+    ]);
+    expect(changes.map(({ statusCode }) => statusCode).sort(), changes.map(({ body }) => body).join('\n'))
+      .toEqual([200, 201]);
+    expect(changes[0]!.json()).toEqual(changes[1]!.json());
+    const off = await ok('GET', policyPath, 200);
+    expect(off).toMatchObject({ enabled: false, revision: 1, history: [changes[0]!.json()] });
+    const restore = {
+      ...disabledPolicy, enabled: true, reason: 'Resume scheduled deadline reminders.',
+      clientRequestId: randomUUID(),
+    };
+    expect((await api('PUT', policyPath, restore)).statusCode).toBe(412);
+    await ok('PUT', policyPath, 201, { ...restore, expectedRevision: 1 });
+    expect((await ok('GET', reminderPath, 200)).items).toEqual(planned);
+    await runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      noHandleSignals: true, concurrency: 1,
+      taskList: { 'bid.rfq_reminder_policy_changed': tasks['bid.rfq_reminder_policy_changed']! },
+      logger: new Logger(() => () => {}),
+    });
+    expect(await context.owner.client`
+      select status from public.domain_events
+      where org_id = ${company.orgId} and event_type = 'bid.rfq_reminder_policy_changed'
+    `).toEqual([{ status: 'dispatched' }, { status: 'dispatched' }]);
+
     const before = context.mail.sent.length;
     await runWorker();
     await runWorker();
@@ -1387,6 +1442,11 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
     ).toEqual([200, 201]);
     const extension = extending[0]!.json();
     expect(extending[1]!.json()).toEqual(extension);
+    const rescheduled = (await ok('GET', reminderPath, 200)).items;
+    expect(rescheduled).toHaveLength(4);
+    expect(rescheduled.filter((entry: { dueAt: string }) => entry.dueAt === extension.dueAt))
+      .toHaveLength(2);
+
     expect(extension).toMatchObject({
       previousDueAt: draft.dueAt,
       dueAt: extensionInput.dueAt,
@@ -1708,6 +1768,7 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
 
     const restricted = {
       title: 'Base quotes only',
+      autoRemind: false,
       tradeId: template.tradeId,
       templateRevisionId: template.id,
       scope: template.scope,
@@ -1721,6 +1782,7 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
     const baseOnly = await ok('POST', path, 201, restricted);
     expect(baseOnly.allowAlternates).toBe(false);
     expect(baseOnly.siteVisitRequired).toBe(false);
+    expect(baseOnly.autoRemind).toBe(false);
     const basePath = path + '/' + baseOnly.packageId;
     const baseInvited = await ok('POST', basePath + '/invitations', 201, {
       region: 'US-TX', vendorIds: [vendors[1].vendorId], clientRequestId: randomUUID(),
@@ -1747,6 +1809,70 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
     expect(blocked.json().detail).toMatch(/does not allow alternate quotes/);
     expect((await guest(baseGuest + '/responses/history', baseToken)).json().items).toEqual([]);
     expect((await guestQuote(baseGuest + '/responses', baseQuote)).statusCode).toBe(201);
+    expect((await ok('GET', basePath + '/reminders', 200)).items).toEqual([]);
+
+    async function openAdditionalRfq(title: string, dueAt: string) {
+      const draft = await ok('POST', path, 201, {
+        ...restricted, title, dueAt, autoRemind: true, clientRequestId: randomUUID(),
+      });
+      const next = path + '/' + draft.packageId;
+      const invitations = await ok('POST', next + '/invitations', 201, {
+        region: 'US-TX', vendorIds: [vendors[1].vendorId], clientRequestId: randomUUID(),
+      });
+      const issued = await ok('POST', next + '/issue', 201, {
+        reason: 'Approved plan and recipient for invitation.', clientRequestId: randomUUID(),
+      }, draft.packageRevision);
+      await ok('POST', next + '/deliveries', 201, {
+        invitationIds: [invitations.items[0].id], clientRequestId: randomUUID(),
+      }, issued.packageRevision);
+      await runWorker();
+      return { path: next, reminders: next + '/reminders', id: draft.packageId, initial: context.mail.sent.at(-1)! };
+    }
+    const daylight = await openAdditionalRfq('Deadline across daylight saving time', '2099-03-08T15:00:00.000Z');
+    expect((await ok('GET', daylight.reminders, 200)).items).toMatchObject([{
+      scheduledAt: '2099-03-07T16:00:00.000Z', timezone: 'America/Chicago', status: 'queued',
+    }]);
+
+    const due = new Date(Date.now() + 86_400_000 + 18_000).toISOString();
+    const live = await openAdditionalRfq('Near-term reminder test', due);
+    const paused = await openAdditionalRfq('Queued reminder paused', due);
+    await ok('PUT', paused.path + '/reminder-policy', 201, {
+      ...disabledPolicy, clientRequestId: randomUUID(),
+    });
+
+    const pending = (await ok('GET', live.reminders, 200)).items;
+    expect(pending).toMatchObject([{ dueAt: due, timezone: 'America/Chicago', status: 'queued' }]);
+    const queuedWork = await context.owner.client`
+      select status, payload from public.domain_events
+      where org_id = ${company.orgId} and aggregate_id = ${live.id} and event_type = 'bid.rfq_reminder_due'
+    `;
+    expect(queuedWork).toHaveLength(1);
+    expect(JSON.stringify(queuedWork)).not.toContain(recipientB);
+    const beforeReminders = context.mail.sent.length;
+    await sleep(Math.max(0, new Date(pending[0].scheduledAt).getTime() - Date.now() + 200));
+    const processReminder = () => runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      noHandleSignals: true,
+      concurrency: 1,
+      taskList: { 'bid.rfq_reminder_due': tasks['bid.rfq_reminder_due']! },
+      logger: new Logger(() => () => {}),
+    });
+    await processReminder();
+    await processReminder();
+    const sent = context.mail.sent.slice(beforeReminders);
+    const settled = (await ok('GET', live.reminders, 200)).items;
+    const events = await context.owner.client`
+      select status, last_error from public.domain_events
+      where org_id = ${company.orgId} and aggregate_id = ${live.id} and event_type = 'bid.rfq_reminder_due'
+    `;
+    expect(sent, JSON.stringify({ settled, events })).toHaveLength(1);
+
+    expect(sent[0]).toMatchObject({ to: recipientB, subject: 'Reminder for your private RFQ' });
+    const originalLink = live.initial.text!.match(/https?:\/\/\S+#rfq=[a-zA-Z0-9_-]+/)![0];
+    expect(sent[0]?.text).toContain(originalLink);
+    expect(settled).toMatchObject([{ status: 'confirmed' }]);
+    expect((await ok('GET', paused.reminders, 200)).items).toMatchObject([{ status: 'skipped' }]);
+
 
   });
 });

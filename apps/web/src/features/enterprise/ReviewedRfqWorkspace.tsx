@@ -311,6 +311,7 @@ function RfqDraftForm({
       dueAt: date.toISOString(),
       allowAlternates: fields.has('allowAlternates'),
       siteVisitRequired: fields.has('siteVisitRequired'),
+      autoRemind: fields.has('autoRemind'),
     };
     const key = JSON.stringify(body);
     if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() };
@@ -379,6 +380,10 @@ function RfqDraftForm({
       </label>
       <label>
         <input name="siteVisitRequired" type="checkbox" /> Require site visit acknowledgment
+      </label>
+      <label>
+        <input name="autoRemind" type="checkbox" defaultChecked /> Send deadline reminders
+        <small>Reminders go to invited vendors with an outstanding quote one company calendar day before the deadline.</small>
       </label>
       <fieldset>
         <legend>Approved plan and specification revisions</legend>

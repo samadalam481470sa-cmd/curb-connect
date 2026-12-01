@@ -7,6 +7,7 @@ import {
   enterpriseReviewedRfqs as drafts,
   enterpriseReviewedRfqIssues as issues,
 } from '../../db/schema/enterpriseReviewedRfq';
+import { enterpriseRfqDeliveries as deliveries } from '../../db/schema/enterpriseRfqDelivery';
 import { enterpriseRfqDeadlineExtensions as extensions } from '../../db/schema/enterpriseRfqDeadlines';
 import { organizations } from '../../db/schema/orgs';
 import { requireOrg, tenantTx } from '../../http/context';
@@ -17,6 +18,7 @@ import { audit, checkEnabled, checkProject } from './access';
 import { getPackage } from './bidding';
 import { rfqDeadlineExtensions, type RfqDeadlineScope } from './rfqDeadlineData';
 import { scopeWhere } from './rfqDeliveryData';
+import { activeRfqReminderPolicy, queueReviewedRfqReminders } from './rfqReminders';
 
 const path = '/enterprise/projects/:projectId/reviewed-rfqs/:packageId/deadline';
 const params = z.object({ projectId: z.uuid(), packageId: z.uuid() });
@@ -40,7 +42,7 @@ async function issuedPackage(tx: Tx, scope: RfqDeadlineScope, lock: boolean) {
   await checkProject(tx, orgId, projectId, 'share');
   const pack = await getPackage(tx, orgId, projectId, packageId, lock);
   const [issued] = await tx
-    .select({ issueId: issues.id, dueAt: drafts.dueAt })
+    .select({ issueId: issues.id, dueAt: drafts.dueAt, autoRemind: drafts.autoRemind })
     .from(drafts)
     .innerJoin(issues, scopeWhere(issues, scope))
     .where(scopeWhere(drafts, scope));
@@ -167,6 +169,12 @@ const rfqDeadlines: FastifyPluginAsyncZod = async (app) => {
           correlationId: request.id,
           jobKey: 'bid.rfq_deadline_extended:' + saved.id,
         });
+        if (await activeRfqReminderPolicy(tx, scope, issued.autoRemind)) {
+          const recipients = await tx.select({ invitationId: deliveries.invitationId }).from(deliveries)
+            .where(scopeWhere(deliveries, scope));
+          await queueReviewedRfqReminders(tx, scope, dueAt,
+            recipients.map(({ invitationId }) => invitationId), request.id);
+        }
         return { created: true, receipt };
       });
       setEtag(reply, result.receipt.revision);

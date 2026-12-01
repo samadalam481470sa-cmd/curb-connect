@@ -60,3 +60,35 @@ export const RfqVendorOutcome = z.object({
   responseRevision: z.number().int().positive(),
   awardedAt: z.iso.datetime(),
 });
+
+export const RfqReminderStatus = z.union([RfqDeliveryState, z.literal('skipped')]);
+export const RfqReminder = z.object({
+  id: z.uuid(),
+  invitationId: z.uuid(),
+  dueAt: z.iso.datetime(),
+  scheduledAt: z.iso.datetime(),
+  timezone: z.string(),
+  status: RfqReminderStatus,
+  updatedAt: z.iso.datetime(),
+});
+export const RfqReminderList = z.object({ items: z.array(RfqReminder) });
+
+export const ChangeRfqReminderPolicy = z.strictObject({
+  enabled: z.boolean(),
+  reason: z.string().trim().min(3).max(700),
+  expectedRevision: z.number().int().nonnegative(),
+  clientRequestId: z.uuid(),
+});
+export const RfqReminderPolicyRevision = z.object({
+  id: z.uuid(),
+  revision: z.number().int().positive(),
+  enabled: z.boolean(),
+  reason: z.string(),
+  recordedAt: z.iso.datetime(),
+});
+export const RfqReminderPolicy = z.object({
+  revision: z.number().int().nonnegative(),
+  enabled: z.boolean(),
+  collecting: z.boolean(),
+  history: z.array(RfqReminderPolicyRevision),
+});

@@ -94,6 +94,8 @@ import { ReviewedRfqEvent, notifyReviewedRfq } from '../modules/enterprise/revie
 import { RfqInvitationEvent, notifyRfqInvitationReceipt } from '../modules/enterprise/rfqInvitationNotifications';
 import { RfqDeliveryEvent, deliverReviewedRfq } from '../modules/enterprise/rfqDeliveryWorker';
 import { RfqOutcomeEvent, deliverRfqAwardOutcome } from '../modules/enterprise/rfqOutcomeWorker';
+import { RfqReminderEvent, deliverRfqReminder } from '../modules/enterprise/rfqReminderWorker';
+import { RfqReminderPolicyEvent, notifyRfqReminderPolicy } from '../modules/enterprise/rfqReminders';
 import { RfqSiteVisitEvent, notifyRfqSiteVisitWaiver } from '../modules/enterprise/rfqSiteVisitWaivers';
 import { RfqClarificationEvent, notifyRfqClarification } from '../modules/enterprise/rfqClarificationNotifications';
 import { RfqResponseEvent, notifyRfqResponse } from '../modules/enterprise/rfqResponseNotifications';
@@ -1327,6 +1329,13 @@ const HANDLERS: Record<JobTask, Handler> = {
   'bid.rfq_site_visit_waived': async (payload, deps) => {
     const event = RfqSiteVisitEvent.parse(payload);
     await inOrg(deps, payload.orgId, (tx) => notifyRfqSiteVisitWaiver(tx, payload.orgId, payload.eventId, event));
+  },
+  'bid.rfq_reminder_due': async (payload, deps) => {
+    await deliverRfqReminder(deps, payload.orgId, RfqReminderEvent.parse(payload));
+  },
+  'bid.rfq_reminder_policy_changed': async (payload, deps) => {
+    const event = RfqReminderPolicyEvent.parse(payload);
+    await inOrg(deps, payload.orgId, (tx) => notifyRfqReminderPolicy(tx, payload.orgId, payload.eventId, event));
   },
   'bid.rfq_prepared': notifyRfq,
   'bid.rfq_issue_frozen': notifyRfq,

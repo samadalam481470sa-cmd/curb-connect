@@ -28,6 +28,7 @@ import {
   scopeWhere,
   type DeliveryScope,
 } from './rfqDeliveryData';
+import { activeRfqReminderPolicy, queueReviewedRfqReminders } from './rfqReminders';
 import { lockRfqVendors } from './rfqVendors';
 
 const path = '/enterprise/projects/:projectId/reviewed-rfqs/:packageId/deliveries';
@@ -209,6 +210,10 @@ const rfqDelivery: FastifyPluginAsyncZod = async (app) => {
             payload: { projectId, packageId, deliveryId: row.id },
             jobKey: 'bid.rfq_delivery_queued:' + row.id,
           });
+        }
+        if (inserted.length && await activeRfqReminderPolicy(tx, scope, draft.autoRemind)) {
+          await queueReviewedRfqReminders(tx, scope, deadline.dueAt,
+            inserted.map(({ invitationId }) => invitationId), request.id);
         }
         return { created: inserted.length > 0, rows };
       });
