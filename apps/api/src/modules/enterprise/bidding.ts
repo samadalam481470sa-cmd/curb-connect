@@ -44,6 +44,7 @@ import { companyPricing } from './salesEstimateSources';
 import {
   approvedAwardDto,
   awardApprovalDto,
+  awardQuoteFunding,
   bidAwardBudget,
   bidAwardCodes,
   createApprovedBidAward,
@@ -547,7 +548,8 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
         checkCollecting(pack);
         const { effectiveOn } = await companyPricing(tx, org.orgId);
         const { quote, review } = await qualifiedBid(tx, scope, responseRevisionId, effectiveOn);
-        const budget = await bidAwardBudget(tx, scope, costCodeId, effectiveOn, quote.amountMinor);
+        const funding = await awardQuoteFunding(tx, org.orgId, quote, effectiveOn);
+        const budget = await bidAwardBudget(tx, scope, costCodeId, effectiveOn, funding.amountMinor);
         const [approval] = await tx
           .insert(awardApprovals)
           .values({
@@ -556,7 +558,8 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
             reviewId: review.id,
             costCodeId,
             checkedPackageRevision: expected,
-            amountMinor: quote.amountMinor,
+            amountMinor: funding.amountMinor,
+            fxConversion: funding.fxConversion,
             budget,
             reason,
             approvedByUserId: org.userId,

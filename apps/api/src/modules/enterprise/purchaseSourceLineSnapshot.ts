@@ -1,7 +1,8 @@
-import { type BidComparisonDetails, PurchaseAwardSource } from '@fieldline/contracts';
+import { type BidAwardFxConversion, type BidComparisonDetails, PurchaseAwardSource } from '@fieldline/contracts';
 import { dec, PricingDecimal } from '@fieldline/pricing';
 import type { z } from 'zod';
 import { problem } from '../../http/problem';
+import { convertBidMinor } from './bidFxData';
 
 type Quote = {
   id: string;
@@ -12,11 +13,13 @@ type Award = {
   id: string;
   approvalId: string;
   costCode: string;
+  fxConversion?: z.infer<typeof BidAwardFxConversion> | null;
 };
 
 export function purchaseSourceLineSnapshot(quote: Quote, award: Award) {
   const source = quote.comparisonDetails;
-  if (!source || source.sourceCurrency !== 'USD' || source.taxMinor === null) {
+  const conversion = award.fxConversion;
+  if (!source || source.taxMinor === null || (!conversion && source.sourceCurrency !== 'USD')) {
     throw problem(
       'conflict',
       'The winning quote needs complete USD line pricing and a recorded tax amount.',
@@ -51,11 +54,53 @@ export function purchaseSourceLineSnapshot(quote: Quote, award: Award) {
       'The awarded lines and tax must reconcile to the approved order total.',
     );
   }
-  return PurchaseAwardSource.parse({
+  const identity = {
     awardId: award.id,
     quoteRevisionId: quote.id,
     approvalId: award.approvalId,
     currency: 'USD',
+  };
+  if (conversion) {
+    if (source.sourceCurrency !== conversion.rate.sourceCurrency ||
+        conversion.rate.targetCurrency !== 'USD' ||
+        conversion.sourceAmountMinor !== String(quote.amountMinor))
+      throw problem('conflict', 'The award exchange rate does not match the winning quote.');
+    const toUsd = (sourceMinor: number) => {
+      const amount = convertBidMinor(sourceMinor, conversion.rate);
+      if (amount === null)
+        throw problem('conflict', 'The converted line price exceeds the supported purchase range.');
+      return amount;
+    };
+    const totalMinor = toUsd(total.toNumber());
+    if (String(totalMinor) !== conversion.budgetAmountMinor)
+      throw problem('conflict', 'The converted winning quote does not reconcile to the approved award.');
+    let sourceRunning = 0;
+    let budgetRunning = 0;
+    const convertedLines = lines.map((line) => {
+      sourceRunning += Number(line.extendedMinor);
+      const nextBudget = toUsd(sourceRunning);
+      const extendedMinor = nextBudget - budgetRunning;
+      budgetRunning = nextBudget;
+      return {
+        ...line,
+        sourceUnitPriceMinor: line.unitPriceMinor,
+        sourceExtendedMinor: line.extendedMinor,
+        unitPriceMinor: String(toUsd(Number(line.unitPriceMinor))),
+        extendedMinor: String(extendedMinor),
+      };
+    });
+    return PurchaseAwardSource.parse({
+      ...identity,
+      fxConversion: conversion,
+      sourceTaxMinor: String(source.taxMinor),
+      lines: convertedLines,
+      baseMinor: String(budgetRunning),
+      taxMinor: String(totalMinor - budgetRunning),
+      totalMinor: String(totalMinor),
+    });
+  }
+  return PurchaseAwardSource.parse({
+    ...identity,
     lines,
     baseMinor: base.toFixed(0),
     taxMinor: String(source.taxMinor),

@@ -273,6 +273,9 @@ const enterprisePurchasingModule: FastifyPluginAsyncZod = async (app) => {
         if (!quote) throw problem('conflict', 'The awarded quote is unavailable.');
         const awardId = request.body.awardId;
         let awardSource;
+        if (quote.comparisonDetails?.sourceCurrency !== undefined &&
+            quote.comparisonDetails.sourceCurrency !== 'USD' && !awardId)
+          throw problem('validation_failed', 'Choose the approved currency award for this quote.');
         if (awardId) {
           const [approved] = await tx
             .select()
@@ -294,6 +297,7 @@ const enterprisePurchasingModule: FastifyPluginAsyncZod = async (app) => {
             id: approved.id,
             approvalId: approved.approvalId,
             costCode: approved.budget.costCode,
+            fxConversion: approved.fxConversion,
           });
         }
         const address = await resolvePurchaseDeliveryAddress(
@@ -316,7 +320,7 @@ const enterprisePurchasingModule: FastifyPluginAsyncZod = async (app) => {
             title: pack.title,
             scope: pack.scope,
             vendorName: quote.vendorName,
-            amountMinor: quote.amountMinor,
+            amountMinor: awardSource ? Number(awardSource.totalMinor) : quote.amountMinor,
             quoteValidThrough: quote.validThrough,
             createdByUserId: userId,
           })

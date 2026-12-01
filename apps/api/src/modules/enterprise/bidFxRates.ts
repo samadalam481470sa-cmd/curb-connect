@@ -6,7 +6,7 @@ import {
   RecordBidFxRate,
 } from '@fieldline/contracts';
 import { dec } from '@fieldline/pricing';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { enterpriseBidFxRates as rates } from '../../db/schema/enterpriseBidFx';
@@ -15,7 +15,7 @@ import { problem } from '../../http/problem';
 import { assertRevision, setEtag } from '../../http/revision';
 import { enqueue } from '../../jobs/outbox';
 import { audit, checkEnabled } from './access';
-import { bidFxSource } from './bidFxData';
+import { bidFxSource, lockBidExchangeRates } from './bidFxData';
 
 const root = '/enterprise/bidding/exchange-rates';
 const tags = ['enterprise'];
@@ -82,8 +82,7 @@ const bidFxRates: FastifyPluginAsyncZod = async (app) => {
         .digest('hex');
       const result = await tenantTx(request, async (tx) => {
         await checkEnabled(tx, orgId);
-        const lock = 'enterprise-bid-fx:' + orgId;
-        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${lock}, 0))`);
+        await lockBidExchangeRates(tx, orgId);
         const [prior] = await tx
           .select()
           .from(rates)

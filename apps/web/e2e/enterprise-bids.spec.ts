@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { chooseDevIdentity } from './dev-identity';
 
 test.use({ actionTimeout: 15_000, serviceWorkers: 'block' });
@@ -135,10 +135,7 @@ test('compares normalized bid quantities and keeps missing vendor terms unavaila
   ]);
 });
 
-test('records the budget approval and exclusive outcome for a structured bid', async ({
-  page,
-  baseURL,
-}) => {
+const approveAndCopyBid = (currency: 'USD' | 'JPY') => async ({ page, baseURL }: { page: Page; baseURL: string | undefined }) => {
   test.skip(process.env.E2E_ENTERPRISE_DEV !== '1', 'Requires the seeded development company.');
   test.setTimeout(90_000);
   const origin = new URL(baseURL ?? 'http://localhost:3000').origin;
@@ -212,6 +209,20 @@ test('records the budget approval and exclusive outcome for a structured bid', a
       },
       2,
     );
+    const fxReference = 'Checked purchasing rate ' + token;
+    const fundedMinor = currency === 'JPY' ? 30240 : 45000;
+    const fundedDisplay = currency === 'JPY' ? '$302.40' : '$450.00';
+    if (currency === 'JPY') {
+      const rates = '/enterprise/bidding/exchange-rates';
+      const existing = await api('GET', rates +
+        '?sourceCurrency=JPY&targetCurrency=USD&effectiveOn=' + options.asOf, 200);
+      await api('POST', rates, 201, {
+        sourceCurrency: 'JPY', targetCurrency: 'USD', effectiveOn: options.asOf,
+        rate: '0.00672', sourceReference: fxReference,
+        approvalReason: 'Approved treasury reference for the floor finish.',
+        expectedRevision: existing.items[0]?.revision ?? 0, clientRequestId: randomUUID(),
+      });
+    }
     const title = 'Floor finish package ' + token;
     const pack = await api('POST', root + '/bid-packages', 201, {
       title,
@@ -231,7 +242,7 @@ test('records the budget approval and exclusive outcome for a structured bid', a
         leadDays: 5,
         qualifications: 'Approved installer',
         comparisonDetails: {
-          sourceCurrency: 'USD',
+          sourceCurrency: currency,
           sourceBaseMinor: 45000,
           taxMinor: 0,
           baseLines: [
@@ -305,6 +316,11 @@ test('records the budget approval and exclusive outcome for a structured bid', a
       .fill('Checked the current approved $1,000 scope allowance.');
     await form.getByRole('button', { name: 'Record award approval' }).click();
     await expect(approval.getByText('$1,000.00', { exact: true })).toBeVisible();
+    if (currency === 'JPY') {
+      await expect(approval.getByText('JPY 45000', { exact: true })).toBeVisible();
+      await expect(approval.getByText(fxReference, { exact: false })).toBeVisible();
+      await expect(approval.getByText(fundedDisplay, { exact: true })).toBeVisible();
+    }
     await page.getByLabel('Award or close reason').fill('Approved complete installation scope.');
     await record.click();
     const outcomes = page.getByRole('list', { name: 'Recorded award outcomes' });
@@ -333,7 +349,8 @@ test('records the budget approval and exclusive outcome for a structured bid', a
       await delivery.selectOption({ label: 'Finish delivery gate' });
       const deliveryAddressId = await delivery.inputValue();
       await order.getByRole('combobox', { name: 'Purchase cost code' }).selectOption('09');
-      await copyLines.check();
+      if (currency === 'JPY') await expect(copyLines).toBeChecked();
+      else await copyLines.check();
       await order.getByRole('button', { name: 'Create draft purchase order' }).click();
       const lines = order.getByRole('table', { name: 'Approved award line items' });
       await expect(
@@ -343,27 +360,34 @@ test('records the budget approval and exclusive outcome for a structured bid', a
         lines
           .getByRole('row')
           .filter({ hasText: 'Approved total' })
-          .getByText('$450.00', { exact: true }),
+          .getByText(fundedDisplay, { exact: true }),
       ).toBeVisible();
       const result = await api('GET', path + '/purchase-order', 200);
       expect(result.order).toMatchObject({
         deliveryAddressId,
         status: 'draft',
-        amountMinor: 45000,
+        amountMinor: fundedMinor,
         awardSource: {
           awardId: saved.package.award.id,
           quoteRevisionId: first.id,
-          totalMinor: '45000',
+          totalMinor: String(fundedMinor),
         },
       });
+      if (currency === 'JPY') {
+        await expect(order.getByText(fxReference, { exact: false })).toBeVisible();
+        await expect(lines.getByText('JPY 45000 quoted', { exact: true })).toHaveCount(2);
+      }
       await order.getByRole('button', { name: 'Review and issue' }).click();
       await order.getByRole('button', { name: 'Issue purchase order' }).click();
-      await expect(order.getByText('Issued · $450.00', { exact: true })).toBeVisible();
+      await expect(order.getByText('Issued · ' + fundedDisplay, { exact: true })).toBeVisible();
     });
   } finally {
     if (!suite.enabled) await api('PUT', '/enterprise/status', 200, { enabled: false });
   }
-});
+};
+
+test('records the budget approval and exclusive outcome for a structured bid', approveAndCopyBid('USD'));
+test('uses the approved foreign-currency rate to issue the exact purchase total', approveAndCopyBid('JPY'));
 
 test('selects and preserves a saved project delivery address on the awarded order', async ({
   page,

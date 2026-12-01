@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { BidFxRateSource } from './enterpriseBidFx';
 
 const id = z.uuid();
 const money = z.string().regex(/^\d+$/);
@@ -21,6 +22,11 @@ export const EnterpriseBidAwardBudget = z.object({
   committedMinor: money,
   availableMinor: signed,
 });
+export const BidAwardFxConversion = z.object({
+  rate: BidFxRateSource,
+  sourceAmountMinor: money,
+  budgetAmountMinor: money,
+});
 export const EnterpriseBidAwardApproval = ApproveEnterpriseBidAward.omit({
   clientRequestId: true,
 }).extend({
@@ -28,6 +34,7 @@ export const EnterpriseBidAwardApproval = ApproveEnterpriseBidAward.omit({
   reviewId: id,
   checkedPackageRevision: z.number().int().positive(),
   amountMinor: money,
+  fxConversion: BidAwardFxConversion.optional(),
   budget: EnterpriseBidAwardBudget,
   approvedAt: z.iso.datetime(),
 });
@@ -47,6 +54,7 @@ export const EnterpriseBidAwardRecord = z.object({
   packageRevision: z.number().int().positive(),
   reason,
   awardedAt: z.iso.datetime(),
+  fxConversion: BidAwardFxConversion.optional(),
   outcomes: z.array(
     z.object({ responseRevisionId: id, outcome: z.enum(['selected', 'declined']) }),
   ),

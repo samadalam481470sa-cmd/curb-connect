@@ -26,6 +26,7 @@ function message(error: unknown) {
   if (error instanceof z.ZodError) return error.issues[0]?.message ?? 'Check the order fields.';
   return error instanceof Error ? error.message : errorHint(error);
 }
+import { estimatePrice } from './estimateDisplay';
 
 const dollars = new Intl.NumberFormat('en-US');
 
@@ -190,6 +191,7 @@ function SaveDeliveryAddress({ projectId }: { projectId: string }) {
 function PurchaseOrderForm({
   addresses,
   awardId,
+  requireAwardLines,
   codes,
   order,
   onSave,
@@ -197,6 +199,7 @@ function PurchaseOrderForm({
 }: {
   addresses: SavedAddress[];
   awardId?: string;
+  requireAwardLines: boolean;
   codes: CostCode[];
   order: EnterprisePurchaseOrder | null;
   onSave: (body: OrderDetails) => Promise<unknown>;
@@ -216,7 +219,7 @@ function PurchaseOrderForm({
     try {
       const body = EnterprisePurchaseAwardConversion.parse({
         costCode: fields.get('costCode'),
-        ...(!order && awardId && fields.get('copyLines') ? { awardId } : {}),
+        ...(!order && awardId && (requireAwardLines || fields.get('copyLines')) ? { awardId } : {}),
         ...(addressId
           ? { deliveryAddressId: addressId }
           : { deliveryAddress: fields.get('deliveryAddress') }),
@@ -274,7 +277,12 @@ function PurchaseOrderForm({
       )}
       {!order && awardId && (
         <label>
-          <input type="checkbox" name="copyLines" disabled={!addressId} />
+          <input
+            type="checkbox"
+            name="copyLines"
+            defaultChecked={requireAwardLines}
+            disabled={requireAwardLines || !addressId}
+          />
           Copy exact awarded line items
           {!addressId && <small>Select a saved delivery address to copy the awarded lines.</small>}
         </label>
@@ -293,7 +301,7 @@ function PurchaseOrderForm({
         </p>
       )}
       <div className="enterprise-actions">
-        <button type="submit" disabled={saving || !codes.length}>
+        <button type="submit" disabled={saving || !codes.length || (!order && requireAwardLines && !addressId)}>
           {saving ? 'Saving…' : order ? 'Save draft changes' : 'Create draft purchase order'}
         </button>
         <button type="button" disabled={saving} onClick={onCancel}>
@@ -305,6 +313,7 @@ function PurchaseOrderForm({
 }
 
 function PurchaseOrderDetails({ order }: { order: EnterprisePurchaseOrder }) {
+  const rate = order.awardSource?.fxConversion?.rate;
   const issuedDate = order.issuedAt?.slice(0, 10);
   return (
     <>
@@ -332,6 +341,11 @@ function PurchaseOrderDetails({ order }: { order: EnterprisePurchaseOrder }) {
       </dl>
       {order.awardSource && (
         <div className="enterprise-scroll">
+          {rate && (
+            <p>
+              Approved {rate.sourceCurrency} to USD rate · {rate.rate} · {rate.sourceReference} · {rate.effectiveOn}
+            </p>
+          )}
           <table>
             <caption>Approved award line items</caption>
             <thead>
@@ -352,9 +366,19 @@ function PurchaseOrderDetails({ order }: { order: EnterprisePurchaseOrder }) {
                   <td>
                     {line.quantity} {line.unit}
                   </td>
-                  <td>{money(line.unitPriceMinor)}</td>
+                  <td>
+                    {money(line.unitPriceMinor)}
+                    {rate && line.sourceUnitPriceMinor && (
+                      <div>{estimatePrice(line.sourceUnitPriceMinor, rate.sourceCurrency)} quoted</div>
+                    )}
+                  </td>
                   <td>{line.costCode}</td>
-                  <td>{money(line.extendedMinor)}</td>
+                  <td>
+                    {money(line.extendedMinor)}
+                    {rate && line.sourceExtendedMinor && (
+                      <div>{estimatePrice(line.sourceExtendedMinor, rate.sourceCurrency)} quoted</div>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -384,11 +408,13 @@ export function AwardPurchaseOrder({
   packageId,
   awardRevision,
   awardId,
+  requireAwardLines = false,
 }: {
   projectId: string;
   packageId: string;
   awardRevision: number;
   awardId?: string;
+  requireAwardLines?: boolean;
 }) {
   const { api } = useApi();
   const { path, key, canManage, invalidate } = usePurchasing(projectId);
@@ -508,6 +534,7 @@ export function AwardPurchaseOrder({
           <PurchaseOrderForm
             addresses={delivery.data?.items ?? []}
             awardId={awardId}
+            requireAwardLines={requireAwardLines}
             codes={codes.data?.pages[0]?.costCodes ?? []}
             order={editing.order}
             onSave={(body) => save.mutateAsync({ body, baseline: editing })}

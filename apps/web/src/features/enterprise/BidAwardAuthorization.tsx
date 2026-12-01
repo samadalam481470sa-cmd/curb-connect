@@ -12,6 +12,7 @@ import { useRef, useState } from 'react';
 import type { z } from 'zod';
 import { orgKey, useApi, useSession } from '../../lib/session';
 import { SalesLeadFailure } from './EnterpriseSalesLeads';
+import { estimatePrice } from './estimateDisplay';
 
 export function BidAwardAuthorization({
   target,
@@ -75,6 +76,14 @@ export function BidAwardAuthorization({
         <dl>
           <dt>Approved award</dt>
           <dd>{amount(current.amountMinor)}</dd>
+          {current.fxConversion && (
+            <>
+              <dt>Original quote</dt>
+              <dd>{estimatePrice(current.fxConversion.sourceAmountMinor, current.fxConversion.rate.sourceCurrency)}</dd>
+              <dt>Approved exchange rate</dt>
+              <dd>{current.fxConversion.rate.sourceReference} · {current.fxConversion.rate.effectiveOn}</dd>
+            </>
+          )}
           <dt>Budget cost code</dt>
           <dd>{current.budget.costCode}</dd>
           <dt>Available at approval</dt>

@@ -6,6 +6,7 @@ import type {
 } from '@fieldline/contracts';
 import { dec, PricingDecimal } from '@fieldline/pricing';
 import type { z } from 'zod';
+import { convertBidMinor } from './bidFxData';
 
 type Details = z.infer<typeof BidComparisonDetails>;
 type Comparison = z.infer<typeof EnterpriseBidComparison>;
@@ -63,18 +64,6 @@ function normalize(line: Details['baseLines'][number]): Line {
   };
 }
 
-function convertMinor(amount: number, rate: ExchangeRate) {
-  const places = (currency: string) =>
-    new Intl.NumberFormat('en-US', { style: 'currency', currency }).resolvedOptions()
-      .maximumFractionDigits ?? 2;
-  const precision = places(rate.targetCurrency) - places(rate.sourceCurrency);
-  const converted = dec(amount)
-    .times(rate.rate)
-    .times(dec(10).pow(precision))
-    .toDecimalPlaces(0, PricingDecimal.ROUND_HALF_UP);
-  return converted.greaterThan(Number.MAX_SAFE_INTEGER) ? null : converted.toNumber();
-}
-
 export function compareBidResponses(
   sources: Source[],
   normalizeCurrency: string,
@@ -109,10 +98,10 @@ export function compareBidResponses(
     const needsConversion = details && details.sourceCurrency !== normalizeCurrency;
     const conversion = needsConversion ? (exchangeRates.get(details.sourceCurrency) ?? null) : null;
     if (needsConversion && !conversion) risks.push({ code: 'currency_unavailable' });
-    const convertedBase = conversion ? convertMinor(sourceBase, conversion) : sourceBase;
+    const convertedBase = conversion ? convertBidMinor(sourceBase, conversion) : sourceBase;
     const nativeTotal = details?.taxMinor != null ? sourceBase + details.taxMinor : null;
     const convertedTotal =
-      nativeTotal !== null && conversion ? convertMinor(nativeTotal, conversion) : nativeTotal;
+      nativeTotal !== null && conversion ? convertBidMinor(nativeTotal, conversion) : nativeTotal;
     if (conversion && (convertedBase === null || (nativeTotal !== null && convertedTotal === null)))
       risks.push({ code: 'currency_out_of_range' });
     if (details?.taxMinor === null) risks.push({ code: 'tax_missing' });

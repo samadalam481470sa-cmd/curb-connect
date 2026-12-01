@@ -1,4 +1,5 @@
 import type {
+  BidAwardFxConversion,
   EnterpriseBidAwardApproval,
   EnterpriseBidAwardBudget,
   EnterpriseBidAwardRecord,
@@ -20,6 +21,7 @@ import {
 } from '../../db/schema/enterprisePurchasing';
 import type { Tx } from '../../db/runtime';
 import { problem } from '../../http/problem';
+import { convertBidMinor, loadBidFxRates, lockBidExchangeRates } from './bidFxData';
 import { assertReviewedVendorQuoteCurrent } from './rfqReviewSources';
 import { approvedBudgetAllocation } from './budgetAllocation';
 import { projectPurchaseCommitments } from './purchaseCommitmentData';
@@ -59,6 +61,7 @@ export function awardApprovalDto(row: Approval): z.infer<typeof EnterpriseBidAwa
     reviewId: row.reviewId,
     checkedPackageRevision: row.checkedPackageRevision,
     amountMinor: String(row.amountMinor),
+    ...(row.fxConversion && { fxConversion: row.fxConversion }),
     budget: row.budget,
     reason: row.reason,
     approvedAt: row.approvedAt.toISOString(),
@@ -72,6 +75,7 @@ export function approvedAwardDto(row: Award): z.infer<typeof EnterpriseBidAwardR
     packageRevision: row.packageRevision,
     reason: row.reason,
     awardedAt: row.awardedAt.toISOString(),
+    ...(row.fxConversion && { fxConversion: row.fxConversion }),
     outcomes: row.outcomes,
   };
 }
@@ -96,9 +100,6 @@ export async function qualifiedBid(
   if (!quote) throw problem('not_found');
   await assertReviewedVendorQuoteCurrent(tx, scope, quoteId);
   if (quote.validThrough < companyDay) throw problem('conflict', 'The selected quote expired.');
-  if (quote.comparisonDetails && quote.comparisonDetails.sourceCurrency !== 'USD') {
-    throw problem('conflict', 'An approved currency conversion is required for this quote.');
-  }
   const [review] = await tx
     .select()
     .from(reviews)
@@ -121,6 +122,31 @@ export async function qualifiedBid(
     throw problem('conflict', 'Record a current responsive review with vendor qualifications met.');
   }
   return { quote, review };
+}
+
+export async function awardQuoteFunding(
+  tx: Tx,
+  orgId: string,
+  quote: typeof quotes.$inferSelect,
+  companyDay: string,
+): Promise<{ amountMinor: number; fxConversion: z.infer<typeof BidAwardFxConversion> | null }> {
+  const currency = quote.comparisonDetails?.sourceCurrency ?? 'USD';
+  if (currency === 'USD') return { amountMinor: quote.amountMinor, fxConversion: null };
+  await lockBidExchangeRates(tx, orgId);
+  const rates = await loadBidFxRates(tx, orgId, [currency], 'USD', companyDay);
+  const rate = rates.get(currency);
+  if (!rate) throw problem('conflict', 'Record a current approved exchange rate to USD for this quote.');
+  const amountMinor = convertBidMinor(quote.amountMinor, rate);
+  if (amountMinor === null || amountMinor < 1 || amountMinor > 1_000_000_000_000)
+    throw problem('conflict', 'The converted quote total falls outside the supported USD commitment range.');
+  return {
+    amountMinor,
+    fxConversion: {
+      rate,
+      sourceAmountMinor: String(quote.amountMinor),
+      budgetAmountMinor: String(amountMinor),
+    },
+  };
 }
 
 export async function bidAwardBudget(
@@ -226,14 +252,18 @@ export async function createApprovedBidAward(
     throw problem('precondition_failed', 'The bid package changed since award approval.');
   }
   const { quote, review } = await qualifiedBid(tx, scope, record.quoteId, record.companyDay);
-  if (review.id !== approval.reviewId || quote.amountMinor !== approval.amountMinor)
+  if (review.id !== approval.reviewId)
     throw problem('precondition_failed', 'Review the exact current bid before awarding.');
+  const funding = await awardQuoteFunding(tx, scope.orgId, quote, record.companyDay);
+  if (funding.amountMinor !== approval.amountMinor ||
+      funding.fxConversion?.rate.id !== approval.fxConversion?.rate.id)
+    throw problem('precondition_failed', 'The converted quote changed. Record a new award approval.');
   const budget = await bidAwardBudget(
     tx,
     scope,
     approval.costCodeId,
     record.companyDay,
-    quote.amountMinor,
+    funding.amountMinor,
   );
   if (
     budget.budgetVersion !== approval.budget.budgetVersion ||
@@ -254,6 +284,7 @@ export async function createApprovedBidAward(
       approvalId: record.approvalId,
       packageRevision: record.packageRevision + 1,
       reason: record.reason,
+      fxConversion: funding.fxConversion,
       budget,
       awardedByUserId: record.userId,
       outcomes: responses.map(({ id }) => ({
