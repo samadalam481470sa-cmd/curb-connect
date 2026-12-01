@@ -41,17 +41,43 @@ async function seedJob() {
     body: { title: 'SAMPLE drywall job', productLine: 'commercial' },
   });
   expect(job.statusCode).toBeLessThan(300);
-  return { company, jobId: (job.json() as { id: string }).id };
+  const house = await call(ctx, 'POST', '/v1/studio-houses', {
+    as: company.owner,
+    body: {
+      name: 'SAMPLE drywall room layout',
+      source: 'manual',
+      spec: {
+        lengthFt: 52,
+        widthFt: 34,
+        stories: 1,
+        bedrooms: 3,
+        bathrooms: 2,
+        garage: 'two_car',
+        wallHeightFt: 9,
+        roofPitch: 6,
+        rooms: [
+          { id: 'fixture-room', name: 'Living room', kind: 'living', x: 0, y: 0, w: 10, h: 12 },
+        ],
+      },
+    },
+  });
+  expect(house.statusCode, house.body).toBe(201);
+  return {
+    company,
+    jobId: (job.json() as { id: string }).id,
+    studioHouseId: house.json().id as string,
+  };
 }
 
 describe('drywall materials (0141)', () => {
   it('creates an estimate that names missing inputs instead of inventing quantities', async () => {
-    const { company, jobId } = await seedJob();
+    const { company, jobId, studioHouseId } = await seedJob();
     const created = await call(ctx, 'POST', '/v1/drywall/estimates', {
       as: company.owner,
       body: {
         jobId,
         label: 'Main floor',
+        studioHouseId,
         inputs: { ...fullInputs, wallHeightFt: null, boardUnitPriceMinor: null },
       },
     });
@@ -66,17 +92,26 @@ describe('drywall materials (0141)', () => {
   });
 
   it('refuses completion while quantities or prices are missing', async () => {
-    const { company, jobId } = await seedJob();
+    const { company, jobId, studioHouseId } = await seedJob();
     const created = await call(ctx, 'POST', '/v1/drywall/estimates', {
       as: company.owner,
-      body: { jobId, label: 'Incomplete', inputs: { ...fullInputs, boardUnitPriceMinor: null } },
+      body: {
+        jobId,
+        studioHouseId,
+        label: 'Incomplete',
+        inputs: { ...fullInputs, boardUnitPriceMinor: null },
+      },
     });
     const id = (created.json() as { id: string }).id;
     const completed = await call(ctx, 'POST', `/v1/drywall/estimates/${id}/complete`, {
       as: company.owner,
       body: {},
     });
-    expect(completed.statusCode).toBe(422);
+    expect(completed.statusCode, completed.body).toBe(400);
+    expect(completed.json()).toMatchObject({
+      code: 'validation_failed',
+      detail: expect.stringContaining('Board unit price'),
+    });
   });
 
   it('records receipts and plans deliveries with timing flags', async () => {
