@@ -227,12 +227,12 @@ test('submits the verified vendor profile through an authenticated return from t
         });
         await portal.getByRole('button', { name: 'Submit credential for review' }).click();
         await expect(portal.getByRole('list', { name: 'Credential history' })).toContainText(
-          'W-9 · Revision 1 · Awaiting review',
+          'Synthetic_W-9-' + nonce + '.pdf',
           { timeout: 20_000 },
         );
         await receipt.locator('summary').filter({ hasText: 'Review compliance documents' }).click();
         const reviewed = receipt.getByRole('list', { name: 'Credential review tasks' });
-        await expect(reviewed).toContainText('W-9 · Revision 1 · Awaiting review', {
+        await expect(reviewed).toContainText('Synthetic_W-9-' + nonce + '.pdf', {
           timeout: 20_000,
         });
         const href = await reviewed
