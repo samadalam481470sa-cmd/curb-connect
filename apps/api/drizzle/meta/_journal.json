@@ -1016,6 +1016,13 @@
       "when": 1796601600113,
       "tag": "0144_constructability_sop_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 145,
+      "version": "7",
+      "when": 1796601600114,
+      "tag": "0145_enterprise_rfq_responses",
+      "breakpoints": true
     }
   ]
 }

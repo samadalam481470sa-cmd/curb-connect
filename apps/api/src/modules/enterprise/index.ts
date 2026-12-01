@@ -43,6 +43,7 @@ import enterpriseScheduleModule from './schedule';
 import rfqScopeTemplates from './rfqScopeTemplates';
 import rfqVendors from './rfqVendors';
 import rfqInvitations from './rfqInvitations';
+import rfqBidResponses from './rfqBidResponses';
 import rfqDelivery from './rfqDelivery';
 import reviewedRfqs from './reviewedRfqs';
 import enterpriseDocumentModule from './documents';
@@ -890,6 +891,7 @@ const enterpriseModule: FastifyPluginAsyncZod = async (app) => {
   await app.register(rfqScopeTemplates);
   await app.register(rfqVendors);
   await app.register(rfqInvitations);
+  await app.register(rfqBidResponses);
   await app.register(rfqDelivery);
   await app.register(reviewedRfqs);
   await app.register(enterpriseDocumentModule);

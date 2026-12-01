@@ -93,6 +93,7 @@ import { processTakeoffImageSource, TakeoffRasterEvent } from '../modules/enterp
 import { ReviewedRfqEvent, notifyReviewedRfq } from '../modules/enterprise/reviewedRfqNotifications';
 import { RfqInvitationEvent, notifyRfqInvitationReceipt } from '../modules/enterprise/rfqInvitationNotifications';
 import { RfqDeliveryEvent, deliverReviewedRfq } from '../modules/enterprise/rfqDeliveryWorker';
+import { RfqResponseEvent, notifyRfqResponse } from '../modules/enterprise/rfqResponseNotifications';
 import { JOB_TASKS, type JobTask } from './outbox';
 import { outreachTasks } from './outreach';
 import { permitSourcesTasks } from './permitSources';
@@ -1281,6 +1282,10 @@ const HANDLERS: Record<JobTask, Handler> = {
     await processTakeoffImageSource((fn) => inOrg(deps, payload.orgId, fn), payload.orgId, event, {
       ...adapters, lastAttempt: helpers.job.attempts >= helpers.job.max_attempts,
     });
+  },
+  'bid.vendor_response_received': async (payload, deps) => {
+    const event = RfqResponseEvent.parse(payload);
+    await inOrg(deps, payload.orgId, (tx) => notifyRfqResponse(tx, payload.orgId, payload.eventId, event));
   },
   'bid.rfq_delivery_queued': async (payload, deps) => {
     await deliverReviewedRfq(deps, payload.orgId, RfqDeliveryEvent.parse(payload));

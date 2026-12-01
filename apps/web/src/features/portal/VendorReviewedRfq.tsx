@@ -6,6 +6,7 @@ import { useState, useSyncExternalStore } from 'react';
 import type { z } from 'zod';
 import { isApiError } from '../../lib/api';
 import { useApi } from '../../lib/session';
+import { VendorRfqResponses } from './VendorRfqResponses';
 
 type Plan = z.infer<typeof RfqVendorPacket>['documents'][number];
 
@@ -114,6 +115,7 @@ export function VendorReviewedRfq({ deliveryId }: { deliveryId: string }) {
                 ))}
               </ul>
               {downloadError && <p role="alert">{downloadError}</p>}
+              <VendorRfqResponses path={path + '/responses'} token={token} />
             </>
           )
         )}

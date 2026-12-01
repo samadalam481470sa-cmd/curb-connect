@@ -30,6 +30,8 @@ afterEach(async () => {
   await context.owner.client.begin(async (sql) => {
     await sql`set local session_replication_role = replica`;
     for (const table of [
+      'bid_rfq_response_attachments',
+      'bid_rfq_responses',
       'bid_rfq_delivery_requests',
       'bid_rfq_deliveries',
       'bid_rfq_invitation_requests',
@@ -516,7 +518,7 @@ describe('Qualified Enterprise RFQ invitations', () => {
 });
 
 describe('Vendor-specific Enterprise RFQ delivery', () => {
-  it('sends one private packet to each invited vendor and denies cross-recipient access', async () => {
+  it('sends private vendor links and preserves the exact original quote and receipt after revision', async () => {
     const company = await createCompany(context, { roles: ['reviewer'] });
     const outsider = await createCompany(context);
     const owner = company.owner;
@@ -758,6 +760,137 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
     expect(pdf.statusCode, pdf.body).toBe(200);
     expect(pdf.rawPayload).toEqual(planBytes);
     expect((await guest(first.path + '/documents/' + extra.id, first.token)).statusCode).toBe(404);
+    const quotePath = first.path + '/responses';
+    const quote = {
+      token: first.token,
+      expectedRevision: 0,
+      currency: 'USD',
+      lines: [
+        {
+          scopeCode: 'SLAB',
+          label: 'Slab finish',
+          quantity: '1.25',
+          unit: 'sq_ft',
+          unitPriceMinor: 12501,
+        },
+      ],
+      taxMinor: 1250,
+      leadTimeDays: 9,
+      validUntil: '2099-08-01',
+      inclusions: ['Finish approved slab.'],
+      exclusions: ['No forming.'],
+      attachments: [
+        { filename: 'Quote evidence.pdf', contentBase64: planBytes.toString('base64') },
+      ],
+      clientRequestId: randomUUID(),
+    };
+    const guestQuote = (url: string, body: object) =>
+      call(context, 'POST', url, {
+        body,
+        headers: { origin: context.config.appOrigin },
+      });
+    expect((await guestQuote(quotePath, { ...quote, token: second.token })).statusCode).toBe(404);
+    expect(
+      (
+        await guestQuote(quotePath, {
+          ...quote,
+          attachments: [
+            {
+              filename: 'Not actually PDF.pdf',
+              contentBase64: Buffer.from('Plain text payload').toString('base64'),
+            },
+          ],
+        })
+      ).statusCode,
+    ).toBe(415);
+    const responses = await Promise.all([
+      guestQuote(quotePath, quote),
+      guestQuote(quotePath, quote),
+    ]);
+    expect(
+      responses.map(({ statusCode }) => statusCode).sort(),
+      responses.map(({ body }) => body).join('\n'),
+    ).toEqual([200, 201]);
+    const original = responses[0]!.json();
+    expect(responses[1]!.json()).toEqual(original);
+    expect(original).toMatchObject({
+      revision: 1,
+      subtotalMinor: 15626,
+      taxMinor: 1250,
+      totalMinor: 16876,
+      lines: quote.lines,
+      attachments: [{ filename: 'Quote_evidence.pdf', bytes: planBytes.length }],
+    });
+    expect(original.receivedAt).toBeTruthy();
+    expect((await guestQuote(quotePath, { ...quote, leadTimeDays: 10 })).statusCode).toBe(409);
+    expect(
+      (await guestQuote(quotePath, { ...quote, clientRequestId: randomUUID() })).statusCode,
+    ).toBe(412);
+    const edited = await guestQuote(quotePath, {
+      ...quote,
+      expectedRevision: 1,
+      clientRequestId: randomUUID(),
+      lines: [{ ...quote.lines[0], quantity: '2' }],
+      leadTimeDays: 10,
+      taxMinor: 1000,
+      attachments: [],
+    });
+    expect(edited.statusCode, edited.body).toBe(201);
+    const revision = edited.json();
+    expect(revision).toMatchObject({ revision: 2, totalMinor: 26002, attachments: [] });
+    expect(revision.id).not.toBe(original.id);
+    expect(new Date(revision.receivedAt).getTime()).toBeGreaterThanOrEqual(
+      new Date(original.receivedAt).getTime(),
+    );
+    expect((await guest(quotePath + '/history', first.token)).json().items).toEqual([
+      revision,
+      original,
+    ]);
+    expect((await guest(second.path + '/responses/history', second.token)).json().items).toEqual(
+      [],
+    );
+    const staff = await ok('GET', target + '/responses', 200);
+    expect(staff.items).toEqual([
+      expect.objectContaining({ ...revision, vendorName: 'Private vendor 0' }),
+      expect.objectContaining({ ...original, vendorName: 'Private vendor 0' }),
+    ]);
+    expect(
+      (await api('GET', target + '/responses', undefined, undefined, outsider.owner)).statusCode,
+    ).toBe(404);
+    const attachmentId = original.attachments[0].id;
+    const uploadedPdf = await guest(quotePath + '/attachments/' + attachmentId, first.token);
+    expect(uploadedPdf.statusCode, uploadedPdf.body).toBe(200);
+    expect(uploadedPdf.rawPayload).toEqual(planBytes);
+    expect(
+      (await guest(second.path + '/responses/attachments/' + attachmentId, second.token))
+        .statusCode,
+    ).toBe(404);
+    const staffPdf = await api('GET', target + '/responses/attachments/' + attachmentId);
+    expect(staffPdf.statusCode, staffPdf.body).toBe(200);
+    expect(staffPdf.rawPayload).toEqual(planBytes);
+    await runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      noHandleSignals: true,
+      concurrency: 1,
+      taskList: { 'bid.vendor_response_received': tasks['bid.vendor_response_received']! },
+      logger: new Logger(() => () => {}),
+    });
+    const quoteEvents = await context.owner.client`
+      select payload from public.domain_events where org_id = ${company.orgId}
+        and event_type = 'bid.vendor_response_received' and status = 'dispatched'
+    `;
+    expect(quoteEvents).toHaveLength(2);
+    expect(JSON.stringify(quoteEvents)).not.toMatch(
+      /Slab finish|12501|example.test|Quote evidence/,
+    );
+    const notices = await context.owner.client`
+      select title from public.notifications where org_id = ${company.orgId} and dedupe_key like 'bid.vendor_response_received:%'
+    `;
+    expect(notices).toEqual([
+      { title: 'Vendor RFQ response received' },
+      { title: 'Vendor RFQ response received' },
+    ]);
+
     const recorded = await context.owner.client`
       select payload from public.domain_events where org_id = ${company.orgId} and event_type = 'bid.rfq_delivery_queued'
     `;
@@ -782,5 +915,25 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
     );
     expect((await guest(first.path, first.token)).statusCode).toBe(404);
     expect((await guest(second.path, second.token)).statusCode).toBe(200);
+    await ok(
+      'POST',
+      root + '/bid-packages/' + draft.packageId + '/decision',
+      200,
+      {
+        quoteId: null,
+        note: 'Responses are now closed.',
+      },
+      frozen.packageRevision,
+    );
+    expect(
+      (
+        await guestQuote(second.path + '/responses', {
+          ...quote,
+          token: second.token,
+          clientRequestId: randomUUID(),
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect((await ok('GET', target + '/responses', 200)).items).toHaveLength(2);
   });
 });

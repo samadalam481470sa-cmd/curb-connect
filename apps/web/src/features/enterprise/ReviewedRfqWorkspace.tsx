@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { errorHint } from '../../lib/api';
 import { useApi, useSession } from '../../lib/session';
 import { RfqVendorInvitations, RfqVendorQualification } from './RfqVendorInvitations';
+import { RfqResponseHistory } from './RfqResponseHistory';
 
 type Draft = z.infer<typeof ReviewedRfqDraft>;
 type Template = z.infer<typeof PublishedRfqScopeTemplate>;
@@ -125,6 +126,12 @@ export function ReviewedRfqWorkspace({
             Cost codes {row.costCodes.map(({ code, label }) => code + ' · ' + label).join(', ')}
           </p>
           {row.issue && <p>Issue review reason · {row.issue.reason}</p>}
+          {canReview && row.issue && (
+            <RfqResponseHistory
+              path={path + '/' + row.packageId + '/responses'}
+              queryKey={[...key, row.packageId]}
+            />
+          )}
           {canReview && !row.issue && <RfqIssueForm path={path} row={row} onSaved={refreshed} />}
           {canReview && (
             <RfqVendorInvitations

@@ -894,3 +894,202 @@ test('sends an approved vendor link and opens the exact plan in a guest browser'
     await guest.close();
   }
 });
+
+test('submits and revises a vendor quote from its private reviewed RFQ link', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const fixtureDirectory = process.env.E2E_RFQ_SCANNER_FIXTURES;
+  const inboxDirectory = process.env.E2E_RFQ_DELIVERY_INBOX;
+  test.skip(
+    process.env.E2E_ENTERPRISE_DEV !== '1' || !fixtureDirectory || !inboxDirectory,
+    'Requires the isolated PDF scanner and local vendor outbox.',
+  );
+  test.setTimeout(140_000);
+  const origin = new URL(baseURL ?? 'http://localhost:3000').origin;
+  async function api(
+    method: string,
+    path: string,
+    status: number,
+    data?: object,
+    revision?: number,
+  ) {
+    const response = await page.request.fetch('/v1' + path, {
+      method,
+      data,
+      headers: { origin, ...(revision === undefined ? {} : { 'if-match': String(revision) }) },
+    });
+    expect(response.status(), await response.text()).toBe(status);
+    return response.json();
+  }
+  await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise');
+  if (process.env.FIELDPRO_E2E_EVIDENCE_ACTORS === '1')
+    await chooseDevIdentity(page, 'demo-roof-owner');
+  await page.waitForURL('**/enterprise');
+  await expect(page.getByRole('heading', { name: 'Commercial Construction Suite' })).toBeVisible();
+  if (!(await api('GET', '/enterprise/status', 200)).enabled)
+    await api('PUT', '/enterprise/status', 200, { enabled: true });
+  const marker = randomUUID().slice(0, 8);
+  const project = await api('POST', '/enterprise/projects', 201, {
+    name: 'Vendor dispatch ' + marker,
+  });
+  const root = '/enterprise/projects/' + project.id;
+  const template = await api(
+    'POST',
+    '/enterprise/bidding/scope-templates',
+    201,
+    {
+      tradeId: null,
+      trade: 'Foundation ' + marker,
+      name: 'Foundation scope',
+      scope: 'Furnish the foundation per the approved plan.',
+      reason: 'Reviewed the procurement scope.',
+      clientRequestId: randomUUID(),
+    },
+    0,
+  );
+  const planBytes = await readFile(join(fixtureDirectory!, 'plan-a.pdf'));
+  const plan = await api('POST', root + '/documents', 201, {
+    title: 'Foundation plan',
+    category: 'plans',
+    filename: 'Foundation.pdf',
+    contentBase64: planBytes.toString('base64'),
+    clientRequestId: randomUUID(),
+  });
+  expect(plan.scanStatus).toBe('clean');
+  await api('POST', root + '/document-versions/' + plan.id + '/review', 200, {
+    decision: 'approved',
+    note: 'Reviewed for vendor delivery.',
+  });
+  await api('POST', root + '/purchase-cost-codes', 201, {
+    code: '03',
+    label: 'Private cost center',
+  });
+  const reviewed = root + '/reviewed-rfqs';
+  const options = await api('GET', reviewed + '/options', 200);
+  const draft = await api('POST', reviewed, 201, {
+    tradeId: template.tradeId,
+    templateRevisionId: template.id,
+    title: 'Foundation RFQ ' + marker,
+    scope: template.scope,
+    dueAt: '2099-08-10T15:35:00.000Z',
+    planRevisionIds: [plan.id],
+    costCodeIds: [options.costCodes[0].id],
+    clientRequestId: randomUUID(),
+  });
+  const vendorName = 'Approved foundation team ' + marker;
+  const recipient = 'approved-dispatch-' + marker + '@example.test';
+  const vendor = await api(
+    'POST',
+    '/enterprise/bidding/vendors',
+    201,
+    {
+      vendorId: null,
+      name: vendorName,
+      recipientEmail: recipient,
+      tradeIds: [template.tradeId],
+      regions: ['US-TX'],
+      invitationConsent: true,
+      consentReference: 'Reviewed vendor consent.',
+      insuranceValidThrough: '2099-08-10',
+      insuranceReviewReference: 'Reviewed insurance.',
+      approvalReason: 'Approved the recorded vendor qualification.',
+      clientRequestId: randomUUID(),
+    },
+    0,
+  );
+  const target = reviewed + '/' + draft.packageId;
+  await api('POST', target + '/invitations', 201, {
+    vendorIds: [vendor.vendorId],
+    region: 'US-TX',
+    clientRequestId: randomUUID(),
+  });
+  await api(
+    'POST',
+    target + '/issue',
+    201,
+    {
+      reason: 'Reviewed the clean plan and document history.',
+      clientRequestId: randomUUID(),
+    },
+    draft.packageRevision,
+  );
+
+  await page.goto('/enterprise/bids');
+  await page
+    .getByRole('combobox', { name: 'Commercial project', exact: true })
+    .selectOption(project.id);
+  await page.getByText('Reviewed RFQs', { exact: true }).click();
+  const panel = page.getByRole('region', { name: draft.title + ' reviewed RFQ' });
+  await panel.getByText('Qualify and invite vendors', { exact: true }).click();
+  const delivery = panel.getByRole('region', { name: 'RFQ secure delivery' });
+  await delivery
+    .getByRole('checkbox', { name: vendorName + ' · ' + recipient, exact: true })
+    .check();
+  await delivery.getByRole('button', { name: 'Send private RFQ links' }).click();
+  await expect(delivery.getByText(/Accepted by mail service/)).toBeVisible({ timeout: 30_000 });
+
+  const recordPath = join(inboxDirectory!, recipient + '.json');
+  const note = JSON.parse(await readFile(recordPath, 'utf8'));
+  const link = note.text.match(/https?:\/\/\S+#rfq=[a-zA-Z0-9_-]+/)?.[0];
+  expect(Boolean(link)).toBe(true);
+  const viewport = page.viewportSize();
+  const guest = await browser.newContext({ baseURL: origin, ...(viewport ? { viewport } : {}) });
+  try {
+    const visitor = await guest.newPage();
+    await visitor.goto(link);
+    await expect(visitor.getByRole('heading', { name: draft.title })).toBeVisible();
+    await expect(visitor.getByText(template.scope, { exact: true })).toBeVisible();
+    await expect(visitor.getByText('Private cost center')).toHaveCount(0);
+    const download = visitor.waitForEvent('download');
+    await visitor.getByRole('button', { name: 'Download Foundation.pdf' }).click();
+    expect(await readFile(await (await download).path())).toEqual(planBytes);
+    const answers = visitor.getByRole('region', { name: 'Your quote and receipt history' });
+    await answers.getByRole('button', { name: 'Prepare quote' }).click();
+    const quote = answers.getByRole('form', { name: 'Submit your quote' });
+    await quote.getByLabel('Scope code').fill('SLAB');
+    await quote.getByLabel('Line description').fill('Foundation labor');
+    await quote.getByLabel('Quantity').fill('2');
+    await quote.getByLabel('Unit price').fill('12.50');
+    await quote.getByLabel('Tax amount').fill('2.00');
+    await quote.getByLabel('Lead time in days').fill('9');
+    await quote.getByLabel('Quote valid through').fill('2099-08-10');
+    await quote.getByLabel('Inclusions, one per line').fill('Authorized foundation scope.');
+    await quote.getByLabel('Exclusions, one per line').fill('No excavation.');
+    await quote
+      .getByLabel('PDF quote attachments')
+      .setInputFiles(join(fixtureDirectory!, 'plan-b.pdf'));
+    await quote.getByRole('button', { name: 'Submit quote revision' }).click();
+    const original = answers.getByText('Revision 1 · USD 27.00', { exact: true });
+    await expect(original).toBeVisible();
+    await original.click();
+    const originalReceipt = answers
+      .locator('details')
+      .filter({ hasText: /Revision 1 · USD 27\.00/ })
+      .getByText(/Received .* · Receipt /);
+    const received = await originalReceipt.textContent();
+    await expect(answers.getByRole('button', { name: 'Download plan-b.pdf' })).toBeVisible();
+    await answers.getByRole('button', { name: 'Revise latest quote' }).click();
+    await expect(quote.getByLabel('Quantity')).toHaveValue('2');
+    await quote.getByLabel('Quantity').fill('3');
+    await quote.getByRole('button', { name: 'Submit quote revision' }).click();
+    await expect(answers.getByText('Revision 2 · USD 39.50', { exact: true })).toBeVisible();
+    await expect(originalReceipt).toHaveText(received!);
+    await visitor.reload();
+    await expect(answers.getByText('Revision 2 · USD 39.50', { exact: true })).toBeVisible();
+    await expect(original).toBeVisible();
+    await panel.getByText('Vendor response history', { exact: true }).click();
+    const staff = panel.getByText(vendorName + ' · Revision 2 · USD 39.50', { exact: true });
+    await expect(staff).toBeVisible();
+    await staff.click();
+    await expect(panel.getByText(/SLAB · Foundation labor · 3 ea/)).toBeVisible();
+
+    const unauthenticated = new URL(link);
+    unauthenticated.hash = '';
+    await visitor.goto(unauthenticated.toString());
+    await expect(visitor.getByText('This RFQ link is unavailable.')).toBeVisible();
+  } finally {
+    await guest.close();
+  }
+});
