@@ -1,6 +1,7 @@
 import { createHash, createHmac } from 'node:crypto';
-import { and, eq, gt } from 'drizzle-orm';
+import { and, eq, gt, isNull } from 'drizzle-orm';
 import type { Tx } from '../../db/runtime';
+import { users } from '../../db/schema/auth';
 import { enterpriseSettings } from '../../db/schema/enterprise';
 import { enterpriseVendorOnboardingInvites } from '../../db/schema/enterpriseVendorOnboarding';
 import { organizations } from '../../db/schema/orgs';
@@ -58,4 +59,31 @@ export async function readOnboardingInvitation(
   const invitedBy = await activeOnboardingOrganization(tx, row.orgId);
   if (!invitedBy) throw problem('not_found');
   return { row, invitedBy };
+}
+
+export async function verifyOnboardingOwner(tx: Tx, row: OnboardingInvite, userId: string) {
+  if (row.claimedByUserId && row.claimedByUserId !== userId) throw problem('not_found');
+  const [user] = await tx
+    .select({ email: users.email, verifiedAt: users.emailVerifiedAt })
+    .from(users)
+    .where(and(eq(users.id, userId), eq(users.status, 'active')));
+  if (!user?.verifiedAt || user.email?.toLowerCase() !== row.contactEmail)
+    throw problem('not_found');
+}
+
+// Call only while holding the current invitation's write lock.
+export async function claimOnboardingOwner(tx: Tx, row: OnboardingInvite, userId: string) {
+  if (row.claimedByUserId) return;
+  const [claimed] = await tx
+    .update(enterpriseVendorOnboardingInvites)
+    .set({ claimedByUserId: userId })
+    .where(
+      and(
+        eq(enterpriseVendorOnboardingInvites.orgId, row.orgId),
+        eq(enterpriseVendorOnboardingInvites.id, row.id),
+        isNull(enterpriseVendorOnboardingInvites.claimedByUserId),
+      ),
+    )
+    .returning({ id: enterpriseVendorOnboardingInvites.id });
+  if (!claimed) throw problem('not_found');
 }

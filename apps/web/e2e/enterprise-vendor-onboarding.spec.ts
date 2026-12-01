@@ -206,15 +206,44 @@ test('submits the verified vendor profile through an authenticated return from t
     await expect(regions).toContainText('Texas');
     await portal.getByRole('button', { name: 'Submit profile for review' }).click();
     await expect(
-      portal
-        .getByRole('status')
-        .filter({
-          hasText: 'Profile revision ' + (previousRevision + 1) + ' submitted for review.',
-        }),
+      portal.getByRole('status').filter({
+        hasText: 'Profile revision ' + (previousRevision + 1) + ' submitted for review.',
+      }),
     ).toBeVisible({ timeout: 20_000 });
     await expect(receipt).toContainText('Profile submitted · Revision ' + (previousRevision + 1), {
       timeout: 20_000,
     });
+    const fixturePdf = process.env.E2E_VENDOR_COMPLIANCE_PDF;
+    if (fixturePdf)
+      await test.step('scans a private W-9 and opens the exact file as an authorized reviewer', async () => {
+        await portal.locator('summary').filter({ hasText: 'Compliance documents' }).click();
+        await portal.getByRole('button', { name: 'Upload compliance document' }).click();
+        await portal.getByLabel('Credential type').selectOption('w9');
+        const bytes = await readFile(fixturePdf);
+        await portal.getByLabel('Private credential file').setInputFiles({
+          name: 'Synthetic W-9-' + nonce + '.pdf',
+          mimeType: 'application/pdf',
+          buffer: bytes,
+        });
+        await portal.getByRole('button', { name: 'Submit credential for review' }).click();
+        await expect(portal.getByRole('list', { name: 'Credential history' })).toContainText(
+          'W-9 · Revision 1 · Awaiting review',
+          { timeout: 20_000 },
+        );
+        await receipt.locator('summary').filter({ hasText: 'Review compliance documents' }).click();
+        const reviewed = receipt.getByRole('list', { name: 'Credential review tasks' });
+        await expect(reviewed).toContainText('W-9 · Revision 1 · Awaiting review', {
+          timeout: 20_000,
+        });
+        const href = await reviewed
+          .getByRole('link', { name: 'Download Synthetic_W-9-' + nonce + '.pdf' })
+          .getAttribute('href');
+        expect(href).toBeTruthy();
+        const download = await page.request.get(href!);
+        expect(download.status()).toBe(200);
+        expect(download.headers()['cache-control']).toBe('private, no-store');
+        expect((await download.body()).equals(bytes)).toBe(true);
+      });
   } finally {
     await supplier.close();
   }

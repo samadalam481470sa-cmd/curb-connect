@@ -8,7 +8,6 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Tx } from '../../db/runtime';
-import { users } from '../../db/schema/auth';
 import { enterpriseVendorOnboardingProfileRevisions as profiles } from '../../db/schema/enterpriseVendorOnboarding';
 import { platformTx, requireUser } from '../../http/context';
 import { problem } from '../../http/problem';
@@ -16,6 +15,8 @@ import { assertRevision, parseIfMatch, setEtag } from '../../http/revision';
 import { enqueue } from '../../jobs/outbox';
 import { audit } from '../enterprise/access';
 import {
+  claimOnboardingOwner,
+  verifyOnboardingOwner,
   onboardingTokenHash,
   readOnboardingInvitation,
   type OnboardingInvite,
@@ -45,12 +46,7 @@ function dto(row: typeof profiles.$inferSelect) {
 }
 
 async function currentOwnerProfile(tx: Tx, row: OnboardingInvite, userId: string) {
-  const [user] = await tx
-    .select({ email: users.email, verifiedAt: users.emailVerifiedAt })
-    .from(users)
-    .where(and(eq(users.id, userId), eq(users.status, 'active')));
-  if (!user?.verifiedAt || user.email?.toLowerCase() !== row.contactEmail)
-    throw problem('not_found');
+  await verifyOnboardingOwner(tx, row, userId);
   const [profile] = await tx
     .select()
     .from(profiles)
@@ -161,6 +157,7 @@ export function registerVendorOnboardingProfile(app: Parameters<FastifyPluginAsy
               'Choose invited trades and available service regions.',
             );
           await tx.execute(sql`select set_config('app.org_id', ${row.orgId}, true)`);
+          await claimOnboardingOwner(tx, row, userId);
           const [profile] = await tx
             .insert(profiles)
             .values({

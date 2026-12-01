@@ -11,6 +11,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { z } from 'zod';
 import { errorHint } from '../../lib/api';
 import { useApi } from '../../lib/session';
+import { VendorCredentialReview } from './VendorCredentialReview';
 
 const endpoint = '/v1/enterprise/vendors/onboarding/invitations';
 const tradeOptions = z.object({ items: z.array(PublishedRfqScopeTemplate) });
@@ -99,6 +100,7 @@ export function VendorOnboarding({ orgId }: { orgId: string }) {
                   : 'Invitation expired'}{' '}
               · Delivery {record.delivery.replaceAll('_', ' ')} · Expires{' '}
               {new Date(record.expiresAt).toLocaleString()}
+              <VendorCredentialReview orgId={orgId} vendorId={record.id} />
             </li>
           ))}
         </ul>

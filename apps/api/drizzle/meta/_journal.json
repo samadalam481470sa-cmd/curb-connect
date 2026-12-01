@@ -1156,6 +1156,13 @@
       "when": 1796601600133,
       "tag": "0164_enterprise_vendor_onboarding_profiles",
       "breakpoints": true
+    },
+    {
+      "idx": 165,
+      "version": "7",
+      "when": 1796601600134,
+      "tag": "0165_enterprise_vendor_compliance_documents",
+      "breakpoints": true
     }
   ]
 }

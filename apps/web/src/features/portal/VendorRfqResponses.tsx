@@ -1,5 +1,6 @@
 'use client';
 
+import { fileAsBase64 } from '../../lib/uploadEncoding';
 import {
   BidComparisonUnit,
   CurrencyCodeSchema,
@@ -15,7 +16,11 @@ import { useRef, useState, type FormEvent } from 'react';
 import { z } from 'zod';
 import { errorHint, isApiError } from '../../lib/api';
 import { useApi } from '../../lib/session';
-import { bidAlternateInclusion, estimatePrice, estimatePriceInput } from '../enterprise/estimateDisplay';
+import {
+  bidAlternateInclusion,
+  estimatePrice,
+  estimatePriceInput,
+} from '../enterprise/estimateDisplay';
 
 type Quote = z.infer<typeof RfqResponse>;
 type Line = Quote['lines'][number];
@@ -37,19 +42,6 @@ function alternateAmount(value: FormDataEntryValue | undefined, currency: string
   const parsed = parseMoneyInput(String(value ?? ''), currency, 'en-US', { allowNegative: true });
   if (!parsed.ok) throw new Error('Enter an alternate price adjustment or leave it unquoted.');
   return parsed.minor === null ? null : Number(parsed.minor);
-}
-
-function readFile(file: File) {
-  return new Promise<string>((resolve, reject) => {
-    const stream = new FileReader();
-    stream.onload = () => {
-      const raw = typeof stream.result === 'string' ? stream.result.split(',')[1] : undefined;
-      if (raw) resolve(raw);
-      else reject(new Error('The quote attachment could not be read.'));
-    };
-    stream.onerror = () => reject(new Error('The quote attachment could not be read.'));
-    stream.readAsDataURL(file);
-  });
 }
 
 export function VendorRfqResponses({
@@ -177,7 +169,11 @@ export function VendorRfqResponses({
             ))}
           </ul>
           {quote.siteVisitConfirmation && (
-            <p>{quote.siteVisitConfirmation === 'attended' ? 'Site visit acknowledged' : 'Approved site visit waiver'}</p>
+            <p>
+              {quote.siteVisitConfirmation === 'attended'
+                ? 'Site visit acknowledged'
+                : 'Approved site visit waiver'}
+            </p>
           )}
           {quote.inclusions.length > 0 && <p>Inclusions · {quote.inclusions.join(' · ')}</p>}
           {quote.exclusions.length > 0 && <p>Exclusions · {quote.exclusions.join(' · ')}</p>}
@@ -299,7 +295,10 @@ function VendorQuoteForm({
       )
         throw new Error('Choose up to three PDF attachments of 2 MiB each.');
       const attachments = await Promise.all(
-        files.map(async (file) => ({ filename: file.name, contentBase64: await readFile(file) })),
+        files.map(async (file) => ({
+          filename: file.name,
+          contentBase64: await fileAsBase64(file, 'The quote attachment could not be read.'),
+        })),
       );
       const input = {
         expectedRevision: expected,
@@ -399,55 +398,58 @@ function VendorQuoteForm({
       >
         Add quote line
       </button>
-      {allowAlternates && alternates.map(({ id, prior }, index) => (
-        <fieldset key={id} disabled={busy}>
-          <legend>Alternate {index + 1}</legend>
-          <label>
-            Alternate scope code
-            <input name="alternateCode" defaultValue={prior?.scopeCode} required maxLength={48} />
-          </label>
-          <label>
-            Alternate description
-            <input name="alternateLabel" defaultValue={prior?.label} required maxLength={240} />
-          </label>
-          <label>
-            Alternate scope inclusion
-            <select name="alternateInclusion" defaultValue={prior?.inclusion ?? 'optional'}>
-              {Object.entries(bidAlternateInclusion).map(([value, label]) => (
-                <option key={value} value={value}>{label}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Alternate price adjustment
-            <input
-              name="alternatePrice"
-              inputMode="decimal"
-              defaultValue={
-                prior?.amountMinor != null && base
-                  ? estimatePriceInput(prior.amountMinor, base.currency)
-                  : undefined
-              }
-            />
-          </label>
-          <label>
-            Alternate lead time in days
-            <input
-              name="alternateLeadDays"
-              type="number"
-              min={0}
-              max={3650}
-              defaultValue={prior?.leadDays ?? undefined}
-            />
-          </label>
-          <button
-            type="button"
-            onClick={() => setAlternates((previous) => previous.filter((item) => item.id !== id))}
-          >
-            Remove alternate {index + 1}
-          </button>
-        </fieldset>
-      ))}
+      {allowAlternates &&
+        alternates.map(({ id, prior }, index) => (
+          <fieldset key={id} disabled={busy}>
+            <legend>Alternate {index + 1}</legend>
+            <label>
+              Alternate scope code
+              <input name="alternateCode" defaultValue={prior?.scopeCode} required maxLength={48} />
+            </label>
+            <label>
+              Alternate description
+              <input name="alternateLabel" defaultValue={prior?.label} required maxLength={240} />
+            </label>
+            <label>
+              Alternate scope inclusion
+              <select name="alternateInclusion" defaultValue={prior?.inclusion ?? 'optional'}>
+                {Object.entries(bidAlternateInclusion).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Alternate price adjustment
+              <input
+                name="alternatePrice"
+                inputMode="decimal"
+                defaultValue={
+                  prior?.amountMinor != null && base
+                    ? estimatePriceInput(prior.amountMinor, base.currency)
+                    : undefined
+                }
+              />
+            </label>
+            <label>
+              Alternate lead time in days
+              <input
+                name="alternateLeadDays"
+                type="number"
+                min={0}
+                max={3650}
+                defaultValue={prior?.leadDays ?? undefined}
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => setAlternates((previous) => previous.filter((item) => item.id !== id))}
+            >
+              Remove alternate {index + 1}
+            </button>
+          </fieldset>
+        ))}
       {allowAlternates && (
         <button
           type="button"
@@ -483,7 +485,8 @@ function VendorQuoteForm({
       </label>
       {siteVisitNeeded && (
         <label>
-          <input name="siteVisitAttended" type="checkbox" required /> I attended the required site visit
+          <input name="siteVisitAttended" type="checkbox" required /> I attended the required site
+          visit
         </label>
       )}
       <label>

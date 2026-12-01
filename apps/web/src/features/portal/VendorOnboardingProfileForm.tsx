@@ -9,6 +9,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useRef, useState, type FormEvent } from 'react';
 import { z } from 'zod';
 import { createApiClient, errorHint, isApiError } from '../../lib/api';
+import { VendorCredentialForm } from './VendorCredentialForm';
 
 type Workspace = z.infer<typeof VendorOnboardingProfileWorkspace>;
 type Profile = z.infer<typeof VendorOnboardingProfile>;
@@ -74,6 +75,7 @@ export function VendorOnboardingProfileForm({
           {profile ? 'Update submitted profile' : 'Complete profile'}
         </button>
       )}
+      <VendorCredentialForm invitationId={invitationId} token={token} />
     </section>
   );
 }

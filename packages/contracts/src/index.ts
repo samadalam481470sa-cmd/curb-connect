@@ -151,3 +151,4 @@ export * from './enterpriseSalesDuplicateReview';
 export * from './enterpriseSalesPipelineViews';
 
 export * from './enterpriseVendorOnboarding';
+export * from './enterpriseVendorCompliance';

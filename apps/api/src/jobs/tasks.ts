@@ -98,6 +98,7 @@ import { BidPurchasePolicyEvent, notifyBidPurchasePolicy } from '../modules/ente
 import { RfqReminderEvent, deliverRfqReminder } from '../modules/enterprise/rfqReminderWorker';
 import { VendorOnboardingEvent, deliverVendorOnboarding } from '../modules/enterprise/vendorOnboardingWorker';
 import { VendorProfileEvent, notifyVendorProfile } from '../modules/enterprise/vendorProfileNotifications';
+import { VendorCredentialEvent, notifyCredentialReview } from '../modules/enterprise/vendorCredentialReview';
 import { RfqReminderPolicyEvent, notifyRfqReminderPolicy } from '../modules/enterprise/rfqReminders';
 import { RfqSiteVisitEvent, notifyRfqSiteVisitWaiver } from '../modules/enterprise/rfqSiteVisitWaivers';
 import { RfqClarificationEvent, notifyRfqClarification } from '../modules/enterprise/rfqClarificationNotifications';
@@ -1346,6 +1347,10 @@ const HANDLERS: Record<JobTask, Handler> = {
   'vendor.onboarding_profile_submitted': async (payload, deps) => {
     const event = VendorProfileEvent.parse(payload);
     await inOrg(deps, payload.orgId, (tx) => notifyVendorProfile(tx, payload.orgId, payload.eventId, event));
+  },
+  'vendor.credential_submitted': async (payload, deps) => {
+    const event = VendorCredentialEvent.parse(payload);
+    await inOrg(deps, payload.orgId, (tx) => notifyCredentialReview(tx, payload.orgId, payload.eventId, event));
   },
   'bid.rfq_reminder_policy_changed': async (payload, deps) => {
     const event = RfqReminderPolicyEvent.parse(payload);

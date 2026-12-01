@@ -21,6 +21,7 @@ export const enterpriseVendorOnboardingInvites = suite.table('vendor_onboarding_
   clientRequestId: uuid('client_request_id').notNull(),
   requestHash: varchar('request_hash', { length: 64 }).notNull(),
   invitedByUserId: uuid('invited_by_user_id').notNull(),
+  claimedByUserId: uuid('claimed_by_user_id'),
   invitedAt: timestamp('invited_at', { withTimezone: true }).notNull().defaultNow(),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   delivery: text('delivery').$type<z.infer<typeof RfqDeliveryState>>().notNull().default('queued'),

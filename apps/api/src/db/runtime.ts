@@ -106,6 +106,7 @@ export const PLATFORM_OPERATIONS = [
   'portal.vendor_reviewed_rfq',
   'portal.vendor_onboarding',
   'portal.vendor_onboarding_profile',
+  'portal.vendor_onboarding_credentials',
   'portal.homeowner_finance',
   'portal.homeowner_estimate_proposal',
   'portal.homeowner_estimate_questionnaire',
