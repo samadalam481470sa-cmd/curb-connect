@@ -199,7 +199,7 @@ test('submits the verified vendor profile through an authenticated return from t
     const regions = portal.getByRole('list', { name: 'Selected service regions' });
     if (!(await regions.textContent())?.includes('Texas')) {
       await portal
-        .getByLabel('Service region', { exact: true })
+        .getByRole('combobox', { name: /^Service region/ })
         .selectOption({ label: 'Texas (US-TX)' });
       await portal.getByRole('button', { name: 'Add service region' }).click();
     }
