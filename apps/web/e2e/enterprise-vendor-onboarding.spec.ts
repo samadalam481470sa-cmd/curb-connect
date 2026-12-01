@@ -85,7 +85,7 @@ test('sends a vendor onboarding invitation without granting a project membership
     await expect(window.getByRole('list', { name: 'Invited trades' })).toContainText(trade);
     expect((await guest.request.get(origin + '/v1/enterprise/projects')).status()).toBe(401);
     await window.goto(guestUrl!.split('#')[0]! + '#invite=' + 'z'.repeat(43));
-    await expect(window.getByRole('alert')).toContainText('unavailable or expired');
+    await expect(window.getByRole('main').getByRole('alert')).toContainText('unavailable or expired');
   } finally {
     await guest.close();
   }
