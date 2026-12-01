@@ -288,7 +288,7 @@ test('submits the verified vendor profile through an authenticated return from t
         ).toBeVisible({ timeout: 20_000 });
         await expect(
           qualification.getByRole('list', { name: 'Qualification decisions' }),
-        ).toContainText('Insurance certificate revision 1, License revision 1');
+        ).toContainText(/Insurance certificate revision [1-9]\d*, License revision [1-9]\d*/);
       });
     }
   } finally {

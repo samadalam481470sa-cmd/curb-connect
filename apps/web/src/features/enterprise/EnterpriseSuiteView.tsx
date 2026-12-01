@@ -768,10 +768,10 @@ export function EnterpriseSuiteView({
               </p>
             ))}
           {area === 'bids' && session.orgId && session.can('vendor_compliance:review') && (
-            <VendorQualificationDesk key={session.orgId} orgId={session.orgId} />
+            <VendorQualificationDesk key={'vendor-qualification:' + session.orgId} orgId={session.orgId} />
           )}
           {area === 'bids' && session.orgId && session.can('org:settings_update') && (
-            <VendorOnboarding key={session.orgId} orgId={session.orgId} />
+            <VendorOnboarding key={'vendor-onboarding:' + session.orgId} orgId={session.orgId} />
           )}
           {area === 'bids' &&
             (projectId ? (
