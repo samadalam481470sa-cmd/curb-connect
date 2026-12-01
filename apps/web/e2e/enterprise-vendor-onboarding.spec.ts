@@ -90,3 +90,101 @@ test('sends a vendor onboarding invitation without granting a project membership
     await guest.close();
   }
 });
+
+test('submits the verified vendor profile through an authenticated return from the private invite', async ({
+  page,
+  browser,
+  baseURL,
+}, testInfo) => {
+  const inbox = process.env.E2E_VENDOR_PROFILE_INBOX;
+  test.skip(
+    !inbox || process.env.E2E_ENTERPRISE_DEV !== '1',
+    'Requires paired seeded accounts in the isolated fixture.',
+  );
+  test.setTimeout(120_000);
+  const origin = new URL(baseURL ?? 'http://localhost:3000').origin;
+  const mobile = testInfo.project.name.includes('mobile');
+  const buyer = mobile ? 'demo-curb-owner' : 'demo-roof-owner';
+  const vendor = mobile ? 'demo-roof-owner' : 'demo-curb-owner';
+  const address = vendor + '@example.test';
+  const nonce = randomUUID().slice(0, 8);
+  const legalName = 'Profile workflow vendor ' + nonce;
+  const trade = 'Survey trade ' + nonce;
+  await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise%2Fbids');
+  await chooseDevIdentity(page, buyer);
+  await page.waitForURL('**/enterprise/bids');
+  const status = await page.request.get('/v1/enterprise/status');
+  expect(status.ok()).toBe(true);
+  if (!(await status.json()).enabled) {
+    const activated = await page.request.put('/v1/enterprise/status', {
+      headers: { origin },
+      data: { enabled: true },
+    });
+    expect(activated.ok(), await activated.text()).toBe(true);
+  }
+  const template = await page.request.post('/v1/enterprise/bidding/scope-templates', {
+    headers: { origin, 'if-match': '0' },
+    data: {
+      tradeId: null,
+      trade,
+      name: 'Verified trade ' + nonce,
+      scope: 'Perform the site survey for this scope.',
+      reason: 'Reviewed in the isolated verification tenant.',
+      clientRequestId: randomUUID(),
+    },
+  });
+  expect(template.status(), await template.text()).toBe(201);
+  const added = await page.request.post('/v1/enterprise/vendors/onboarding/invitations', {
+    headers: { origin },
+    data: {
+      legalName,
+      contactEmail: address,
+      tradeIds: [(await template.json()).tradeId],
+      verificationReference: 'Verified synthetic business owner ' + nonce,
+      clientRequestId: randomUUID(),
+    },
+  });
+  expect(added.status(), await added.text()).toBe(201);
+  await page.reload();
+  await page.locator('summary').filter({ hasText: 'Vendor onboarding' }).click();
+  const receipt = page
+    .getByRole('list', { name: 'Vendor onboarding invitations' })
+    .getByRole('listitem')
+    .filter({ hasText: legalName });
+  await expect(receipt).toContainText('Delivery confirmed', { timeout: 30_000 });
+  const mail = JSON.parse(await readFile(join(inbox!, address + '.json'), 'utf8')) as {
+    text: string;
+  };
+  const href = mail.text.match(/http[^\s]+\/portal\/vendor\/onboarding\/[^\s]+/)?.[0];
+  expect(href).toBeTruthy();
+  const supplier = await browser.newContext();
+  try {
+    const portal = await supplier.newPage();
+    await portal.goto(href!);
+    await portal.getByRole('button', { name: 'Sign in to complete profile' }).click();
+    await portal.getByRole('link', { name: /Development sign-in/ }).click();
+    await chooseDevIdentity(portal, vendor);
+    await expect(portal.getByRole('heading', { name: legalName })).toBeVisible();
+    await portal.getByRole('button', { name: 'Complete profile', exact: true }).click();
+    await portal.getByLabel('Doing business as').fill('Survey team ' + nonce);
+    await portal
+      .getByRole('group', { name: 'Primary business contact' })
+      .getByLabel('Contact name')
+      .fill('Verified applicant');
+    await expect(portal.getByLabel('Verified contact email')).toHaveValue(address);
+    await portal
+      .getByLabel('Service region', { exact: true })
+      .selectOption({ label: 'Texas (US-TX)' });
+    await portal.getByRole('button', { name: 'Add service region' }).click();
+    await expect(portal.getByRole('list', { name: 'Selected service regions' })).toContainText(
+      'Texas',
+    );
+    await portal.getByRole('button', { name: 'Submit profile for review' }).click();
+    await expect(
+      portal.getByRole('status').filter({ hasText: 'Profile revision 1 submitted for review.' }),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(receipt).toContainText('Profile submitted · Revision 1', { timeout: 20_000 });
+  } finally {
+    await supplier.close();
+  }
+});

@@ -2,8 +2,9 @@
 
 import { VendorOnboardingAccess, VendorOnboardingPacket } from '@fieldline/contracts';
 import { useQuery } from '@tanstack/react-query';
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { useApi } from '../../lib/session';
+import { VendorOnboardingProfileForm } from './VendorOnboardingProfileForm';
 
 function subscribe(change: () => void) {
   window.addEventListener('hashchange', change);
@@ -11,11 +12,23 @@ function subscribe(change: () => void) {
 }
 
 export function VendorOnboardingInvitationView({ invitationId }: { invitationId: string }) {
+  const storageKey = 'vendor-onboarding-return:' + invitationId;
   const hash = useSyncExternalStore(
     subscribe,
-    () => window.location.hash,
+    () => window.location.hash || sessionStorage.getItem(storageKey) || '',
     () => null,
   );
+  useEffect(() => {
+    if (!hash || sessionStorage.getItem(storageKey) !== hash) return;
+    if (!window.location.hash)
+      history.replaceState(null, '', window.location.pathname + window.location.search + hash);
+    sessionStorage.removeItem(storageKey);
+  }, [hash, storageKey]);
+
+  function signIn() {
+    if (hash) sessionStorage.setItem(storageKey, hash);
+    window.location.assign('/sign-in?returnTo=' + encodeURIComponent(window.location.pathname));
+  }
   const parsed = VendorOnboardingAccess.safeParse({
     token: new URLSearchParams(hash?.slice(1)).get('invite'),
   });
@@ -66,6 +79,12 @@ export function VendorOnboardingInvitationView({ invitationId }: { invitationId:
               ))}
             </ul>
             <p>Expires {new Date(invitation.data.expiresAt).toLocaleString()}</p>
+            <VendorOnboardingProfileForm
+              key={invitationId + ':' + token}
+              invitationId={invitationId}
+              token={token}
+              onSignIn={signIn}
+            />
           </>
         )}
       </section>

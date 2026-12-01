@@ -92,8 +92,12 @@ export function VendorOnboarding({ orgId }: { orgId: string }) {
           {invitations.data?.items.map((record) => (
             <li key={record.id}>
               <strong>{record.legalName}</strong> · {record.contactEmail} ·{' '}
-              {record.status === 'invited' ? 'Pending profile' : 'Invitation expired'} · Delivery{' '}
-              {record.delivery.replaceAll('_', ' ')} · Expires{' '}
+              {record.profileRevision
+                ? 'Profile submitted · Revision ' + record.profileRevision
+                : record.status === 'invited'
+                  ? 'Pending profile'
+                  : 'Invitation expired'}{' '}
+              · Delivery {record.delivery.replaceAll('_', ' ')} · Expires{' '}
               {new Date(record.expiresAt).toLocaleString()}
             </li>
           ))}

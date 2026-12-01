@@ -4,10 +4,13 @@ import {
   VendorOnboardingInvitation,
   VendorOnboardingInvitationList,
 } from '@fieldline/contracts';
-import { and, desc, eq, gt, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, exists, gt, inArray, or, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { enterpriseBidScopeTemplates as templates } from '../../db/schema/enterpriseReviewedRfq';
-import { enterpriseVendorOnboardingInvites as invites } from '../../db/schema/enterpriseVendorOnboarding';
+import {
+  enterpriseVendorOnboardingInvites as invites,
+  enterpriseVendorOnboardingProfileRevisions as profiles,
+} from '../../db/schema/enterpriseVendorOnboarding';
 import { requireOrg, tenantTx } from '../../http/context';
 import { problem } from '../../http/problem';
 import { enqueue } from '../../jobs/outbox';
@@ -23,7 +26,7 @@ const config = { permission: 'org:settings_update' } as const;
 const cache = 'private, no-store';
 const tags = ['enterprise'];
 
-function dto(row: OnboardingInvite, now = new Date()) {
+function dto(row: OnboardingInvite, now = new Date(), profileRevision: number | null = null) {
   return VendorOnboardingInvitation.parse({
     id: row.id,
     legalName: row.legalName,
@@ -33,6 +36,7 @@ function dto(row: OnboardingInvite, now = new Date()) {
     invitedAt: row.invitedAt.toISOString(),
     expiresAt: row.expiresAt.toISOString(),
     status: row.expiresAt > now ? 'invited' : 'expired',
+    profileRevision,
     delivery: row.delivery,
     updatedAt: row.updatedAt.toISOString(),
   });
@@ -50,13 +54,23 @@ const vendorOnboarding: FastifyPluginAsyncZod = async (app) => {
       const items = await tenantTx(request, async (tx) => {
         await checkEnabled(tx, orgId);
         const now = new Date();
+        const current = tx
+          .selectDistinctOn([profiles.vendorId], {
+            vendorId: profiles.vendorId,
+            revision: profiles.revision,
+          })
+          .from(profiles)
+          .where(eq(profiles.orgId, orgId))
+          .orderBy(profiles.vendorId, desc(profiles.revision))
+          .as('current_vendor_profile');
         const rows = await tx
-          .select()
+          .select({ invite: invites, profileRevision: current.revision })
           .from(invites)
+          .leftJoin(current, eq(current.vendorId, invites.id))
           .where(eq(invites.orgId, orgId))
           .orderBy(desc(invites.invitedAt), desc(invites.id))
           .limit(300);
-        return rows.map((row) => dto(row, now));
+        return rows.map(({ invite, profileRevision }) => dto(invite, now, profileRevision));
       });
       return reply.header('cache-control', cache).send({ items });
     },
@@ -108,7 +122,15 @@ const vendorOnboarding: FastifyPluginAsyncZod = async (app) => {
           .where(
             and(
               eq(invites.orgId, orgId),
-              gt(invites.expiresAt, now),
+              or(
+                gt(invites.expiresAt, now),
+                exists(
+                  tx
+                    .select({ id: profiles.id })
+                    .from(profiles)
+                    .where(and(eq(profiles.orgId, orgId), eq(profiles.vendorId, invites.id))),
+                ),
+              ),
               or(
                 eq(invites.normalizedName, normalizedName),
                 eq(invites.contactEmail, contactEmail),
@@ -119,7 +141,7 @@ const vendorOnboarding: FastifyPluginAsyncZod = async (app) => {
         if (duplicate)
           throw problem(
             'conflict',
-            'This company or business contact already has an active invitation.',
+            'This company or business contact already has an active invitation or submitted profile.',
           );
 
         const trades = await tx
