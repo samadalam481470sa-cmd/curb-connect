@@ -26,15 +26,11 @@ function message(error: unknown) {
   if (error instanceof z.ZodError) return error.issues[0]?.message ?? 'Check the order fields.';
   return error instanceof Error ? error.message : errorHint(error);
 }
+import { formatMinorUnits } from '@fieldline/ui';
 import { estimatePrice } from './estimateDisplay';
 
-const dollars = new Intl.NumberFormat('en-US');
-
 function money(amountMinor: number | string) {
-  const cents = BigInt(amountMinor);
-  const whole = dollars.format(cents / 100n);
-  const fraction = (cents % 100n).toString().padStart(2, '0');
-  return '$' + whole + '.' + fraction;
+  return formatMinorUnits(BigInt(amountMinor), 'USD');
 }
 
 function usePurchasing(projectId: string) {
