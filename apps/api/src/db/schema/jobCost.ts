@@ -73,7 +73,7 @@ export const apInvoices = tenantTable(
       >()
       .notNull()
       .default('captured'),
-    source: text('source').$type<'manual' | 'invoice_intel' | 'network_bill'>().notNull(),
+    source: text('source').$type<'manual' | 'invoice_intel' | 'network_bill' | 'vendor_intake'>().notNull(),
     sourceId: uuid('source_id'),
     approvalNote: text('approval_note'),
     approvedByUserId: uuid('approved_by_user_id'),

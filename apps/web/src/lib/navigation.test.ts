@@ -88,6 +88,7 @@ describe('navigation (PLT-011)', () => {
       'concreteQuality',
       'ads',
       'steelFraming',
+      'vendorPayments',
       'team',
       'supplierOrders',
       'settings',

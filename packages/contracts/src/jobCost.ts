@@ -145,8 +145,8 @@ export const ApInvoiceSchema = z.object({
   currency: CurrencyCodeSchema,
   dueOn: IsoDateSchema.nullable(),
   status: ApInvoiceStatusSchema,
-  /** Where it came from: typed in, Invoice Intelligence, or a network bill. */
-  source: z.enum(['manual', 'invoice_intel', 'network_bill']),
+  /** Where it came from: typed in, Invoice Intelligence, a network bill, or vendor spreadsheet intake. */
+  source: z.enum(['manual', 'invoice_intel', 'network_bill', 'vendor_intake']),
   sourceId: UuidSchema.nullable(),
   approvalNote: z.string().nullable(),
   approvedByUserId: UuidSchema.nullable(),
@@ -169,7 +169,7 @@ export const CreateApInvoiceRequestSchema = z.object({
   costCode: z.string().trim().max(24).nullable().optional(),
   amountMinor: z.number().int(),
   dueOn: IsoDateSchema.nullable().optional(),
-  source: z.enum(['manual', 'invoice_intel', 'network_bill']).default('manual'),
+  source: z.enum(['manual', 'invoice_intel', 'network_bill', 'vendor_intake']).default('manual'),
   sourceId: UuidSchema.nullable().optional(),
 });
 export type CreateApInvoiceRequest = z.infer<typeof CreateApInvoiceRequestSchema>;

@@ -822,6 +822,19 @@ export const PRIMARY_ROUTES = [
     icon: 'truck',
     requirementIds: ['OPS-080'],
   },
+  {
+    id: 'vendorPayments',
+    path: '/vendor-payments',
+    label: 'Vendor Payments',
+    permission: 'ap:read',
+    analyticsEvent: 'vendor_payments_viewed',
+    nav: 'primary',
+    navOrder: 87,
+    section: 'finance',
+    subsection: 'money-out',
+    icon: 'receipt',
+    requirementIds: ['OPS-075'],
+  },
 ] as const satisfies readonly RouteDefinition[];
 
 /** Deep-linkable detail and flow routes. `:param` segments are filled by routePath(). */

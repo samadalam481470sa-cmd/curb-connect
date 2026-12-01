@@ -75,6 +75,7 @@ import requisitionsModule from './requisitions';
 import portalCaptureModule from './portalCapture';
 import adsModule from './ads';
 import steelFramingModule from './steelFraming';
+import vendorPaymentsModule from './vendorPayments';
 import reportsModule from './reports';
 import templatesModule from './templates';
 import integrationsModule from './integrations';
@@ -481,5 +482,11 @@ export const apiModules: readonly ApiModule[] = [
     summary:
       'Steel framing production: frame/panel tracking across five stages linked to jobs, land houses, House Studio plans and PM schedule tasks; production dashboard from entered logs only; capacity-aware rescheduling with previewed changes (linked tasks shift, critical-path flagged via the CPM engine); material forecasts from booked frames and takeoff assemblies with entered lead time/waste; per-truck load manifests with typed-name signed dockets and delivery photos; machine registry with honest not-connected monitoring (no fake readings).',
     plugin: steelFramingModule,
+  },
+  {
+    name: 'vendorPayments',
+    summary:
+      'Vendor payments: spreadsheet invoice intake (stateless preview with row-level exceptions, confirm stores the run and creates captured AP invoices for valid rows only, nothing auto-approved), payment batches grouping approved AP invoices into pay runs with totals from stored amounts, per-vendor statements and remittance references, batch payment recording with the three-way-match gate and job-cost booking, per-vendor paid/pending tracking with lien-waiver state, and provider payout honestly gated until a regulated provider is connected (recorded stays distinct from paid via provider).',
+    plugin: vendorPaymentsModule,
   },
 ];

@@ -74,6 +74,7 @@ export * from './requisitions';
 export * from './portalCapture';
 export * from './ads';
 export * from './steelFraming';
+export * from './vendorPayments';
 export * from './roofAgents';
 export * from './laborRates';
 export * from './planTakeoff';

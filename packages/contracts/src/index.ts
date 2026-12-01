@@ -57,6 +57,7 @@ export * from './reports';
 export * from './integrations';
 export * from './ads';
 export * from './steelFraming';
+export * from './vendorPayments';
 export * from './assignments';
 export * from './fieldToday';
 export * from './assistant';

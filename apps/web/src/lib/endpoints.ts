@@ -174,6 +174,20 @@ import {
   UpdateSteelMachineSchema,
   UpdateSteelManifestSchema,
   UpdateSteelProductionLogSchema,
+  AddVendorBatchItemsRequestSchema,
+  CreateVendorBatchRequestSchema,
+  PaymentsRailStatusSchema,
+  RemoveVendorBatchItemRequestSchema,
+  VendorBatchPayoutResultSchema,
+  VendorIntakeConfirmSchema,
+  VendorIntakeDetailSchema,
+  VendorIntakePreviewSchema,
+  VendorIntakeRequestSchema,
+  VendorIntakeRunListSchema,
+  VendorPaymentBatchDetailSchema,
+  VendorPaymentBatchListSchema,
+  VendorPaymentDetailSchema,
+  VendorPaymentSummaryListSchema,
   CreateAdCampaignDraftSchema,
   GovOpportunitiesResponseSchema,
   GovRefreshResponseSchema,
@@ -329,6 +343,23 @@ export const API_PATHS = {
   steelMachineStatus: '/v1/steel-framing/machines/status',
   steelMachineTelemetry: (id: string) =>
     `/v1/steel-framing/machines/${encodeURIComponent(id)}/telemetry`,
+  vendorIntakePreview: '/v1/vendor-payments/intake/preview',
+  vendorIntakeConfirm: '/v1/vendor-payments/intake/confirm',
+  vendorIntakes: '/v1/vendor-payments/intakes',
+  vendorIntake: (id: string) => `/v1/vendor-payments/intakes/${encodeURIComponent(id)}`,
+  vendorBatches: '/v1/vendor-payments/batches',
+  vendorBatch: (id: string) => `/v1/vendor-payments/batches/${encodeURIComponent(id)}`,
+  vendorBatchItems: (id: string) => `/v1/vendor-payments/batches/${encodeURIComponent(id)}/items`,
+  vendorBatchItemsRemove: (id: string) =>
+    `/v1/vendor-payments/batches/${encodeURIComponent(id)}/items/remove`,
+  vendorBatchApprove: (id: string) => `/v1/vendor-payments/batches/${encodeURIComponent(id)}/approve`,
+  vendorBatchRecord: (id: string) => `/v1/vendor-payments/batches/${encodeURIComponent(id)}/record`,
+  vendorBatchCancel: (id: string) => `/v1/vendor-payments/batches/${encodeURIComponent(id)}/cancel`,
+  vendorBatchPayout: (id: string) => `/v1/vendor-payments/batches/${encodeURIComponent(id)}/payout`,
+  vendorPaymentVendors: '/v1/vendor-payments/vendors',
+  vendorPaymentDetail: (vendorName: string) =>
+    `/v1/vendor-payments/vendor-detail?vendorName=${encodeURIComponent(vendorName)}`,
+  paymentsRailStatus: '/v1/integrations/payments-rail/status',
   mediaUploads: '/v1/media/uploads',
 
   // cross-company network (workstreams 06-09)
@@ -1043,6 +1074,70 @@ export function createEndpoints(api: ApiClient) {
         schema: SteelTelemetryResultSchema,
         signal,
       }),
+
+    vendorIntakePreview: (input: unknown, signal?: AbortSignal) =>
+      api.post(API_PATHS.vendorIntakePreview, VendorIntakeRequestSchema.parse(input), {
+        schema: VendorIntakePreviewSchema,
+        signal,
+      }),
+    vendorIntakeConfirm: (input: unknown, signal?: AbortSignal) =>
+      api.post(API_PATHS.vendorIntakeConfirm, VendorIntakeRequestSchema.parse(input), {
+        schema: VendorIntakeConfirmSchema,
+        signal,
+      }),
+    vendorIntakes: (signal?: AbortSignal) =>
+      api.get(API_PATHS.vendorIntakes, { schema: VendorIntakeRunListSchema, signal }),
+    vendorIntake: (id: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.vendorIntake(id), { schema: VendorIntakeDetailSchema, signal }),
+    vendorBatches: (signal?: AbortSignal) =>
+      api.get(API_PATHS.vendorBatches, { schema: VendorPaymentBatchListSchema, signal }),
+    vendorCreateBatch: (input: unknown, signal?: AbortSignal) =>
+      api.post(API_PATHS.vendorBatches, CreateVendorBatchRequestSchema.parse(input), {
+        schema: VendorPaymentBatchDetailSchema,
+        signal,
+      }),
+    vendorBatch: (id: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.vendorBatch(id), { schema: VendorPaymentBatchDetailSchema, signal }),
+    vendorBatchAddItems: (id: string, input: unknown, signal?: AbortSignal) =>
+      api.post(API_PATHS.vendorBatchItems(id), AddVendorBatchItemsRequestSchema.parse(input), {
+        schema: VendorPaymentBatchDetailSchema,
+        signal,
+      }),
+    vendorBatchRemoveItem: (id: string, input: unknown, signal?: AbortSignal) =>
+      api.post(
+        API_PATHS.vendorBatchItemsRemove(id),
+        RemoveVendorBatchItemRequestSchema.parse(input),
+        { schema: VendorPaymentBatchDetailSchema, signal },
+      ),
+    vendorBatchApprove: (id: string, signal?: AbortSignal) =>
+      api.post(API_PATHS.vendorBatchApprove(id), {}, {
+        schema: VendorPaymentBatchDetailSchema,
+        signal,
+      }),
+    vendorBatchRecord: (id: string, signal?: AbortSignal) =>
+      api.post(API_PATHS.vendorBatchRecord(id), {}, {
+        schema: VendorPaymentBatchDetailSchema,
+        signal,
+      }),
+    vendorBatchCancel: (id: string, signal?: AbortSignal) =>
+      api.post(API_PATHS.vendorBatchCancel(id), {}, {
+        schema: VendorPaymentBatchDetailSchema,
+        signal,
+      }),
+    vendorBatchPayout: (id: string, signal?: AbortSignal) =>
+      api.post(API_PATHS.vendorBatchPayout(id), {}, {
+        schema: VendorBatchPayoutResultSchema,
+        signal,
+      }),
+    vendorPaymentVendors: (signal?: AbortSignal) =>
+      api.get(API_PATHS.vendorPaymentVendors, { schema: VendorPaymentSummaryListSchema, signal }),
+    vendorPaymentDetail: (vendorName: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.vendorPaymentDetail(vendorName), {
+        schema: VendorPaymentDetailSchema,
+        signal,
+      }),
+    paymentsRailStatus: (signal?: AbortSignal) =>
+      api.get(API_PATHS.paymentsRailStatus, { schema: PaymentsRailStatusSchema, signal }),
 
     notificationPreferences: () =>
       api.get(API_PATHS.meNotificationPreferences, {

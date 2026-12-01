@@ -8,7 +8,7 @@
 import { z } from 'zod';
 import { UuidSchema } from './common';
 
-export const FIELD_TIMEZONE = 'America/Chicago';
+export const FIELD_TIMEZONE = 'America/Chicago' as const;
 
 export const FieldTaskStatusSchema = z.enum(['not_started', 'in_progress', 'complete', 'on_hold']);
 
