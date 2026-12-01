@@ -16,6 +16,7 @@ import { EnterpriseSchedule } from './EnterpriseSchedule';
 import { EnterpriseDocumentVault } from './EnterpriseDocumentVault';
 import { EnterpriseDailyLogs } from './EnterpriseDailyLogs';
 import { EnterpriseBidding } from './EnterpriseBidding';
+import { VendorOnboarding } from './VendorOnboarding';
 import { EnterprisePurchasingSummary } from './EnterprisePurchasing';
 import { EnterpriseTakeoff } from './EnterpriseTakeoff';
 import { EnterpriseEstimating } from './EnterpriseEstimating';
@@ -765,6 +766,9 @@ export function EnterpriseSuiteView({
                 Select or create a commercial project to schedule work.
               </p>
             ))}
+          {area === 'bids' && session.orgId && session.can('org:settings_update') && (
+            <VendorOnboarding key={session.orgId} orgId={session.orgId} />
+          )}
           {area === 'bids' &&
             (projectId ? (
               <EnterpriseBidding key={projectId} projectId={projectId} />

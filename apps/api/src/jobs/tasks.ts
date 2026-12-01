@@ -96,6 +96,7 @@ import { RfqDeliveryEvent, deliverReviewedRfq } from '../modules/enterprise/rfqD
 import { RfqOutcomeEvent, deliverRfqAwardOutcome } from '../modules/enterprise/rfqOutcomeWorker';
 import { BidPurchasePolicyEvent, notifyBidPurchasePolicy } from '../modules/enterprise/bidPurchasePolicy';
 import { RfqReminderEvent, deliverRfqReminder } from '../modules/enterprise/rfqReminderWorker';
+import { VendorOnboardingEvent, deliverVendorOnboarding } from '../modules/enterprise/vendorOnboardingWorker';
 import { RfqReminderPolicyEvent, notifyRfqReminderPolicy } from '../modules/enterprise/rfqReminders';
 import { RfqSiteVisitEvent, notifyRfqSiteVisitWaiver } from '../modules/enterprise/rfqSiteVisitWaivers';
 import { RfqClarificationEvent, notifyRfqClarification } from '../modules/enterprise/rfqClarificationNotifications';
@@ -1337,6 +1338,9 @@ const HANDLERS: Record<JobTask, Handler> = {
   },
   'bid.rfq_reminder_due': async (payload, deps) => {
     await deliverRfqReminder(deps, payload.orgId, RfqReminderEvent.parse(payload));
+  },
+  'vendor.onboarding_invitation_queued': async (payload, deps) => {
+    await deliverVendorOnboarding(deps, payload.orgId, VendorOnboardingEvent.parse(payload));
   },
   'bid.rfq_reminder_policy_changed': async (payload, deps) => {
     const event = RfqReminderPolicyEvent.parse(payload);

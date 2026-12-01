@@ -43,6 +43,7 @@ import enterpriseScheduleModule from './schedule';
 import bidFxRates from './bidFxRates';
 import rfqScopeTemplates from './rfqScopeTemplates';
 import rfqVendors from './rfqVendors';
+import vendorOnboarding from './vendorOnboarding';
 import rfqInvitations from './rfqInvitations';
 import rfqDeadlines from './rfqDeadlines';
 import rfqClarifications from './rfqClarifications';
@@ -898,6 +899,7 @@ const enterpriseModule: FastifyPluginAsyncZod = async (app) => {
   await app.register(bidFxRates);
   await app.register(rfqScopeTemplates);
   await app.register(rfqVendors);
+  await app.register(vendorOnboarding);
   await app.register(rfqInvitations);
   await app.register(rfqDeadlines);
   await app.register(rfqClarifications);

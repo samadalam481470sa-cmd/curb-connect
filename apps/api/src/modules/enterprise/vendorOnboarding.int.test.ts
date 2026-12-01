@@ -1,0 +1,198 @@
+import { randomUUID } from 'node:crypto';
+import { Logger, runOnce } from 'graphile-worker';
+import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
+import {
+  call,
+  createCompany,
+  createTestContext,
+  platformTestUrl,
+  type TestContext,
+} from '../../../test/helpers';
+import { workerConnectionString } from '../../jobs/install';
+import { buildTaskList } from '../../jobs/tasks';
+import { createMailerClient } from '../../services/mailer-client';
+
+const endpoint = '/v1/enterprise/vendors/onboarding/invitations';
+const event = 'vendor.onboarding_invitation_queued';
+let context: TestContext;
+beforeAll(async () => {
+  context = await createTestContext({
+    env: { SMTP_URL: 'smtp://127.0.0.1:2598', MAIL_FROM: 'onboarding-fixture@example.test' },
+  });
+});
+afterEach(async () => {
+  const ids = [...context.tracked.orgIds];
+  await context.owner.client.begin(async (sql) => {
+    await sql`set local session_replication_role = replica`;
+    for (const table of [
+      'vendor_onboarding_invites',
+      'bid_scope_templates',
+      'audit_events',
+      'settings',
+    ])
+      await sql`delete from enterprise_suite.${sql(table)} where org_id = any(${ids}::uuid[])`;
+  });
+  await context.cleanup();
+});
+afterAll(async () => {
+  await context.close();
+});
+
+it('replays one scoped onboarding invitation and delivers one expiring token without project access', async () => {
+  const company = await createCompany(context, { roles: ['reviewer'] });
+  const outsider = await createCompany(context);
+  for (const as of [company.owner, outsider.owner]) {
+    const enabled = await call(context, 'PUT', '/v1/enterprise/status', {
+      as,
+      body: { enabled: true },
+    });
+    expect(enabled.statusCode, enabled.body).toBe(200);
+  }
+  const template = await call(context, 'POST', '/v1/enterprise/bidding/scope-templates', {
+    as: company.owner,
+    headers: { 'if-match': '"0"' },
+    body: {
+      tradeId: null,
+      trade: 'Site utilities',
+      name: 'Reviewed utilities',
+      scope: 'Install the approved utilities.',
+      reason: 'Reviewed the approved trade.',
+      clientRequestId: randomUUID(),
+    },
+  });
+  expect(template.statusCode, template.body).toBe(201);
+  const trade = template.json();
+  const input = {
+    legalName: 'Field Utilities, Inc.',
+    contactEmail: 'Contact@field-utilities.example.test',
+    verificationReference: 'Verification call TR-012',
+    tradeIds: [trade.tradeId],
+    clientRequestId: randomUUID(),
+  };
+  const send = (body: object, as = company.owner) => call(context, 'POST', endpoint, { as, body });
+  expect((await send(input, company.as('reviewer'))).statusCode).toBe(403);
+  expect((await send(input, outsider.owner)).statusCode).toBe(400);
+  const pair = await Promise.all([send(input), send(input)]);
+  expect(
+    pair.map(({ statusCode }) => statusCode).sort(),
+    pair.map(({ body }) => body).join('\n'),
+  ).toEqual([200, 201]);
+  const invitation = pair[0]!.json();
+  expect(pair[1]!.json()).toEqual(invitation);
+  expect(invitation).toMatchObject({
+    legalName: input.legalName,
+    contactEmail: input.contactEmail.toLowerCase(),
+    trades: [{ id: trade.tradeId, name: 'Site utilities' }],
+    status: 'invited',
+    delivery: 'queued',
+  });
+  expect(invitation).not.toHaveProperty('token');
+  expect(Date.parse(invitation.expiresAt) - Date.parse(invitation.invitedAt)).toBe(604_800_000);
+  expect((await send({ ...input, tradeIds: [randomUUID()] })).statusCode).toBe(409);
+  expect(
+    (
+      await send({
+        ...input,
+        legalName: ' field   utilities, inc. ',
+        contactEmail: 'second@example.test',
+        clientRequestId: randomUUID(),
+      })
+    ).statusCode,
+  ).toBe(409);
+  expect(
+    (
+      await send({
+        ...input,
+        legalName: 'Another apparent company',
+        clientRequestId: randomUUID(),
+      })
+    ).statusCode,
+  ).toBe(409);
+  const outsiders = await call(context, 'GET', endpoint, { as: outsider.owner });
+  expect(outsiders.json()).toEqual({ items: [] });
+  const audits = await context.owner.client`
+    select action from enterprise_suite.audit_events where org_id = ${company.orgId} and object_id = ${invitation.id}
+  `;
+  expect(audits).toEqual([{ action: 'vendor.onboarding_invited' }]);
+  const events = await context.owner.client`
+    select payload from public.domain_events where org_id = ${company.orgId} and event_type = ${event}
+  `;
+  expect(events).toHaveLength(1);
+  expect(JSON.stringify(events)).not.toMatch(/@|verification|token/i);
+
+  const tasks = buildTaskList({
+    platformDb: context.platformDb.db,
+    mail: context.mail,
+    mailer: createMailerClient(null),
+    config: context.config,
+  });
+  const deliver = () =>
+    runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      taskList: { [event]: tasks[event]! },
+      noHandleSignals: true,
+      logger: new Logger(() => () => {}),
+      concurrency: 1,
+    });
+  const before = context.mail.sent.length;
+  await deliver();
+  await deliver();
+  const sent = context.mail.sent.slice(before);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({
+    to: input.contactEmail.toLowerCase(),
+    subject: 'Vendor onboarding invitation',
+  });
+  expect(sent[0]?.text).not.toContain(input.verificationReference);
+  const match = sent[0]?.text?.match(
+    /\/portal\/vendor\/onboarding\/([^#]+)#invite=([A-Za-z0-9_-]{43})/,
+  );
+  expect(match?.[1]).toBe(invitation.id);
+  const token = match![2]!;
+  const guest = (id: string, credential: string) =>
+    call(context, 'POST', '/v1/portal/vendor/onboarding/' + id, {
+      body: { token: credential },
+    });
+  expect((await guest(randomUUID(), token)).statusCode).toBe(404);
+  expect((await guest(invitation.id, 'x'.repeat(43))).statusCode).toBe(404);
+  const packet = await guest(invitation.id, token);
+  expect(packet.statusCode, packet.body).toBe(200);
+  expect(packet.headers['cache-control']).toBe('private, no-store');
+  expect(packet.json()).toEqual({
+    legalName: input.legalName,
+    invitedBy: expect.any(String),
+    expiresAt: invitation.expiresAt,
+    trades: [{ id: trade.tradeId, name: 'Site utilities' }],
+  });
+  const stored = await context.owner.client`
+    select token_hash, delivery from enterprise_suite.vendor_onboarding_invites where id = ${invitation.id}
+  `;
+  expect(stored).toEqual([
+    { token_hash: expect.stringMatching(/^[a-f0-9]{64}$/), delivery: 'confirmed' },
+  ]);
+  expect(JSON.stringify(stored)).not.toContain(token);
+  const members = await context.owner.client`
+    select user_id from public.memberships where org_id = ${company.orgId}
+  `;
+  expect(members).toHaveLength(2);
+  expect((await call(context, 'GET', '/v1/enterprise/projects')).statusCode).toBe(401);
+  await context.owner.client`
+    update enterprise_suite.vendor_onboarding_invites
+    set invited_at = now() - interval '8 days', expires_at = now() - interval '1 day'
+    where id = ${invitation.id}
+  `;
+  expect((await guest(invitation.id, token)).statusCode).toBe(404);
+  expect((await send({ ...input, clientRequestId: randomUUID() })).statusCode).toBe(201);
+  const history = await call(context, 'GET', endpoint, { as: company.owner });
+  expect(
+    history
+      .json()
+      .items.map(({ status, delivery }: { status: string; delivery: string }) => [
+        status,
+        delivery,
+      ]),
+  ).toEqual([
+    ['invited', 'queued'],
+    ['expired', 'confirmed'],
+  ]);
+}, 90_000);

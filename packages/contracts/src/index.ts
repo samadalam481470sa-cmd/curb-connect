@@ -149,3 +149,5 @@ export * from './enterpriseSalesReports';
 export * from './enterpriseSalesRevenue';
 export * from './enterpriseSalesDuplicateReview';
 export * from './enterpriseSalesPipelineViews';
+
+export * from './enterpriseVendorOnboarding';
