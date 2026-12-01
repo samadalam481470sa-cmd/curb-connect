@@ -13,7 +13,16 @@ import { enterpriseVendorOnboardingProfileRevisions as profiles } from '../../db
 import { enterpriseVendorQualificationDecisions as qualifications } from '../../db/schema/enterpriseVendorQualification';
 
 export function assignmentPolicyDto(row: typeof policies.$inferSelect) {
-  return VendorAssignmentPolicy.parse({ ...row, recordedAt: row.recordedAt.toISOString() });
+  return VendorAssignmentPolicy.parse({
+    id: row.id,
+    revision: row.revision,
+    marketRegion: row.marketRegion,
+    acceptingAssignments: row.acceptingAssignments,
+    capacity: row.capacity,
+    managerMembershipId: row.managerMembershipId,
+    reason: row.reason,
+    recordedAt: row.recordedAt.toISOString(),
+  });
 }
 
 export function assignmentDto(row: typeof assignments.$inferSelect) {
