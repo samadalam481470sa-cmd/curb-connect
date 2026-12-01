@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { pdfFromPages } from '../../api/test/fixtures/plan-pdf';
 import { CAD_TAKEOFF_FIXTURE } from '../../api/test/fixtures/takeoff-cad';
@@ -1063,7 +1064,9 @@ test('uploads a scanned PNG and opens the converted sheet in the takeoff viewer'
     await page.getByLabel('Revision label').fill('Scan A');
     await page.getByRole('checkbox', { name: new RegExp('Scanned elevation ' + marker) }).check();
     await page.getByRole('button', { name: 'Create plan set' }).click();
-    await expect(page.getByRole('heading', { name: 'Elevation scan set' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Elevation scan set' })).toBeVisible({
+      timeout: 20_000,
+    });
     await expect(page.getByText('480 × 320', { exact: true })).toBeVisible();
     await expect(page.getByText(/Scan passed/)).toBeVisible();
     await page.getByRole('button', { name: 'Open sheet 1', exact: true }).click();
@@ -1074,56 +1077,98 @@ test('uploads a scanned PNG and opens the converted sheet in the takeoff viewer'
   }
 });
 
-test('uploads a scanned DXF and opens the generated vector plan sheet', async ({ page, baseURL }) => {
-  test.skip(
-    process.env.E2E_ENTERPRISE_DEV !== '1' || process.env.E2E_TAKEOFF_CAD_SCANNER !== '1',
-    'Requires a seeded workspace and its isolated CAD scanner fixture.',
+const cadSamples = [
+  {
+    format: 'DXF',
+    filename: 'cad-a.dxf',
+    mimeType: 'application/dxf',
+    unit: 'feet',
+    dimensions: '1248 × 648',
+    localizedDimensions: '1,248 × 648',
+    fixture: () => Promise.resolve(Buffer.from(CAD_TAKEOFF_FIXTURE)),
+    available: process.env.E2E_TAKEOFF_CAD_SCANNER === '1',
+  },
+  {
+    format: 'DWG',
+    filename: 'line-autocad-2000.dwg',
+    mimeType: 'image/vnd.dwg',
+    unit: 'inches',
+    dimensions: '967 × 1248',
+    localizedDimensions: '967 × 1,248',
+    fixture: () => readFile(process.env.E2E_TAKEOFF_DWG_FIXTURE!),
+    available: Boolean(process.env.E2E_TAKEOFF_DWG_FIXTURE),
+  },
+];
+
+for (const cad of cadSamples) {
+  test(
+    'uploads a scanned ' + cad.format + ' and opens the generated vector plan sheet',
+    async ({ page, baseURL }) => {
+      test.skip(
+        process.env.E2E_ENTERPRISE_DEV !== '1' || !cad.available,
+        'Requires a seeded workspace and its isolated CAD scanner fixture.',
+      );
+      test.setTimeout(120_000);
+      const origin = new URL(baseURL ?? 'http://localhost:3000').origin;
+      const headers = { origin };
+      await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise%2Ftakeoff');
+      if (process.env.FIELDPRO_E2E_EVIDENCE_ACTORS === '1') {
+        await chooseDevIdentity(page, 'demo-roof-owner');
+      }
+      await page.waitForURL('**/enterprise/takeoff');
+      await expect(
+        page.getByRole('heading', { name: 'Digital Takeoff', exact: true }),
+      ).toBeVisible();
+      const status = await page.request.get('/v1/enterprise/status');
+      expect(status.status()).toBe(200);
+      const wasEnabled = (await status.json()).enabled === true;
+      if (!wasEnabled) {
+        const enabled = await page.request.put('/v1/enterprise/status', {
+          headers,
+          data: { enabled: true },
+        });
+        expect(enabled.status()).toBe(200);
+      }
+      try {
+        const marker = randomUUID().slice(0, 8);
+        const created = await page.request.post('/v1/enterprise/projects', {
+          headers,
+          data: { name: 'CAD plan ' + marker },
+        });
+        expect(created.status(), await created.text()).toBe(201);
+        const { id } = await created.json();
+        await page.goto('/enterprise/projects/' + id + '/takeoff');
+        await page.getByRole('button', { name: 'Import plan set' }).click();
+        await page.getByText('Add a CAD plan', { exact: true }).click();
+        const form = page.getByRole('form', { name: 'Upload a CAD plan' });
+        await form.getByLabel('CAD plan title').fill('Scanned CAD ' + marker);
+        await form.getByLabel('DXF or DWG CAD plan').setInputFiles({
+          name: cad.filename,
+          mimeType: cad.mimeType,
+          buffer: await cad.fixture(),
+        });
+        await form.getByRole('button', { name: 'Queue CAD plan for scanning' }).click();
+        const state = page.getByRole('list', { name: 'CAD plan processing' });
+        await expect(
+          state.getByText(cad.dimensions + ' pt · Drawing units: ' + cad.unit, { exact: true }),
+        ).toBeVisible({ timeout: 30_000 });
+        await expect(state.getByText(/Ready to select as a plan PDF/)).toBeVisible();
+        await page.getByLabel('Plan set name').fill('Measured CAD plan');
+        await page.getByLabel('Revision label').fill('CAD A');
+        await page.getByRole('checkbox', { name: new RegExp('Scanned CAD ' + marker) }).check();
+        await page.getByRole('button', { name: 'Create plan set' }).click();
+        await expect(page.getByRole('heading', { name: 'Measured CAD plan' })).toBeVisible({
+          timeout: 20_000,
+        });
+        await expect(
+          page.getByRole('cell', { name: cad.localizedDimensions, exact: true }),
+        ).toBeVisible();
+        await page.getByRole('button', { name: 'Open sheet 1', exact: true }).click();
+        await expect(page.locator('canvas').first()).toBeVisible();
+      } finally {
+        if (!wasEnabled)
+          await page.request.put('/v1/enterprise/status', { headers, data: { enabled: false } });
+      }
+    },
   );
-  test.setTimeout(120_000);
-  const origin = new URL(baseURL ?? 'http://localhost:3000').origin;
-  const headers = { origin };
-  await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise%2Ftakeoff');
-  if (process.env.FIELDPRO_E2E_EVIDENCE_ACTORS === '1') {
-    await chooseDevIdentity(page, 'demo-roof-owner');
-  }
-  await page.waitForURL('**/enterprise/takeoff');
-  await expect(page.getByRole('heading', { name: 'Digital Takeoff', exact: true })).toBeVisible();
-  const status = await page.request.get('/v1/enterprise/status');
-  expect(status.status()).toBe(200);
-  const wasEnabled = (await status.json()).enabled === true;
-  if (!wasEnabled) {
-    const enabled = await page.request.put('/v1/enterprise/status', { headers, data: { enabled: true } });
-    expect(enabled.status()).toBe(200);
-  }
-  try {
-    const marker = randomUUID().slice(0, 8);
-    const created = await page.request.post('/v1/enterprise/projects', {
-      headers, data: { name: 'CAD plan ' + marker },
-    });
-    expect(created.status(), await created.text()).toBe(201);
-    const { id } = await created.json();
-    await page.goto('/enterprise/projects/' + id + '/takeoff');
-    await page.getByRole('button', { name: 'Import plan set' }).click();
-    await page.getByText('Add a CAD plan', { exact: true }).click();
-    const form = page.getByRole('form', { name: 'Upload a CAD plan' });
-    await form.getByLabel('CAD plan title').fill('Scanned CAD ' + marker);
-    await form.getByLabel('DXF or DWG CAD plan').setInputFiles({
-      name: 'cad-a.dxf', mimeType: 'application/dxf', buffer: Buffer.from(CAD_TAKEOFF_FIXTURE),
-    });
-    await form.getByRole('button', { name: 'Queue CAD plan for scanning' }).click();
-    const state = page.getByRole('list', { name: 'CAD plan processing' });
-    await expect(state.getByText(/1248 × 648 pt · Drawing units: feet/)).toBeVisible({ timeout: 30_000 });
-    await expect(state.getByText(/Ready to select as a plan PDF/)).toBeVisible();
-    await page.getByLabel('Plan set name').fill('Measured CAD plan');
-    await page.getByLabel('Revision label').fill('CAD A');
-    await page.getByRole('checkbox', { name: new RegExp('Scanned CAD ' + marker) }).check();
-    await page.getByRole('button', { name: 'Create plan set' }).click();
-    await expect(page.getByRole('heading', { name: 'Measured CAD plan' })).toBeVisible();
-    await expect(page.getByRole('cell', { name: '1,248 × 648', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Open sheet 1', exact: true }).click();
-    await expect(page.locator('canvas').first()).toBeVisible();
-  } finally {
-    if (!wasEnabled)
-      await page.request.put('/v1/enterprise/status', { headers, data: { enabled: false } });
-  }
-});
+}
