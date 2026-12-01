@@ -101,6 +101,7 @@ import { VendorProfileEvent, notifyVendorProfile } from '../modules/enterprise/v
 import { VendorCredentialEvent, notifyCredentialReview } from '../modules/enterprise/vendorCredentialReview';
 import { VendorQualificationEvent, notifyVendorQualification } from '../modules/enterprise/vendorQualification';
 import { VendorAssignmentEvent, notifyVendorAssignment } from '../modules/enterprise/vendorAssignments';
+import { VendorSuspensionEvent, notifyVendorSuspension } from '../modules/enterprise/vendorSuspensions';
 import { RfqReminderPolicyEvent, notifyRfqReminderPolicy } from '../modules/enterprise/rfqReminders';
 import { RfqSiteVisitEvent, notifyRfqSiteVisitWaiver } from '../modules/enterprise/rfqSiteVisitWaivers';
 import { RfqClarificationEvent, notifyRfqClarification } from '../modules/enterprise/rfqClarificationNotifications';
@@ -1361,6 +1362,10 @@ const HANDLERS: Record<JobTask, Handler> = {
   'vendor.project_assigned': async (payload, deps) => {
     const event = VendorAssignmentEvent.parse(payload);
     await inOrg(deps, payload.orgId, (tx) => notifyVendorAssignment(tx, payload.orgId, payload.eventId, event));
+  },
+  'vendor.suspended': async (payload, deps) => {
+    const event = VendorSuspensionEvent.parse(payload);
+    await inOrg(deps, payload.orgId, (tx) => notifyVendorSuspension(tx, payload.orgId, payload.eventId, event));
   },
   'bid.rfq_reminder_policy_changed': async (payload, deps) => {
     const event = RfqReminderPolicyEvent.parse(payload);

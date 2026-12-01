@@ -24,6 +24,7 @@ import { audit, checkEnabled, checkProject } from './access';
 import { getPackage } from './bidding';
 import { effectiveRfqDeadline } from './rfqDeadlineData';
 import { latestRfqVendorProfiles, lockRfqVendors, rfqVendorDto } from './rfqVendors';
+import { suspendedRfqRecipients } from './vendorSuspensionData';
 
 const path = '/enterprise/projects/:projectId/reviewed-rfqs/:packageId/invitations';
 const params = z.object({ projectId: z.uuid(), packageId: z.uuid() });
@@ -41,6 +42,7 @@ export const rfqIneligibilityMessages: Record<Reason, string> = {
   insurance_expires_before_due:
     'The reviewed insurance policy expires before the response deadline.',
   consent_missing: 'Invitation consent is missing or withdrawn.',
+  vendor_suspended: 'Vendor compliance has suspended new invitations and bids.',
   deadline_passed: 'The RFQ response deadline has passed.',
   package_closed: 'This package has a final decision.',
 };
@@ -91,8 +93,10 @@ export function rfqVendorEligibilityReasons(
   profile: Profile,
   pack: RfqQualificationContext,
   region: string,
+  suspended = false,
 ) {
   const reasons: Reason[] = [];
+  if (suspended) reasons.push('vendor_suspended');
   if (!pack.open) reasons.push('package_closed');
   if (pack.dueAt.getTime() <= pack.now) reasons.push('deadline_passed');
   if (!profile.tradeIds.includes(pack.tradeId)) reasons.push('trade_mismatch');
@@ -156,13 +160,14 @@ const rfqInvitations: FastifyPluginAsyncZod = async (app) => {
           tx.select().from(current).orderBy(asc(current.name), asc(current.vendorId)).limit(300),
           savedInvitations(tx, scope),
         ]);
+        const suspended = await suspendedRfqRecipients(tx, orgId);
         const invited = new Map(saved.map((row) => [row.vendorId, row.id]));
         return {
           region,
           invitations: saved.map(dto),
           candidates: vendors.map((row) => ({
             ...rfqVendorDto(row),
-            eligibilityReasons: rfqVendorEligibilityReasons(row, pack, region),
+            eligibilityReasons: rfqVendorEligibilityReasons(row, pack, region, suspended.has(row.recipientEmail.toLowerCase())),
             invitationId: invited.get(row.vendorId) ?? null,
           })),
         };
@@ -212,6 +217,7 @@ const rfqInvitations: FastifyPluginAsyncZod = async (app) => {
         const wanted = new Map(vendors.map((row) => [row.vendorId, row]));
         const existing = new Map(known.map((row) => [row.vendorId, row]));
         const usedEmails = new Set(known.map((row) => row.recipientEmail));
+        const suspended = await suspendedRfqRecipients(tx, orgId);
         const additions: Profile[] = [];
         const errors = [];
         for (const [index, vendorId] of ids.entries()) {
@@ -225,7 +231,7 @@ const rfqInvitations: FastifyPluginAsyncZod = async (app) => {
             });
             continue;
           }
-          const reasons = rfqVendorEligibilityReasons(vendor, pack, region);
+          const reasons = rfqVendorEligibilityReasons(vendor, pack, region, suspended.has(vendor.recipientEmail.toLowerCase()));
           if (reasons.length) {
             errors.push(
               ...reasons.map((reason) => ({

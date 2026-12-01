@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { VendorCredentialType } from './enterpriseVendorCompliance';
+import { VendorSuspension } from './enterpriseVendorLifecycle';
 
 export const VendorQualificationDecision = z.enum(['approved', 'rejected']);
 export const VendorRiskDisposition = z.enum(['acceptable', 'conditions_met', 'unacceptable']);
@@ -41,7 +42,8 @@ export const VendorQualificationReceipt = z.object({
   decidedAt: z.iso.datetime(),
 });
 export const VendorQualificationWorkspace = z.object({
-  status: z.enum(['pending', 'approved', 'rejected', 'review_due']),
+  status: z.enum(['pending', 'approved', 'rejected', 'review_due', 'suspended']),
+  suspension: VendorSuspension.nullable().default(null),
   revision: z.number().int().nonnegative(),
   effectiveOn: z.iso.date(),
   legalName: z.string(),

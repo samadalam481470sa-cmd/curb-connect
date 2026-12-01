@@ -66,6 +66,7 @@ export const RfqVendorEligibilityReason = z.enum([
   'insurance_missing',
   'insurance_expires_before_due',
   'consent_missing',
+  'vendor_suspended',
   'deadline_passed',
   'package_closed',
 ]);

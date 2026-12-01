@@ -51,7 +51,7 @@ export async function deliverRfqReminder(
     const grant = delivery?.delivery === 'confirmed' && await readRfqDeliveryScope(tx, delivery);
     const token = delivery && rfqAccessToken(deps.config.session.secret, delivery);
     if (
-      !delivery || !grant || !(await activeRfqReminderPolicy(tx, scope, grant.draft.autoRemind)) || grant.dueAt.getTime() !== row.dueAt.getTime() ||
+      !delivery || !grant || !grant.respondingOpen || !(await activeRfqReminderPolicy(tx, scope, grant.draft.autoRemind)) || grant.dueAt.getTime() !== row.dueAt.getTime() ||
       !token || rfqAccessHash(token) !== delivery.tokenHash ||
       !(await authorizedRfqSender(tx, orgId, delivery.createdByUserId))
     ) {

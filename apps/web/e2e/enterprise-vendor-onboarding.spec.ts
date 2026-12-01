@@ -380,6 +380,33 @@ test('submits the verified vendor profile through an authenticated return from t
         await expect(granted).not.toContainText(hiddenName);
       });
     }
+
+    if (process.env.E2E_VENDOR_SUSPENSION === '1') {
+      await test.step('suspends new vendor work while retaining the approved project records', async () => {
+        await page.locator('summary').filter({ hasText: 'Vendor qualification review' }).click();
+        await page
+          .getByRole('combobox', { name: /^Vendor to review/ })
+          .selectOption({ label: legalName });
+        const qualification = page.getByRole('region', { name: legalName + ' qualification' });
+        await qualification.getByRole('button', { name: 'Suspend vendor', exact: true }).click();
+        const form = qualification.getByRole('form', { name: 'Suspend vendor' });
+        await form.getByRole('combobox', { name: /^Suspension reason/ }).selectOption('safety');
+        await form
+          .getByLabel('Suspension note')
+          .fill('Recorded a failed synthetic safety inspection.');
+        await form.getByLabel('Remediation plan').fill('Submit an updated inspection for review.');
+        await form.getByRole('button', { name: 'Confirm vendor suspension' }).click();
+        await expect(qualification.getByText('Suspended', { exact: true })).toBeVisible({
+          timeout: 20_000,
+        });
+        await expect(qualification.getByLabel('Suspension receipt')).toContainText(
+          'updated inspection',
+        );
+        await expect(
+          portal.getByRole('list', { name: 'Your approved project assignments' }),
+        ).toContainText('Assigned vendor project ' + nonce);
+      });
+    }
   } finally {
     await supplier.close();
   }

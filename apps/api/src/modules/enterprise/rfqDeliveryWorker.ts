@@ -7,6 +7,7 @@ import { memberships, permissionOverrides } from '../../db/schema/team';
 import type { WorkerDeps } from '../../jobs/tasks';
 import { MailerError } from '../../services/mailer-client';
 import { emailConfigured } from '../../services/networkNotify';
+import { lockRfqVendors } from './rfqVendors';
 import {
   readRfqDeliveryScope,
   rfqAccessHash,
@@ -73,6 +74,7 @@ export async function deliverReviewedRfq(deps: WorkerDeps, orgId: string, event:
       .set({ delivery: next, updatedAt: new Date() })
       .where(and(filter, eq(deliveries.delivery, expected)));
   const claim = await inOrg(async (tx) => {
+    await lockRfqVendors(tx, orgId);
     const [row] = await tx.select().from(deliveries).where(filter).for('update');
     if (!row) return null;
     if (row.delivery === 'processing') {
@@ -83,7 +85,7 @@ export async function deliverReviewedRfq(deps: WorkerDeps, orgId: string, event:
     const packet = await readRfqDeliveryScope(tx, row);
     const token = rfqAccessToken(deps.config.session.secret, row);
     if (
-      !packet ||
+      !packet || !packet.respondingOpen ||
       rfqAccessHash(token) !== row.tokenHash ||
       !(await authorizedRfqSender(tx, orgId, row.createdByUserId))
     ) {

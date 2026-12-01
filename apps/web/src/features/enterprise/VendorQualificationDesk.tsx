@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { errorHint, isApiError } from '../../lib/api';
 import { useApi } from '../../lib/session';
 import { VendorCredentialReview } from './VendorCredentialReview';
+import { VendorSuspensionForm } from './VendorSuspensionForm';
 
 const root = '/v1/enterprise/vendors/onboarding';
 const labels = {
@@ -27,6 +28,7 @@ const states = {
   approved: 'Approved',
   rejected: 'Rejected',
   review_due: 'Review due',
+  suspended: 'Suspended',
 };
 type Workspace = z.infer<typeof VendorQualificationWorkspace>;
 
@@ -98,6 +100,23 @@ function VendorDecision({ orgId, vendorId }: { orgId: string; vendorId: string }
     <section className="enterprise-stack" aria-label={record.legalName + ' qualification'}>
       <h3>{record.legalName}</h3>
       <p>{states[record.status]}</p>
+      {record.suspension && (
+        <div aria-label="Suspension receipt">
+          <p>{record.suspension.note}</p>
+          {record.suspension.remediationPlan && <p>{record.suspension.remediationPlan}</p>}
+          {record.suspension.reviewAt && (
+            <p>Review {new Date(record.suspension.reviewAt).toLocaleString()}</p>
+          )}
+        </div>
+      )}
+      {(record.status === 'approved' || record.status === 'review_due') && (
+        <VendorSuspensionForm
+          vendorId={vendorId}
+          revision={record.revision}
+          onSaved={() => workspace.refetch()}
+        />
+      )}
+
       {notice && <p role="status">{notice}</p>}
       {record.profile ? (
         <>

@@ -16,6 +16,7 @@ import { buildTaskList } from '../../jobs/tasks';
 import { createMailerClient } from '../../services/mailer-client';
 import { vendorCredentialKey } from './vendorCredentialData';
 import { onboardingToken } from './vendorOnboardingData';
+import { rfqAccessToken } from './rfqDeliveryData';
 
 const event = 'vendor.credential_submitted';
 let context: TestContext;
@@ -35,6 +36,22 @@ afterEach(async () => {
   await context.owner.client.begin(async (sql) => {
     await sql`set local session_replication_role = replica`;
     for (const table of [
+      'bid_rfq_reminders',
+      'bid_rfq_responses',
+      'bid_rfq_delivery_requests',
+      'bid_rfq_deliveries',
+      'bid_rfq_invitation_requests',
+      'bid_rfq_invitations',
+      'bid_rfq_markets',
+      'bid_reviewed_rfq_issues',
+      'bid_reviewed_rfqs',
+      'bid_vendor_profiles',
+      'bid_packages',
+      'purchase_cost_codes',
+      'document_reviews',
+      'documents',
+      'document_sets',
+      'vendor_suspensions',
       'vendor_project_assignments',
       'vendor_project_assignment_policies',
       'vendor_qualification_decisions',
@@ -221,7 +238,7 @@ it('scans and versions the private vendor credential while withholding W-9 docum
   const key = vendorCredentialKey({ orgId: buyer.orgId, vendorId, id: upload.id });
   await context.storage.put(key, Buffer.from('Synthetic changed object'));
   expect((await call(context, 'GET', buyerDownload, { as: buyer.owner })).statusCode).toBe(503);
-}, 90_000);
+}, 120_000);
 
 it('freezes current qualification evidence and retains it when an expired credential is renewed', async () => {
   const buyer = await createCompany(context, { roles: ['reviewer', 'crew_manager'] });
@@ -693,4 +710,231 @@ it('freezes current qualification evidence and retains it when an expired creden
     status: 'review_due',
     history: [{ id: receipt.id, reviewedCredentials: receipt.reviewedCredentials }],
   });
-}, 90_000);
+
+  const requalified = await decide(
+    {
+      ...approval,
+      credentialIds: [replacement.id, license.id],
+      clientRequestId: randomUUID(),
+    },
+    1,
+    review,
+  );
+  expect(requalified.statusCode, requalified.body).toBe(201);
+  const newestDecision = requalified.json();
+
+  const buyerRun = async (
+    method: 'GET' | 'POST' | 'PUT',
+    path: string,
+    expected: number,
+    body?: object,
+    revision?: number,
+    actor = buyer.owner,
+  ) => {
+    const result = await call(context, method, path, {
+      as: actor,
+      body,
+      headers: revision === undefined ? {} : { 'if-match': String(revision) },
+    });
+    expect(result.statusCode, result.body).toBe(expected);
+    return result.json();
+  };
+  const enterpriseProject = '/v1/enterprise/projects/' + projectId;
+  await buyerRun('POST', enterpriseProject + '/purchase-cost-codes', 201, {
+    code: '27',
+    label: 'Utilities',
+  });
+  const plan = await buyerRun('POST', enterpriseProject + '/documents', 201, {
+    title: 'Suspension evidence project plans',
+    category: 'plans',
+    filename: 'verified-plan.pdf',
+    contentBase64: document.toString('base64'),
+    clientRequestId: randomUUID(),
+  });
+  await buyerRun(
+    'POST',
+    enterpriseProject + '/document-versions/' + plan.id + '/review',
+    200,
+    {
+      decision: 'approved',
+      note: 'Reviewed plan before issuing the RFQ.',
+    },
+    undefined,
+    review,
+  );
+  const rfqOptions = await buyerRun('GET', enterpriseProject + '/reviewed-rfqs/options', 200);
+  const rfq = await buyerRun('POST', enterpriseProject + '/reviewed-rfqs', 201, {
+    title: 'Utilities RFQ before suspension',
+    tradeId: template.json().tradeId,
+    templateRevisionId: template.json().id,
+    scope: 'Complete the approved utility work.',
+    dueAt: '2099-01-01T18:00:00.000Z',
+    autoRemind: false,
+    planRevisionIds: [plan.id],
+    costCodeIds: [rfqOptions.costCodes[0].id],
+    clientRequestId: randomUUID(),
+  });
+  const rfqVendor = await buyerRun(
+    'POST',
+    '/v1/enterprise/bidding/vendors',
+    201,
+    {
+      vendorId: null,
+      name: 'Utility Design Fixture',
+      recipientEmail: email,
+      tradeIds: approvedTrades,
+      regions: ['US-TX'],
+      insuranceValidThrough: '2099-12-31',
+      insuranceReviewReference: 'Approved fixture insurance',
+      invitationConsent: true,
+      consentReference: 'Signed synthetic consent',
+      approvalReason: 'Reviewed vendor scope.',
+      clientRequestId: randomUUID(),
+    },
+    0,
+  );
+  const rfqPath = enterpriseProject + '/reviewed-rfqs/' + rfq.packageId;
+  const candidates = {
+    region: 'US-TX',
+    vendorIds: [rfqVendor.vendorId],
+    clientRequestId: randomUUID(),
+  };
+  const invitedRfq = await buyerRun('POST', rfqPath + '/invitations', 201, candidates);
+  const issued = await buyerRun(
+    'POST',
+    rfqPath + '/issue',
+    201,
+    {
+      reason: 'Reviewed the frozen utility scope.',
+      clientRequestId: randomUUID(),
+    },
+    rfq.packageRevision,
+  );
+  const delivery = await buyerRun(
+    'POST',
+    rfqPath + '/deliveries',
+    201,
+    {
+      invitationIds: [invitedRfq.items[0].id],
+      clientRequestId: randomUUID(),
+    },
+    issued.packageRevision,
+  );
+  const deliveryId = delivery.items[0].id;
+  const privateToken = rfqAccessToken(context.config.session.secret, {
+    orgId: buyer.orgId,
+    projectId,
+    packageId: rfq.packageId,
+    issueId: issued.issue.id,
+    invitationId: invitedRfq.items[0].id,
+    id: deliveryId,
+  });
+  const quotePath = '/v1/portal/vendor/rfqs/' + deliveryId + '/responses';
+  const quoteInput = {
+    token: privateToken,
+    expectedRevision: 0,
+    currency: 'USD',
+    lines: [
+      {
+        scopeCode: 'U1',
+        label: 'Reviewed utility design',
+        quantity: '2',
+        unit: 'sq_ft',
+        unitPriceMinor: 1000,
+      },
+    ],
+    taxMinor: 0,
+    leadTimeDays: 2,
+    validUntil: '2099-02-01',
+    inclusions: [],
+    exclusions: [],
+    attachments: [],
+    clientRequestId: randomUUID(),
+  };
+  const postedQuote = await call(context, 'POST', quotePath, { body: quoteInput });
+  expect(postedQuote.statusCode, postedQuote.body).toBe(201);
+
+  const suspensionPath = '/v1/enterprise/vendors/onboarding/' + vendorId + '/suspensions';
+  const suspensionInput = {
+    vendorId,
+    reasonCode: 'safety',
+    note: 'Documented a failed safety inspection.',
+    remediationPlan: 'Provide revised inspection evidence before new work.',
+    reviewAt: '2099-01-01T00:00:00.000Z',
+    clientRequestId: randomUUID(),
+  };
+  const suspend = (actor = review, version = 2, body = suspensionInput) =>
+    call(context, 'POST', suspensionPath, {
+      as: actor,
+      headers: { 'if-match': String(version) },
+      body,
+    });
+  expect((await suspend(buyer.as('crew_manager'))).statusCode).toBe(403);
+  expect((await suspend(foreign.owner)).statusCode).toBe(404);
+  expect((await suspend(review, 1)).statusCode).toBe(412);
+  const pairSuspend = await Promise.all([suspend(), suspend()]);
+  expect(
+    pairSuspend.map(({ statusCode }) => statusCode).sort(),
+    pairSuspend.map(({ body }) => body).join('\n'),
+  ).toEqual([200, 201]);
+  const suspended = pairSuspend[0]!.json();
+  expect(pairSuspend[1]!.json()).toEqual(suspended);
+  expect(suspended).toMatchObject({
+    reviewAt: suspensionInput.reviewAt,
+    qualificationDecisionId: newestDecision.id,
+  });
+  const suspensionState = await call(context, 'GET', qualified, { as: review });
+  expect(suspensionState.json()).toMatchObject({
+    status: 'suspended',
+    suspension: suspended,
+    history: [newestDecision, expect.any(Object)],
+  });
+  expect((await call(context, 'GET', portalProjectPath, { as })).json()).toEqual(granted.json());
+  expect(
+    (await policy(hiddenId, { ...ownerPolicy, clientRequestId: randomUUID() }, 1)).statusCode,
+  ).toBe(201);
+  const unavailable = await assign(hiddenId, {
+    ...currentAssignment,
+    projectId: hiddenId,
+    qualificationDecisionId: newestDecision.id,
+    clientRequestId: randomUUID(),
+  });
+  expect(unavailable.statusCode, unavailable.body).toBe(400);
+  const invitations = await buyerRun('GET', rfqPath + '/invitations', 200);
+  expect(
+    invitations.candidates.find(
+      ({ vendorId }: { vendorId: string }) => vendorId === rfqVendor.vendorId,
+    ).eligibilityReasons,
+  ).toEqual(['vendor_suspended']);
+  const refused = await buyerRun('POST', rfqPath + '/invitations', 400, {
+    ...candidates,
+    clientRequestId: randomUUID(),
+  });
+  expect(refused.errors.some(({ code }: { code: string }) => code === 'vendor_suspended')).toBe(
+    true,
+  );
+  const quoteHistory = await call(context, 'POST', quotePath + '/history', {
+    body: { token: privateToken },
+  });
+  expect(quoteHistory.statusCode, quoteHistory.body).toBe(200);
+  expect(quoteHistory.json().items).toEqual([postedQuote.json()]);
+  const revisedQuote = await call(context, 'POST', quotePath, {
+    body: { ...quoteInput, expectedRevision: 1, clientRequestId: randomUUID() },
+  });
+  expect(revisedQuote.statusCode, revisedQuote.body).toBe(409);
+  const suspensionTask = 'vendor.suspended';
+  await runOnce({
+    connectionString: workerConnectionString(platformTestUrl()),
+    taskList: { [suspensionTask]: tasks[suspensionTask]! },
+    noHandleSignals: true,
+    logger: new Logger(() => () => {}),
+    concurrency: 1,
+  });
+  const managerAlerts = await context.owner.client`
+    select title from public.notifications where org_id = ${buyer.orgId} and dedupe_key like 'vendor.suspended:%'
+  `;
+  expect(managerAlerts).toEqual([
+    { title: 'A vendor on your project was suspended' },
+    { title: 'A vendor on your project was suspended' },
+  ]);
+}, 120_000);

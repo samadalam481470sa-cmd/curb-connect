@@ -47,6 +47,7 @@ import vendorOnboarding from './vendorOnboarding';
 import vendorCredentialReview from './vendorCredentialReview';
 import vendorQualification from './vendorQualification';
 import vendorAssignments from './vendorAssignments';
+import vendorSuspensions from './vendorSuspensions';
 import rfqInvitations from './rfqInvitations';
 import rfqDeadlines from './rfqDeadlines';
 import rfqClarifications from './rfqClarifications';
@@ -906,6 +907,7 @@ const enterpriseModule: FastifyPluginAsyncZod = async (app) => {
   await app.register(vendorCredentialReview);
   await app.register(vendorQualification);
   await app.register(vendorAssignments);
+  await app.register(vendorSuspensions);
   await app.register(rfqInvitations);
   await app.register(rfqDeadlines);
   await app.register(rfqClarifications);

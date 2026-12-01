@@ -30,6 +30,7 @@ import {
 } from './rfqDeliveryData';
 import { activeRfqReminderPolicy, queueReviewedRfqReminders } from './rfqReminders';
 import { lockRfqVendors } from './rfqVendors';
+import { suspendedRfqRecipients } from './vendorSuspensionData';
 
 const path = '/enterprise/projects/:projectId/reviewed-rfqs/:packageId/deliveries';
 const params = z.object({ projectId: z.uuid(), packageId: z.uuid() });
@@ -137,10 +138,12 @@ const rfqDelivery: FastifyPluginAsyncZod = async (app) => {
           open: true,
           now: Date.now(),
         };
+        const suspended = await suspendedRfqRecipients(tx, orgId);
         const qualified = await Promise.all(
           selected.map(async (invitation) => ({
             invitation,
-            current: await currentRfqGrant(tx, grantScope, invitation),
+            current: suspended.has(invitation.recipientEmail.toLowerCase()) ? null :
+              await currentRfqGrant(tx, grantScope, invitation),
           })),
         );
         const errors = qualified.flatMap(({ invitation, current }) =>

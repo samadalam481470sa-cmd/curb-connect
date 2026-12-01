@@ -28,6 +28,7 @@ import { latestRfqVendorProfiles, lockRfqVendors } from './rfqVendors';
 import { companyPricing } from './salesEstimateSources';
 import { currentVendorCredentials, readVendorCredential } from './vendorCredentialData';
 import { lockVendorOnboardingRecord, onboardingTokenHash } from './vendorOnboardingData';
+import { suspendedVendor, suspensionDto } from './vendorSuspensionData';
 
 const root = '/enterprise/vendors/onboarding/:vendorId/qualification';
 const config = { permission: 'vendor_compliance:review' } as const;
@@ -71,10 +72,12 @@ async function qualificationData(tx: Tx, orgId: string, vendorId: string) {
     expiresOn: row.expiresOn,
     sha256: file.sha256Hex,
   }));
-  return { invite, profile, history, current, credentials, effectiveOn };
+  const suspension = await suspendedVendor(tx, orgId, vendorId);
+  return { invite, profile, history, current, credentials, effectiveOn, suspension };
 }
 
 function state(data: Awaited<ReturnType<typeof qualificationData>>): Workspace['status'] {
+  if (data.suspension) return 'suspended';
   const [current] = data.history;
   if (!current || current.qualificationRevisionId !== data.profile?.id) return 'pending';
   if (
@@ -251,6 +254,7 @@ const vendorQualification: FastifyPluginAsyncZod = async (app) => {
       setEtag(reply, revision);
       return reply.header('cache-control', cache).send({
         status: state(data),
+        suspension: data.suspension ? suspensionDto(data.suspension) : null,
         revision,
         effectiveOn: data.effectiveOn,
         legalName: data.profile?.legalName ?? data.invite.legalName,
