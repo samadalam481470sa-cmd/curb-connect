@@ -602,9 +602,9 @@ it('freezes current qualification evidence and retains it when an expired creden
   expect((await call(context, 'GET', portalProjectPath, { as: foreign.owner })).statusCode).toBe(
     404,
   );
-  expect(
-    (await call(context, 'GET', '/v1/enterprise/projects/' + projectId, { as })).statusCode,
-  ).toBe(403);
+  const internalRecords = '/v1/enterprise/projects/' + projectId + '/records';
+  expect((await call(context, 'GET', internalRecords, { as: buyer.owner })).statusCode).toBe(200);
+  expect((await call(context, 'GET', internalRecords, { as })).statusCode).toBe(403);
   const assignmentsEvent = 'vendor.project_assigned';
   await runOnce({
     connectionString: workerConnectionString(platformTestUrl()),
