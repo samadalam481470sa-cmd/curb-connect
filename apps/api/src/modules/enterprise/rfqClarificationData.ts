@@ -5,7 +5,7 @@ import type { z } from 'zod';
 import type { Tx } from '../../db/runtime';
 import {
   enterpriseRfqClarificationReplies as replies,
-  enterpriseRfqClarifications as threads,
+  type enterpriseRfqClarifications as threads,
 } from '../../db/schema/enterpriseRfqClarifications';
 import { problem } from '../../http/problem';
 import { assertRevision } from '../../http/revision';
