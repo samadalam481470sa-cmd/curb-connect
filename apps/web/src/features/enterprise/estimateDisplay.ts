@@ -45,3 +45,9 @@ export function estimatePriceInput(minor: number | null, currency: string) {
     .dividedBy(10 ** digits)
     .toFixed(digits);
 }
+
+export const bidAlternateInclusion = {
+  optional: 'Optional scope',
+  included: 'Included scope',
+  excluded: 'Excluded scope',
+} as const;

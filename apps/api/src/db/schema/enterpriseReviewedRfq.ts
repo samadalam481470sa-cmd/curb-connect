@@ -1,4 +1,4 @@
-import { integer, jsonb, pgSchema, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
+import { boolean, integer, jsonb, pgSchema, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
 import type { ReviewedRfqCostCode, ReviewedRfqDocument } from '@fieldline/contracts';
 import type { z } from 'zod';
 
@@ -36,6 +36,7 @@ export const enterpriseReviewedRfqs = suite.table('bid_reviewed_rfqs', {
   templateScope: text('template_scope').notNull(),
   scope: text('scope').notNull(),
   dueAt: time('due_at').notNull(),
+  allowAlternates: boolean('allow_alternates').notNull().default(false),
   documents: jsonb('documents').$type<z.infer<typeof ReviewedRfqDocument>[]>().notNull(),
   costCodes: jsonb('cost_codes').$type<z.infer<typeof ReviewedRfqCostCode>[]>().notNull(),
   preparedByUserId: uuid('prepared_by_user_id').notNull(),

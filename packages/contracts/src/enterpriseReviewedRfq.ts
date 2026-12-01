@@ -32,6 +32,7 @@ export const PrepareReviewedRfq = z.strictObject({
   planRevisionIds: ids(30),
   costCodeIds: ids(30),
   dueAt: z.iso.datetime({ offset: true }),
+  allowAlternates: z.boolean().optional(),
   clientRequestId: z.uuid(),
 });
 export const ReviewedRfqDocument = z.object({
@@ -55,6 +56,7 @@ export const ReviewedRfqDraft = z.object({
   templateScope: z.string(),
   scope: z.string(),
   dueAt: z.iso.datetime(),
+  allowAlternates: z.boolean(),
   documents: z.array(ReviewedRfqDocument),
   costCodes: z.array(ReviewedRfqCostCode),
   preparedAt: z.iso.datetime(),

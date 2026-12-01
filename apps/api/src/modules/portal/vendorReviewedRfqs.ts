@@ -64,6 +64,7 @@ const vendorReviewedRfqs: FastifyPluginAsyncZod = async (app) => {
           issuedAt: issuedAt.toISOString(),
           dueAt: dueAt.toISOString(),
           respondingOpen,
+          allowAlternates: draft.allowAlternates,
           title: draft.title,
           trade: draft.trade,
           scope: draft.scope,

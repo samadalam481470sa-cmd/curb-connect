@@ -219,13 +219,14 @@ const reviewedRfqs: FastifyPluginAsyncZod = async (app) => {
     async (request, reply) => {
       const { orgId, userId } = requireOrg(request);
       const scope = { orgId, ...request.params };
-      const input = request.body;
+      const { allowAlternates = false, ...input } = request.body;
       const dueAt = new Date(input.dueAt);
       const requestHash = hash({
         ...input,
         dueAt: dueAt.toISOString(),
         planRevisionIds: [...input.planRevisionIds].sort(),
         costCodeIds: [...input.costCodeIds].sort(),
+        ...(allowAlternates && { allowAlternates }),
       });
       const saved = await tenantTx(request, async (tx) => {
         await checkEnabled(tx, orgId);
@@ -299,6 +300,7 @@ const reviewedRfqs: FastifyPluginAsyncZod = async (app) => {
             title: input.title,
             scope: input.scope,
             dueAt,
+            allowAlternates,
             tradeId: template.tradeId,
             trade: template.trade,
             templateRevisionId: template.id,
@@ -318,6 +320,7 @@ const reviewedRfqs: FastifyPluginAsyncZod = async (app) => {
           planRevisionIds: input.planRevisionIds,
           costCodeIds: input.costCodeIds,
           dueAt,
+          allowAlternates,
         });
         await enqueue(tx, {
           orgId,
@@ -395,6 +398,7 @@ const reviewedRfqs: FastifyPluginAsyncZod = async (app) => {
         await audit(tx, orgId, userId, 'bid_package', packageId, 'bid.rfq_issue_frozen', null, {
           issueId: issue.id,
           templateRevisionId: record.row.templateRevisionId,
+          allowAlternates: record.row.allowAlternates,
           reason: input.reason,
         });
         await enqueue(tx, {

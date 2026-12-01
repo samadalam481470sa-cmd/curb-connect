@@ -235,7 +235,7 @@ const vendorRfqResponses: FastifyPluginAsyncZod = async (app) => {
         return rfqResponseDto(prior, await fileList(tx, scope, [prior.id]));
       }
       const first = await platformTx(request, operation, async (tx) => {
-        const { delivery, respondingOpen } = await openVendorRfqPacket(
+        const { delivery, draft, respondingOpen } = await openVendorRfqPacket(
           tx,
           deliveryId,
           token,
@@ -248,6 +248,8 @@ const vendorRfqResponses: FastifyPluginAsyncZod = async (app) => {
             'conflict',
             'The RFQ deadline passed. Ask the buyer to record an extension before submitting.',
           );
+        if (!prior && alternates.length && !draft.allowAlternates)
+          throw problem('conflict', 'The issued RFQ does not allow alternate quotes.');
         return { delivery, prior };
       });
       if (first.prior) {
@@ -260,7 +262,7 @@ const vendorRfqResponses: FastifyPluginAsyncZod = async (app) => {
         const { orgId, projectId, packageId, invitationId } = first.delivery;
         await getPackage(tx, orgId, projectId, packageId, true);
         await lockRfqVendors(tx, orgId);
-        const { delivery, respondingOpen } = await openVendorRfqPacket(
+        const { delivery, draft, respondingOpen } = await openVendorRfqPacket(
           tx,
           deliveryId,
           token,
@@ -275,6 +277,8 @@ const vendorRfqResponses: FastifyPluginAsyncZod = async (app) => {
             'conflict',
             'The RFQ deadline passed. Ask the buyer to record an extension before submitting.',
           );
+        if (alternates.length && !draft.allowAlternates)
+          throw problem('conflict', 'The issued RFQ does not allow alternate quotes.');
         const [current] = await tx
           .select({ revision: responses.revision })
           .from(responses)

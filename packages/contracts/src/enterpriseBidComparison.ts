@@ -41,6 +41,7 @@ export const BidComparisonAlternate = z.strictObject({
   label,
   amountMinor: z.number().int().min(-1_000_000_000_000).max(1_000_000_000_000).nullable(),
   leadDays: z.number().int().min(0).max(3650).nullable(),
+  inclusion: z.enum(['optional', 'included', 'excluded']).optional(),
 });
 const uniqueCodes = (rows: { scopeCode: string }[]) =>
   new Set(rows.map((row) => row.scopeCode)).size === rows.length;

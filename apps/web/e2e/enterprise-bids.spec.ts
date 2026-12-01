@@ -886,6 +886,9 @@ test('sends an approved vendor link and opens the exact plan in a guest browser'
     const download = visitor.waitForEvent('download');
     await visitor.getByRole('button', { name: 'Download Foundation.pdf' }).click();
     expect(await readFile(await (await download).path())).toEqual(planBytes);
+    const answers = visitor.getByRole('region', { name: 'Your quote and receipt history' });
+    await answers.getByRole('button', { name: 'Prepare quote' }).click();
+    await expect(answers.getByRole('button', { name: 'Add alternate' })).toHaveCount(0);
     const unauthenticated = new URL(link);
     unauthenticated.hash = '';
     await visitor.goto(unauthenticated.toString());
@@ -972,6 +975,7 @@ test('preserves private quote revisions, reviews the offer and opens its award r
     tradeId: template.tradeId,
     templateRevisionId: template.id,
     title: 'Foundation RFQ ' + marker,
+    allowAlternates: true,
     scope: template.scope,
     dueAt: '2099-08-10T15:35:00.000Z',
     planRevisionIds: [plan.id],
@@ -1079,6 +1083,7 @@ test('preserves private quote revisions, reviews the offer and opens its award r
     await firstAlternate.getByLabel('Alternate description').fill('Reuse staging panels');
     await firstAlternate.getByLabel('Alternate price adjustment').fill('-35.00');
     await firstAlternate.getByLabel('Alternate lead time in days').fill('2');
+    await firstAlternate.getByLabel('Alternate scope inclusion').selectOption('included');
     await quote.getByRole('button', { name: 'Add alternate' }).click();
     const secondAlternate = quote.getByRole('group', { name: 'Alternate 2', exact: true });
     await secondAlternate.getByLabel('Alternate scope code').fill('OPTIONAL');
@@ -1091,6 +1096,7 @@ test('preserves private quote revisions, reviews the offer and opens its award r
     const ownAlternates = answers.getByRole('list', { name: 'Quoted alternates' });
     await expect(ownAlternates).toContainText('Reuse staging panels');
     await expect(ownAlternates).toContainText('Price unquoted');
+    await expect(ownAlternates).toContainText('Included scope');
 
     await visitor.reload();
     await expect(answers.getByText('Revision 2 · USD 39.50', { exact: true })).toBeVisible();
@@ -1142,6 +1148,7 @@ test('preserves private quote revisions, reviews the offer and opens its award r
     const pricedAlternates = comparison.getByRole('row', { name: /^Alternates/ });
     await expect(pricedAlternates).toContainText('Reuse staging panels');
     await expect(pricedAlternates).toContainText('Optional site cover');
+    await expect(pricedAlternates).toContainText('Included scope');
     await expect(comparison.getByText(/OPTIONAL · Alternate price unquoted/)).toBeVisible();
 
     await comparison.getByRole('button', { name: 'Close comparison' }).click();

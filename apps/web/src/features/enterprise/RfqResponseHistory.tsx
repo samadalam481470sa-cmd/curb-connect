@@ -6,7 +6,7 @@ import { useRef, useState } from 'react';
 import { errorHint } from '../../lib/api';
 import { useApi } from '../../lib/session';
 import { EnterpriseBidComparison } from './EnterpriseBidComparison';
-import { estimatePrice } from './estimateDisplay';
+import { bidAlternateInclusion, estimatePrice } from './estimateDisplay';
 
 export function RfqResponseHistory({
   path,
@@ -141,6 +141,7 @@ export function RfqResponseHistory({
                   {alternate.amountMinor === null
                     ? 'Price unquoted'
                     : estimatePrice(alternate.amountMinor, row.currency)}
+                  {' · ' + bidAlternateInclusion[alternate.inclusion ?? 'optional']}
                   {alternate.leadDays !== null && ' · ' + alternate.leadDays + ' days'}
                 </li>
               ))}

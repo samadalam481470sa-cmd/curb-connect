@@ -180,10 +180,14 @@ describe('Reviewed Enterprise RFQ packages', () => {
     ).toEqual([200, 201]);
     const draft = saved[0]!.json();
     expect(saved[1]!.json()).toEqual(draft);
+    expect((await post(path, { ...creation, allowAlternates: false })).json()).toEqual(draft);
+    expect((await post(path, { ...creation, allowAlternates: true })).statusCode).toBe(409);
+
     expect(draft).toMatchObject({
       packageRevision: 1,
       issue: null,
       dueAt: '2099-05-01T20:35:00.000Z',
+      allowAlternates: false,
       templateRevisionId: approvedTemplate.id,
       templateScope: approvedTemplate.scope,
       costCodes: [costCode],
@@ -605,6 +609,7 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
     const choices = await ok('GET', path + '/options', 200);
     const draft = await ok('POST', path, 201, {
       title: 'Vendor slab request',
+      allowAlternates: true,
       tradeId: template.tradeId,
       templateRevisionId: template.id,
       scope: template.scope,
@@ -756,6 +761,7 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
     const preview = await guest(first.path, first.token);
     expect(preview.statusCode, preview.body).toBe(200);
     expect(preview.json()).toMatchObject({
+      allowAlternates: true,
       title: draft.title,
       scope: draft.scope,
       documents: [{ versionId: plan.id, filename: 'slab-approved.pdf' }],
@@ -836,8 +842,8 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
     expect((await guestQuote(quotePath, { ...quote, alternates: [] })).json()).toEqual(original);
     expect(original.alternates).toEqual([]);
     const alternateEntries = [
-      { scopeCode: 'STAGING', label: 'Reuse staging panels', amountMinor: -3500, leadDays: 2 },
-      { scopeCode: 'OPTIONAL', label: 'Optional site cover', amountMinor: null, leadDays: null },
+      { scopeCode: 'STAGING', label: 'Reuse staging panels', amountMinor: -3500, leadDays: 2, inclusion: 'included' },
+      { scopeCode: 'OPTIONAL', label: 'Optional site cover', amountMinor: null, leadDays: null, inclusion: 'excluded' },
     ];
     const missingAlternate = { code: 'alternate_price_missing', scopeCode: 'OPTIONAL' };
     const edited = await guestQuote(quotePath, {
@@ -1595,5 +1601,47 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
         .filter((item: { invitationId: string }) => item.invitationId === firstInvitation.id)
         .map((item: { revision: number }) => item.revision),
     ).toEqual([4, 3, 2, 1]);
+
+    const restricted = {
+      title: 'Base quotes only',
+      tradeId: template.tradeId,
+      templateRevisionId: template.id,
+      scope: template.scope,
+      dueAt: '2099-08-01T15:00:00.000Z',
+      planRevisionIds: [plan.id],
+      costCodeIds: [choices.costCodes[0].id],
+      clientRequestId: randomUUID(),
+    };
+    expect((await api('POST', path, { ...restricted, allowAlternates: true }, undefined, reviewer))
+      .statusCode).toBe(403);
+    const baseOnly = await ok('POST', path, 201, restricted);
+    expect(baseOnly.allowAlternates).toBe(false);
+    const basePath = path + '/' + baseOnly.packageId;
+    const baseInvited = await ok('POST', basePath + '/invitations', 201, {
+      region: 'US-TX', vendorIds: [vendors[1].vendorId], clientRequestId: randomUUID(),
+    });
+    const baseIssued = await ok('POST', basePath + '/issue', 201, {
+      reason: 'Approved a scope priced as one base quote.', clientRequestId: randomUUID(),
+    }, baseOnly.packageRevision);
+    expect(baseIssued.allowAlternates).toBe(false);
+    await ok('POST', basePath + '/deliveries', 201, {
+      invitationIds: [baseInvited.items[0].id], clientRequestId: randomUUID(),
+    }, baseIssued.packageRevision);
+    await runWorker();
+    const baseMessage = context.mail.sent.at(-1)!;
+    expect(baseMessage.to).toBe(recipientB);
+    const baseLink = new URL(baseMessage.text!.match(/https?:\/\/\S+#rfq=[a-zA-Z0-9_-]+/)![0]);
+    const baseGuest = '/v1' + baseLink.pathname;
+    const baseToken = new URLSearchParams(baseLink.hash.slice(1)).get('rfq')!;
+    const basePreview = await guest(baseGuest, baseToken);
+    expect(basePreview.statusCode, basePreview.body).toBe(200);
+    expect(basePreview.json().allowAlternates).toBe(false);
+    const baseQuote = { ...quote, token: baseToken, attachments: [], clientRequestId: randomUUID() };
+    const blocked = await guestQuote(baseGuest + '/responses', { ...baseQuote, alternates: alternateEntries });
+    expect(blocked.statusCode, blocked.body).toBe(409);
+    expect(blocked.json().detail).toMatch(/does not allow alternate quotes/);
+    expect((await guest(baseGuest + '/responses/history', baseToken)).json().items).toEqual([]);
+    expect((await guestQuote(baseGuest + '/responses', baseQuote)).statusCode).toBe(201);
+
   });
 });

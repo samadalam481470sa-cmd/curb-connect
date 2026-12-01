@@ -141,6 +141,7 @@ export function VendorReviewedRfq({ deliveryId }: { deliveryId: string }) {
                 path={path + '/responses'}
                 token={token}
                 respondingOpen={packet.respondingOpen}
+                allowAlternates={packet.allowAlternates}
               />
               {packet.respondingOpen && <VendorRfqClarifications path={path} token={token} />}
             </>

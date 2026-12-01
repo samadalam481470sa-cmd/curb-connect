@@ -10,6 +10,7 @@ import { useId, useRef, useState, type ReactNode } from 'react';
 import type { z } from 'zod';
 import { useApi, useSession } from '../../lib/session';
 import { SalesLeadFailure } from './EnterpriseSalesLeads';
+import { bidAlternateInclusion } from './estimateDisplay';
 
 type Snapshot = z.infer<typeof Comparison>;
 type Response = Snapshot['responses'][number];
@@ -212,6 +213,7 @@ function Matrix({ snapshot, locale }: { snapshot: Snapshot; locale: string }) {
             {row.alternates.map((line) => (
               <li key={line.scopeCode}>
                 {line.label} · {value(line.amountMinor, row.sourceCurrency, locale)}
+                {' · ' + bidAlternateInclusion[line.inclusion ?? 'optional']}
                 {line.leadDays !== null && ' · ' + line.leadDays + ' days'}
               </li>
             ))}

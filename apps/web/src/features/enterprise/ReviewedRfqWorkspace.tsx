@@ -111,6 +111,7 @@ export function ReviewedRfqWorkspace({
           </p>
           <p>Responses due {new Date(row.dueAt).toLocaleString()}</p>
           <p>{row.scope}</p>
+          <p>{row.allowAlternates ? 'Alternate quotes allowed' : 'Base quotes only'}</p>
           <ul aria-label="Pinned plan and specification revisions">
             {row.documents.map(({ versionId, title, version, filename }) => (
               <li key={versionId}>
@@ -306,6 +307,7 @@ function RfqDraftForm({
       planRevisionIds: fields.getAll('plans'),
       costCodeIds: fields.getAll('codes'),
       dueAt: date.toISOString(),
+      allowAlternates: fields.has('allowAlternates'),
     };
     const key = JSON.stringify(body);
     if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() };
@@ -368,6 +370,9 @@ function RfqDraftForm({
       </label>
       <label>
         Response deadline <input name="dueAt" type="datetime-local" required />
+      </label>
+      <label>
+        <input name="allowAlternates" type="checkbox" /> Allow separate vendor alternates
       </label>
       <fieldset>
         <legend>Approved plan and specification revisions</legend>

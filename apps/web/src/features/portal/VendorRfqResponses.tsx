@@ -15,7 +15,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { z } from 'zod';
 import { errorHint, isApiError } from '../../lib/api';
 import { useApi } from '../../lib/session';
-import { estimatePrice, estimatePriceInput } from '../enterprise/estimateDisplay';
+import { bidAlternateInclusion, estimatePrice, estimatePriceInput } from '../enterprise/estimateDisplay';
 
 type Quote = z.infer<typeof RfqResponse>;
 type Line = Quote['lines'][number];
@@ -56,10 +56,12 @@ export function VendorRfqResponses({
   path,
   token,
   respondingOpen,
+  allowAlternates,
 }: {
   path: string;
   token: string;
   respondingOpen: boolean;
+  allowAlternates: boolean;
 }) {
   const { api } = useApi();
   const [draft, setDraft] = useState<{ base: Quote | null; expected: number } | null>(null);
@@ -135,6 +137,7 @@ export function VendorRfqResponses({
           path={path}
           token={token}
           base={draft.base}
+          allowAlternates={allowAlternates}
           expected={draft.expected}
           latestRevision={latest?.revision ?? 0}
           onReviewLatest={(expected) => setDraft({ ...draft, expected })}
@@ -180,6 +183,7 @@ export function VendorRfqResponses({
                   {alternate.amountMinor === null
                     ? 'Price unquoted'
                     : estimatePrice(alternate.amountMinor, quote.currency)}
+                  {' · ' + bidAlternateInclusion[alternate.inclusion ?? 'optional']}
                   {alternate.leadDays !== null && ' · ' + alternate.leadDays + ' days'}
                 </li>
               ))}
@@ -206,6 +210,7 @@ function VendorQuoteForm({
   path,
   token,
   base,
+  allowAlternates,
   expected,
   latestRevision,
   onReviewLatest,
@@ -216,6 +221,7 @@ function VendorQuoteForm({
   path: string;
   token: string;
   base: Quote | null;
+  allowAlternates: boolean;
   expected: number;
   latestRevision: number;
   onReviewLatest: (revision: number) => void;
@@ -268,11 +274,13 @@ function VendorQuoteForm({
       const alternateLabels = data.getAll('alternateLabel');
       const alternatePrices = data.getAll('alternatePrice');
       const alternateLeadDays = data.getAll('alternateLeadDays');
+      const alternateInclusions = data.getAll('alternateInclusion');
       const alternateRows = data.getAll('alternateCode').map((code, index) => ({
         scopeCode: String(code).trim().toUpperCase(),
         label: alternateLabels[index],
         amountMinor: alternateAmount(alternatePrices[index], currency),
         leadDays: alternateLeadDays[index] ? Number(alternateLeadDays[index]) : null,
+        inclusion: alternateInclusions[index],
       }));
       const files = data
         .getAll('attachments')
@@ -382,7 +390,7 @@ function VendorQuoteForm({
       >
         Add quote line
       </button>
-      {alternates.map(({ id, prior }, index) => (
+      {allowAlternates && alternates.map(({ id, prior }, index) => (
         <fieldset key={id} disabled={busy}>
           <legend>Alternate {index + 1}</legend>
           <label>
@@ -392,6 +400,14 @@ function VendorQuoteForm({
           <label>
             Alternate description
             <input name="alternateLabel" defaultValue={prior?.label} required maxLength={240} />
+          </label>
+          <label>
+            Alternate scope inclusion
+            <select name="alternateInclusion" defaultValue={prior?.inclusion ?? 'optional'}>
+              {Object.entries(bidAlternateInclusion).map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </select>
           </label>
           <label>
             Alternate price adjustment
@@ -423,13 +439,15 @@ function VendorQuoteForm({
           </button>
         </fieldset>
       ))}
-      <button
-        type="button"
-        disabled={busy || alternates.length >= 30}
-        onClick={() => setAlternates((previous) => [...previous, { id: crypto.randomUUID() }])}
-      >
-        Add alternate
-      </button>
+      {allowAlternates && (
+        <button
+          type="button"
+          disabled={busy || alternates.length >= 30}
+          onClick={() => setAlternates((previous) => [...previous, { id: crypto.randomUUID() }])}
+        >
+          Add alternate
+        </button>
+      )}
       <label>
         Tax amount{' '}
         <input
