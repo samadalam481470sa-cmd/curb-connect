@@ -7,7 +7,7 @@ import { and, asc, desc, eq, gte } from 'drizzle-orm';
 import type { Tx } from '../../db/runtime';
 import {
   vendorProjectAssignmentPolicies as policies,
-  vendorProjectAssignments as assignments,
+  type vendorProjectAssignments as assignments,
 } from '../../db/schema/enterpriseVendorAssignments';
 import { enterpriseVendorOnboardingProfileRevisions as profiles } from '../../db/schema/enterpriseVendorOnboarding';
 import { enterpriseVendorQualificationDecisions as qualifications } from '../../db/schema/enterpriseVendorQualification';
