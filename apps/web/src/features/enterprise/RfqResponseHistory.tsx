@@ -20,7 +20,7 @@ export function RfqResponseHistory({
   packageId: string;
   packageRevision: number;
   onPrepared: () => Promise<unknown>;
-  onOpenReview: () => void;
+  onOpenReview: (quoteId: string) => void;
   queryKey: readonly unknown[];
 }) {
   const { api } = useApi();
@@ -114,7 +114,7 @@ export function RfqResponseHistory({
           {row.preparedQuoteId && (
             <div>
               <p>Prepared for responsiveness review.</p>
-              <button type="button" onClick={onOpenReview}>
+              <button type="button" onClick={() => row.preparedQuoteId && onOpenReview(row.preparedQuoteId)}>
                 Open responsiveness review
               </button>
             </div>

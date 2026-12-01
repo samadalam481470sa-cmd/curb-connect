@@ -1156,7 +1156,9 @@ test('preserves private quote revisions, reviews the offer and opens its award r
     await expect(panel.getByText('Prepared for responsiveness review.')).toBeVisible();
     await panel.getByRole('button', { name: 'Open responsiveness review' }).click();
     const native = page.getByRole('region', { name: 'Selected bid package details' });
-    await native.getByRole('button', { name: 'Review responsiveness' }).click();
+    const exactQuote = native.locator('li[id^="bid-quote-"]').filter({ hasText: vendorName });
+    await expect(exactQuote).toBeFocused();
+    await exactQuote.getByRole('button', { name: 'Review responsiveness' }).click();
     for (const criterion of ['scope', 'schedule', 'qualifications']) {
       await native.locator('select[name="' + criterion + '"]').selectOption('meets');
       await native

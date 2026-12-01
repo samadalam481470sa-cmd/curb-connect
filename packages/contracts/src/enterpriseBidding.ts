@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CurrencyCodeSchema } from './common';
 import { EnterpriseScheduleDate } from './enterpriseSchedule';
 import { BidComparisonDetails } from './enterpriseBidComparison';
 import { EnterpriseBidAwardRecord } from './enterpriseBidAward';
@@ -36,6 +37,7 @@ export const EnterpriseBidQuote = EnterpriseBidQuoteInput.omit({ clientRequestId
   createdAt: z.iso.datetime(),
   comparisonDetails: BidComparisonDetails.nullable().optional(),
   requiresAwardApproval: z.literal(true).optional(),
+  sourceCurrency: CurrencyCodeSchema.optional(),
 });
 export type EnterpriseBidQuote = z.infer<typeof EnterpriseBidQuote>;
 export const EnterpriseBidPackagePage = z.object({

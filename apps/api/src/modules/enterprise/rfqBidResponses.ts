@@ -250,6 +250,13 @@ const rfqBidResponses: FastifyPluginAsyncZod = async (app) => {
           throw problem('conflict', 'This request recorded another quote.');
         if (currentQuotes.length >= 100)
           throw problem('conflict', 'This package has reached its 100-quote limit.');
+        if (latest.totalMinor === 0)
+          throw problem('conflict', 'A zero-total response remains in vendor history. Native bid review requires a positive quote total.');
+        const qualificationText = latest.inclusions.join(' · ');
+        const qualifications =
+          qualificationText.length <= 4000
+            ? qualificationText
+            : qualificationText.slice(0, 3900).trimEnd() + '… See the original vendor response for the complete text.';
         const [native] = await tx
           .insert(quotes)
           .values({
@@ -258,7 +265,7 @@ const rfqBidResponses: FastifyPluginAsyncZod = async (app) => {
             amountMinor: latest.totalMinor,
             leadDays: latest.leadTimeDays,
             validThrough: latest.validUntil,
-            qualifications: latest.inclusions.join(' · '),
+            qualifications,
             comparisonDetails: {
               sourceCurrency: latest.currency,
               sourceBaseMinor: latest.subtotalMinor,

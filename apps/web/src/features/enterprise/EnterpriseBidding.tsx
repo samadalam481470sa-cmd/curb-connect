@@ -11,7 +11,7 @@ import {
 } from '@fieldline/contracts';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ReviewedRfqWorkspace } from './ReviewedRfqWorkspace';
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { z } from 'zod';
 import { errorHint, isApiError } from '../../lib/api';
 import { orgKey, useApi, useSession } from '../../lib/session';
@@ -20,6 +20,7 @@ import { BidResponsiveness } from './BidResponsiveness';
 import { BidAwardAuthorization } from './BidAwardAuthorization';
 import { BidStructuredTerms, readBidComparisonDetails } from './BidStructuredTerms';
 import { EnterpriseBidComparison } from './EnterpriseBidComparison';
+import { estimatePrice } from './estimateDisplay';
 
 const statuses = {
   collecting: 'Collecting quotes',
@@ -27,7 +28,10 @@ const statuses = {
   closed: 'Closed without award',
 };
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
-const money = (minor: number) => usd.format(minor / 100);
+const quotePrice = (quote: EnterpriseBidQuote) =>
+  quote.sourceCurrency && quote.sourceCurrency !== 'USD'
+    ? estimatePrice(quote.amountMinor, quote.sourceCurrency)
+    : usd.format(quote.amountMinor / 100);
 
 function message(error: unknown) {
   if (error instanceof z.ZodError) return error.issues[0]?.message ?? 'Check the bid fields.';
@@ -49,7 +53,7 @@ export function EnterpriseBidding({ projectId }: { projectId: string }) {
   const key = [...orgKey(session.orgId, 'enterprise'), 'bid-packages', projectId];
   const path = '/v1/enterprise/projects/' + encodeURIComponent(projectId) + '/bid-packages';
   const [selectedId, setSelectedId] = useState('');
-  const packageDetails = useRef<HTMLDivElement>(null);
+  const [reviewTarget, setReviewTarget] = useState<{ packageId: string; quoteId: string } | null>(null);
   const [creating, setCreating] = useState(false);
   const list = useInfiniteQuery({
     queryKey: [...key, 'list'],
@@ -69,6 +73,13 @@ export function EnterpriseBidding({ projectId }: { projectId: string }) {
   const currentPackage = detail.data?.package;
   const reviews = new Map(detail.data?.reviews.map((review) => [review.quoteId, review]));
   const invalidate = () => client.invalidateQueries({ queryKey: key });
+  const targetReady =
+    reviewTarget?.packageId === selectedId &&
+    detail.data?.quotes.some(({ id }) => id === reviewTarget.quoteId);
+  useEffect(() => {
+    if (!reviewTarget || !targetReady) return;
+    document.getElementById('bid-quote-' + reviewTarget.quoteId)?.focus();
+  }, [reviewTarget, targetReady]);
 
   return (
     <section className="enterprise-panel">
@@ -105,9 +116,9 @@ export function EnterpriseBidding({ projectId }: { projectId: string }) {
           projectId={projectId}
           keyPrefix={key}
           onMutated={invalidate}
-          onOpenPackage={(id) => {
+          onOpenPackage={(id, quoteId) => {
             setSelectedId(id);
-            requestAnimationFrame(() => packageDetails.current?.focus());
+            setReviewTarget({ packageId: id, quoteId });
           }}
         />
       )}
@@ -123,7 +134,10 @@ export function EnterpriseBidding({ projectId }: { projectId: string }) {
                   <button
                     type="button"
                     aria-pressed={item.id === selectedId}
-                    onClick={() => setSelectedId(item.id)}
+                    onClick={() => {
+                      setReviewTarget(null);
+                      setSelectedId(item.id);
+                    }}
                   >
                     <strong>{item.title}</strong>
                     <span>{statuses[item.status]}</span>
@@ -142,7 +156,6 @@ export function EnterpriseBidding({ projectId }: { projectId: string }) {
             )}
           </div>
           <div
-            ref={packageDetails}
             role="region"
             aria-label="Selected bid package details"
             tabIndex={-1}
@@ -207,9 +220,9 @@ export function EnterpriseBidding({ projectId }: { projectId: string }) {
                 )}
                 <ul className="enterprise-change-history">
                   {detail.data.quotes.map((quote) => (
-                    <li key={quote.id}>
+                    <li id={'bid-quote-' + quote.id} key={quote.id} tabIndex={-1}>
                       <strong>
-                        {quote.vendorName} · {money(quote.amountMinor)}
+                        {quote.vendorName} · {quotePrice(quote)}
                         {quote.id === detail.data?.package.awardedQuoteId && ' · Awarded'}
                       </strong>
                       <span>
@@ -467,7 +480,7 @@ function BidDecision({
               return (
                 <option key={quote.id} value={quote.id} disabled={nonresponsive}>
                   {nonresponsive ? 'Nonresponsive' : 'Award'} {quote.vendorName} ·{' '}
-                  {money(quote.amountMinor)}
+                  {quotePrice(quote)}
                 </option>
               );
             })}

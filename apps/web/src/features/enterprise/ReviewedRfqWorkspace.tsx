@@ -40,7 +40,7 @@ export function ReviewedRfqWorkspace({
   projectId: string;
   keyPrefix: readonly unknown[];
   onMutated: () => Promise<unknown>;
-  onOpenPackage: (id: string) => void;
+  onOpenPackage: (id: string, quoteId: string) => void;
 }) {
   const { api } = useApi();
   const canReview = useSession().can('org:settings_update');
@@ -145,7 +145,7 @@ export function ReviewedRfqWorkspace({
               packageId={row.packageId}
               packageRevision={row.packageRevision}
               onPrepared={refreshed}
-              onOpenReview={() => onOpenPackage(row.packageId)}
+              onOpenReview={(quoteId) => onOpenPackage(row.packageId, quoteId)}
               queryKey={[...key, row.packageId]}
             />
           )}

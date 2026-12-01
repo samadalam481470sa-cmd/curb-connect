@@ -69,7 +69,9 @@ function quoteDto(row: Quote, includeDetails = false) {
   return {
     ...quote,
     ...(includeDetails && comparisonDetails ? { comparisonDetails } : {}),
-    ...(comparisonDetails ? { requiresAwardApproval: true as const } : {}),
+    ...(comparisonDetails
+      ? { requiresAwardApproval: true as const, sourceCurrency: comparisonDetails.sourceCurrency }
+      : {}),
     createdAt: row.createdAt.toISOString(),
   };
 }
