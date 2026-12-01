@@ -2,11 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   RetryTakeoffImageSource,
   TAKEOFF_IMAGE_MAX_BYTES,
+  TakeoffCadSource,
+  TakeoffCadSources,
   TakeoffImageSource,
   TakeoffImageSources,
   UploadTakeoffImageSource,
 } from '@fieldline/contracts';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { fileTypeFromBuffer } from 'file-type';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -20,9 +22,10 @@ import { problem } from '../../http/problem';
 import { assertRevision, parseIfMatch, setEtag } from '../../http/revision';
 import { enqueue } from '../../jobs/outbox';
 import { safeFileName } from '../../storage';
+import { looksLikeDwg } from '../../services/plan-dwg';
 import { audit, checkEnabled, checkProject } from './access';
 
-const path = '/enterprise/projects/:projectId/takeoff/image-sources';
+const root = '/enterprise/projects/:projectId/takeoff/';
 const params = z.object({ projectId: z.uuid() });
 const sourceParams = params.extend({ sourceId: z.uuid() });
 const config = {
@@ -33,31 +36,64 @@ const tags = ['enterprise'];
 const cache = 'private, no-store';
 type Row = typeof sources.$inferSelect;
 type Scope = { orgId: string; projectId: string };
+type Format = 'image' | 'cad';
+const mimeTypes: Record<Format, Row['mediaType'][]> = {
+  image: ['image/png', 'image/jpeg'],
+  cad: ['application/dxf', 'image/vnd.dwg'],
+};
+
+async function sourceType(
+  format: Format,
+  filename: string,
+  bytes: Buffer,
+): Promise<Row['mediaType']> {
+  if (format === 'cad') {
+    if (/\.dwg$/i.test(filename) && looksLikeDwg(bytes)) return 'image/vnd.dwg';
+    const header = bytes.subarray(0, 65_536).toString('latin1');
+    if (
+      /\.dxf$/i.test(filename) &&
+      /(?:^|[\r\n])[\t ]*0[\t ]*\r?\n[\t ]*SECTION[\t ]*\r?\n/i.test(header)
+    )
+      return 'application/dxf';
+    throw problem('unsupported_media_type', 'Choose a valid DXF or DWG plan drawing.');
+  }
+  const sniffed = await fileTypeFromBuffer(bytes).catch(() => undefined);
+  if (sniffed?.mime !== 'image/png' && sniffed?.mime !== 'image/jpeg')
+    throw problem('unsupported_media_type', 'Choose a PNG or JPEG plan image.');
+  return sniffed.mime;
+}
 
 function scope(where: Scope) {
   return and(eq(sources.orgId, where.orgId), eq(sources.projectId, where.projectId));
 }
 
-function dto(row: Row): z.infer<typeof TakeoffImageSource> {
-  return TakeoffImageSource.parse({ ...row, createdAt: row.createdAt.toISOString() });
-}
-
 async function queue(tx: Tx, row: Row, correlationId: string) {
+  const cad = mimeTypes.cad.includes(row.mediaType);
+  const task = cad ? 'takeoff.cad_source_process' : 'takeoff.image_source_process';
   await enqueue(tx, {
     orgId: row.orgId,
-    task: 'takeoff.image_source_process',
-    aggregateType: 'takeoff_image_source',
+    task,
+    aggregateType: cad ? 'takeoff_cad_source' : 'takeoff_image_source',
     aggregateId: row.id,
     payload: { projectId: row.projectId, sourceId: row.id, queuedRevision: row.revision },
     correlationId,
-    jobKey: 'takeoff.image_source_process:' + row.id + ':' + row.revision,
+    jobKey: task + ':' + row.id + ':' + row.revision,
   });
 }
 
-const takeoffRasterSources: FastifyPluginAsyncZod = async (app) => {
+function registerSourceRoutes(app: Parameters<FastifyPluginAsyncZod>[0], format: Format) {
+  const cad = format === 'cad';
+  const path = root + (cad ? 'cad-sources' : 'image-sources');
+  const acceptedTypes = inArray(sources.mediaType, mimeTypes[format]);
+  const receipt = cad ? TakeoffCadSource : TakeoffImageSource;
+  const page = cad ? TakeoffCadSources : TakeoffImageSources;
+  const resource = cad ? 'takeoff_cad_source' : 'takeoff_image_source';
+  const prefix = cad ? 'takeoff.cad_source_' : 'takeoff.image_source_';
+  const dto = (row: Row) => receipt.parse({ ...row, createdAt: row.createdAt.toISOString() });
+
   app.get(
     path,
-    { config, schema: { tags, params, response: { 200: TakeoffImageSources } } },
+    { config, schema: { tags, params, response: { 200: page } } },
     async (request, reply) => {
       const { orgId } = requireOrg(request);
       const { projectId } = request.params;
@@ -67,11 +103,11 @@ const takeoffRasterSources: FastifyPluginAsyncZod = async (app) => {
         return tx
           .select()
           .from(sources)
-          .where(scope({ orgId, projectId }))
+          .where(and(scope({ orgId, projectId }), acceptedTypes))
           .orderBy(desc(sources.createdAt), desc(sources.id))
           .limit(50);
       });
-      return reply.header('cache-control', cache).send({ items: rows.map(dto) });
+      return reply.header('cache-control', cache).send(page.parse({ items: rows.map(dto) }));
     },
   );
   app.post(
@@ -83,7 +119,7 @@ const takeoffRasterSources: FastifyPluginAsyncZod = async (app) => {
         tags,
         params,
         body: UploadTakeoffImageSource,
-        response: { 200: TakeoffImageSource, 201: TakeoffImageSource },
+        response: { 200: receipt, 201: receipt },
       },
     },
     async (request, reply) => {
@@ -94,10 +130,10 @@ const takeoffRasterSources: FastifyPluginAsyncZod = async (app) => {
       const filename = safeFileName(request.body.filename);
       const bytes = Buffer.from(contentBase64, 'base64');
       if (bytes.length > Math.min(TAKEOFF_IMAGE_MAX_BYTES, app.config.storage.maxUploadBytes))
-        throw problem('payload_too_large', 'Choose a plan image within the allowed upload size.');
+        throw problem('payload_too_large', 'Choose a plan file within the allowed upload size.');
       const sha256Hex = createHash('sha256').update(bytes).digest('hex');
       const requestHash = createHash('sha256')
-        .update(JSON.stringify([title, filename, sha256Hex]))
+        .update(JSON.stringify([title, filename, sha256Hex, ...(cad ? ['cad'] : [])]))
         .digest('hex');
       const id = randomUUID();
       const storageKey = `orgs/${orgId}/enterprise/takeoff-source/${id}/original`;
@@ -128,23 +164,22 @@ const takeoffRasterSources: FastifyPluginAsyncZod = async (app) => {
           if (prior) {
             if (
               prior.receipt.requestHash !== requestHash ||
-              prior.receipt.createdByUserId !== userId
+              prior.receipt.createdByUserId !== userId ||
+              !mimeTypes[format].includes(prior.row.mediaType)
             )
-              throw problem('conflict', 'This request already submitted a different image.');
+              throw problem('conflict', 'This request already submitted a different plan file.');
             return { created: false, row: prior.row };
           }
           const requestData = { ...project, clientRequestId, requestHash, createdByUserId: userId };
           const [duplicate] = await tx
             .select()
             .from(sources)
-            .where(and(scope(project), eq(sources.sha256Hex, sha256Hex)));
+            .where(and(scope(project), eq(sources.sha256Hex, sha256Hex), acceptedTypes));
           if (duplicate) {
             await tx.insert(uploads).values({ ...requestData, sourceId: duplicate.id });
             return { created: false, row: duplicate };
           }
-          const kind = await fileTypeFromBuffer(bytes).catch(() => undefined);
-          if (kind?.mime !== 'image/png' && kind?.mime !== 'image/jpeg')
-            throw problem('unsupported_media_type', 'Choose a PNG or JPEG plan image.');
+          const mediaType = await sourceType(format, filename, bytes);
           stored = true;
           await storage.put(storageKey, bytes, 'application/octet-stream');
           const [row] = await tx
@@ -154,7 +189,7 @@ const takeoffRasterSources: FastifyPluginAsyncZod = async (app) => {
               id,
               title,
               filename,
-              mediaType: kind.mime,
+              mediaType,
               storageKey,
               byteSize: bytes.length,
               sha256Hex,
@@ -164,16 +199,10 @@ const takeoffRasterSources: FastifyPluginAsyncZod = async (app) => {
             .returning();
           if (!row) throw problem('internal');
           await tx.insert(uploads).values({ ...requestData, sourceId: row.id });
-          await audit(
-            tx,
-            orgId,
-            userId,
-            'takeoff_image_source',
-            id,
-            'takeoff.image_source_queued',
-            null,
-            { mediaType: kind.mime, byteSize: bytes.length },
-          );
+          await audit(tx, orgId, userId, resource, id, prefix + 'queued', null, {
+            mediaType,
+            byteSize: bytes.length,
+          });
           await queue(tx, row, request.id);
           return { created: true, row };
         });
@@ -195,7 +224,7 @@ const takeoffRasterSources: FastifyPluginAsyncZod = async (app) => {
           } catch {
             request.log.warn(
               { sourceId: id },
-              'Could not confirm cleanup of the unregistered plan image',
+              'Could not confirm cleanup of the unregistered plan source',
             );
           }
         }
@@ -211,7 +240,7 @@ const takeoffRasterSources: FastifyPluginAsyncZod = async (app) => {
         tags,
         params: sourceParams,
         body: RetryTakeoffImageSource,
-        response: { 200: TakeoffImageSource },
+        response: { 200: receipt },
       },
     },
     async (request, reply) => {
@@ -222,7 +251,7 @@ const takeoffRasterSources: FastifyPluginAsyncZod = async (app) => {
       const row = await tenantTx(request, async (tx) => {
         await checkEnabled(tx, orgId);
         await checkProject(tx, orgId, projectId, true);
-        const where = and(scope({ orgId, projectId }), eq(sources.id, sourceId));
+        const where = and(scope({ orgId, projectId }), eq(sources.id, sourceId), acceptedTypes);
         const [found] = await tx.select().from(sources).where(where).for('update');
         if (!found) throw problem('not_found');
         if (found.retryRequestId === clientRequestId) {
@@ -235,7 +264,7 @@ const takeoffRasterSources: FastifyPluginAsyncZod = async (app) => {
         }
         assertRevision(found.revision, expected);
         if (found.state !== 'failed')
-          throw problem('conflict', 'Only an image with a processing failure can be retried.');
+          throw problem('conflict', 'Only a plan file with a processing failure can be retried.');
         const [queued] = await tx
           .update(sources)
           .set({
@@ -253,9 +282,9 @@ const takeoffRasterSources: FastifyPluginAsyncZod = async (app) => {
           tx,
           orgId,
           userId,
-          'takeoff_image_source',
+          resource,
           sourceId,
-          'takeoff.image_source_retry_queued',
+          prefix + 'retry_queued',
           { status: found.state, errorCode: found.errorCode },
           { revision: queued.revision },
         );
@@ -266,6 +295,11 @@ const takeoffRasterSources: FastifyPluginAsyncZod = async (app) => {
       return reply.header('cache-control', cache).send(dto(row));
     },
   );
+}
+
+const takeoffRasterSources: FastifyPluginAsyncZod = async (app) => {
+  registerSourceRoutes(app, 'image');
+  registerSourceRoutes(app, 'cad');
 };
 
 export default takeoffRasterSources;

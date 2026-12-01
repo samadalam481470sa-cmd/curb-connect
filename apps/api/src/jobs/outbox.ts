@@ -58,6 +58,7 @@ export const JOB_TASKS = {
   'estimating.proposal_accepted': { maxAttempts: 4 },
   'budget.estimate_converted': { maxAttempts: 4 },
   'takeoff.image_source_process': { maxAttempts: 3 },
+  'takeoff.cad_source_process': { maxAttempts: 3 },
   'bid.vendor_invitations_prepared': { maxAttempts: 4 },
   'bid.vendor_response_received': { maxAttempts: 4 },
   'bid.rfq_delivery_queued': { maxAttempts: 4 },

@@ -1,8 +1,8 @@
 import { bigint, integer, pgSchema, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
-import type { TakeoffImageSource } from '@fieldline/contracts';
+import type { TakeoffCadSource, TakeoffImageSource } from '@fieldline/contracts';
 import type { z } from 'zod';
 
-type Receipt = z.infer<typeof TakeoffImageSource>;
+type Receipt = z.infer<typeof TakeoffImageSource | typeof TakeoffCadSource>;
 export const enterpriseTakeoffRasterSources = pgSchema('enterprise_suite').table(
   'takeoff_raster_sources',
   {
@@ -20,6 +20,9 @@ export const enterpriseTakeoffRasterSources = pgSchema('enterprise_suite').table
     documentVersionId: uuid('document_version_id'),
     widthPixels: integer('width_pixels'),
     heightPixels: integer('height_pixels'),
+    cadWidthPoints: integer('cad_width_points'),
+    cadHeightPoints: integer('cad_height_points'),
+    cadUnits: varchar('cad_units', { length: 30 }),
     revision: integer('revision').notNull().default(1),
     createdByUserId: uuid('created_by_user_id').notNull(),
     retryRequestId: uuid('retry_request_id'),

@@ -3,6 +3,8 @@ import { Logger, runOnce } from 'graphile-worker';
 import sharp from 'sharp';
 import { sha256Hex } from '@fieldline/pdf';
 import { withPlanDocument } from '../../services/plan-pdf';
+import { extractPlanGeometry } from '../../services/plan-geometry';
+import { CAD_TAKEOFF_FIXTURE } from '../../../test/fixtures/takeoff-cad';
 import { pdfFromContent, pdfFromPages } from '../../../test/fixtures/plan-pdf';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -4931,6 +4933,73 @@ describe('Enterprise takeoff raster plan sources', () => {
     expect(jpegDetail.json().sheets).toMatchObject([
       { sourceVersionId: jpegSourceId, widthPoints: 480, heightPoints: 640 },
     ]);
+  });
+});
+
+describe('Enterprise takeoff CAD plan sources', () => {
+  it('imports one scanned DXF as a measurable vector sheet and rejects unsupported geometry', async () => {
+    const company = await createCompany(ctx, { roles: ['estimator', 'reviewer'] });
+    const outsider = await createCompany(ctx);
+    await project(outsider, 'Unrelated CAD plan project');
+    const projectId = await project(company, 'CAD takeoff project');
+    const estimator = company.as('estimator');
+    const reviewer = company.as('reviewer');
+    const root = projectRoute + '/' + projectId;
+    const route = root + '/takeoff/cad-sources';
+    const after = (pathname: string, body: object, as = estimator) => call(ctx, 'POST', pathname, { as, body });
+    const bytes = Buffer.from(CAD_TAKEOFF_FIXTURE);
+    const input = { title: 'Structural CAD vector plan', filename: 'cad-a.dxf',
+      clientRequestId: randomUUID(), contentBase64: bytes.toString('base64') };
+    expect((await after(route, input, outsider.owner)).statusCode).toBe(404);
+    expect((await after(route, input, reviewer)).statusCode).toBe(403);
+    expect((await after(root + '/takeoff/image-sources', input)).statusCode).toBe(415);
+    const attempts = await Promise.all([after(route, input), after(route, input)]);
+    expect(attempts.map(({ statusCode }) => statusCode).sort(),
+      attempts.map(({ body }) => body).join('\n')).toEqual([200, 201]);
+    const queued = attempts[0]!.json();
+    expect(attempts[1]!.json()).toEqual(queued);
+    expect(queued).toMatchObject({ mediaType: 'application/dxf', state: 'queued', cadUnits: null });
+    const unsupported = CAD_TAKEOFF_FIXTURE.replace('CIRCLE', 'SPLINE');
+    const malformed = CAD_TAKEOFF_FIXTURE.replace(/0\nEOF\n$/, '');
+    const malformedResponse = await after(route, { ...input, title: 'Truncated CAD',
+      contentBase64: Buffer.from(malformed).toString('base64'), clientRequestId: randomUUID() });
+    const unsupportedResponse = await after(route, { ...input, title: 'Unsupported CAD',
+      contentBase64: Buffer.from(unsupported).toString('base64'), clientRequestId: randomUUID() });
+    expect(malformedResponse.statusCode, malformedResponse.body).toBe(201);
+    expect(unsupportedResponse.statusCode, unsupportedResponse.body).toBe(201);
+    const seen: string[] = [];
+    const tasks = buildTaskList({
+      platformDb: ctx.platformDb.db, mail: ctx.mail, mailer: createMailerClient(null),
+      config: ctx.config, jobsiteMedia: { storage: ctx.storage, scanner: {
+        name: 'isolated CAD fixture', async scan(payload) { seen.push(sha256Hex(payload)); return 'clean'; },
+      } },
+    });
+    await runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      taskList: { 'takeoff.cad_source_process': tasks['takeoff.cad_source_process']! },
+      concurrency: 1, noHandleSignals: true, logger: new Logger(() => () => {}),
+    });
+    expect(seen).toEqual(expect.arrayContaining([sha256Hex(bytes), sha256Hex(Buffer.from(unsupported)),
+      sha256Hex(Buffer.from(malformed))]));
+    const results = (await call(ctx, 'GET', route, { as: estimator })).json().items;
+    expect(results).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: queued.id, state: 'ready', documentVersionId: queued.id,
+        cadWidthPoints: 1248, cadHeightPoints: 648, cadUnits: 'feet' }),
+      expect.objectContaining({ id: malformedResponse.json().id, state: 'rejected', errorCode: 'invalid_cad' }),
+      expect.objectContaining({ id: unsupportedResponse.json().id, state: 'rejected', errorCode: 'unsupported_cad' }),
+    ]));
+    expect((await call(ctx, 'GET', root + '/takeoff/image-sources', { as: estimator })).json().items).toEqual([]);
+    const source = (await call(ctx, 'GET', root + '/takeoff/sources', { as: estimator })).json().items;
+    expect(source).toEqual([expect.objectContaining({ filename: 'cad-a.pdf', scanStatus: 'clean', versionId: queued.id })]);
+    const pdf = await call(ctx, 'GET', root + '/document-versions/' + queued.id + '/download', { as: estimator });
+    expect(pdf.statusCode, pdf.body).toBe(200);
+    const vector = await extractPlanGeometry(new Uint8Array(pdf.rawPayload));
+    expect(vector[0]?.segments.some(({x1, y1, x2, y2}) => Math.abs(y1 - y2) < 0.01 && Math.abs(Math.abs(x1 - x2) - 1200) < 0.01)).toBe(true);
+    const imported = await after(root + '/takeoff/plan-sets', { title: 'Measured CAD plan', revisionLabel: 'CAD A',
+      versionIds: [queued.id], clientRequestId: randomUUID() });
+    expect(imported.statusCode, imported.body).toBe(201);
+    const sheets = (await call(ctx, 'GET', root + '/takeoff/plan-sets/' + imported.json().id, { as: estimator })).json();
+    expect(sheets.sheets).toMatchObject([{ sourceVersionId: queued.id, widthPoints: 1248, heightPoints: 648 }]);
   });
 });
 

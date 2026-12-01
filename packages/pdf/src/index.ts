@@ -4,6 +4,7 @@ export * from './snapshots';
 export * from './format';
 export { collectText } from './text';
 export { renderRasterPlanSheet } from './render-raster-plan';
+export { renderCadPlanSheet } from './render-cad-plan';
 export {
   PDF_TEMPLATES_VERSION,
   canonicalJson,

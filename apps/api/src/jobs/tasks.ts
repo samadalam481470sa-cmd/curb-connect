@@ -1213,6 +1213,15 @@ const notifyRfq: Handler = async (payload, deps) => {
   await inOrg(deps, payload.orgId, (tx) => notifyReviewedRfq(tx, payload.orgId, payload.eventId, event));
 };
 
+const processTakeoffPlanSource: Handler = async (payload, deps, helpers) => {
+    const event = TakeoffRasterEvent.parse(payload);
+    const endpoint = deps.config.jobsitePhotoScanner;
+    const adapters = deps.jobsiteMedia ?? { storage: createStorage(deps.config), scanner: endpoint ? new ClamdJobsitePhotoScanner(endpoint) : null };
+    await processTakeoffImageSource((fn) => inOrg(deps, payload.orgId, fn), payload.orgId, event, {
+      ...adapters, lastAttempt: helpers.job.attempts >= helpers.job.max_attempts,
+    });
+  };
+
 const HANDLERS: Record<JobTask, Handler> = {
   'notification.deliver': deliverNotification,
   'invitation.send': sendInvitation,
@@ -1275,14 +1284,8 @@ const HANDLERS: Record<JobTask, Handler> = {
       notifyProjectProposalApproval(tx, payload.orgId, payload.eventId, event),
     );
   },
-  'takeoff.image_source_process': async (payload, deps, helpers) => {
-    const event = TakeoffRasterEvent.parse(payload);
-    const endpoint = deps.config.jobsitePhotoScanner;
-    const adapters = deps.jobsiteMedia ?? { storage: createStorage(deps.config), scanner: endpoint ? new ClamdJobsitePhotoScanner(endpoint) : null };
-    await processTakeoffImageSource((fn) => inOrg(deps, payload.orgId, fn), payload.orgId, event, {
-      ...adapters, lastAttempt: helpers.job.attempts >= helpers.job.max_attempts,
-    });
-  },
+  'takeoff.image_source_process': processTakeoffPlanSource,
+  'takeoff.cad_source_process': processTakeoffPlanSource,
   'bid.vendor_response_received': async (payload, deps) => {
     const event = RfqResponseEvent.parse(payload);
     await inOrg(deps, payload.orgId, (tx) => notifyRfqResponse(tx, payload.orgId, payload.eventId, event));

@@ -1023,6 +1023,13 @@
       "when": 1796601600114,
       "tag": "0145_enterprise_rfq_responses",
       "breakpoints": true
+    },
+    {
+      "idx": 145,
+      "version": "7",
+      "when": 1796601600114,
+      "tag": "0145_enterprise_takeoff_cad_sources",
+      "breakpoints": true
     }
   ]
 }

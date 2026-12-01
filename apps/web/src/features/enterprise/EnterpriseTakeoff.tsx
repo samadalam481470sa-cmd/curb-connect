@@ -148,6 +148,9 @@ export function EnterpriseTakeoff({
       )}
       {adding && canEdit && <TakeoffImageSources path={path} sourcesKey={[...key, 'sources']} />}
       {adding && canEdit && (
+        <TakeoffImageSources path={path} sourcesKey={[...key, 'sources']} format="cad" />
+      )}
+      {adding && canEdit && (
         <PlanImportForm
           path={path}
           sourcesKey={[...key, 'sources']}

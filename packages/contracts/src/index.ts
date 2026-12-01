@@ -101,6 +101,7 @@ export * from './enterpriseBudgets';
 export * from './enterpriseBudgetRevisions';
 export * from './enterpriseBlueprintLinks';
 export * from './enterpriseTakeoffRaster';
+export * from './enterpriseTakeoffCad';
 export * from './enterpriseTakeoff';
 export * from './enterpriseProjectPlaybook';
 export * from './enterpriseTakeoffCalibration';
