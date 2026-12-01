@@ -57,7 +57,7 @@ export function vendorCredentialRows(
       and(
         eq(credentials.orgId, orgId),
         eq(credentials.vendorId, vendorId),
-        credentialId && eq(credentials.id, credentialId),
+        credentialId ? eq(credentials.id, credentialId) : undefined,
       ),
     )
     .orderBy(desc(credentials.createdAt), desc(credentials.id));

@@ -214,6 +214,6 @@ it('scans and versions the private vendor credential while withholding W-9 docum
   expect(notified).toEqual([{ title: 'Vendor credential ready for review' }]);
 
   const key = vendorCredentialKey({ orgId: buyer.orgId, vendorId, id: upload.id });
-  await context.storage.put(key, Buffer.from('Synthetic changed object'), 'application/pdf');
+  await context.storage.put(key, Buffer.from('Synthetic changed object'));
   expect((await call(context, 'GET', buyerDownload, { as: buyer.owner })).statusCode).toBe(503);
 }, 90_000);
