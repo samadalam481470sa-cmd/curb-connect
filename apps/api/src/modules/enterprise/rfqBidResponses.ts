@@ -1,5 +1,9 @@
 import { createHash } from 'node:crypto';
-import { ProjectRfqResponseList } from '@fieldline/contracts';
+import {
+  CompareEnterpriseBidResponses,
+  EnterpriseBidComparison,
+  ProjectRfqResponseList,
+} from '@fieldline/contracts';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -14,6 +18,10 @@ import { problem } from '../../http/problem';
 import { safeFileName } from '../../storage';
 import { rfqResponseDto } from '../portal/vendorRfqResponses';
 import { checkEnabled, checkProject } from './access';
+import { compareBidResponses } from './bidComparison';
+import { loadBidFxRates } from './bidFxData';
+import { getPackage } from './bidding';
+import { companyPricing } from './salesEstimateSources';
 import type { DeliveryScope } from './rfqDeliveryData';
 
 const root = '/enterprise/projects/:projectId/reviewed-rfqs/:packageId/responses';
@@ -88,6 +96,85 @@ const rfqBidResponses: FastifyPluginAsyncZod = async (app) => {
         }));
       });
       return reply.header('cache-control', cache).send({ items });
+    },
+  );
+
+  app.post(
+    root + '/compare',
+    {
+      config,
+      schema: {
+        tags,
+        params,
+        body: CompareEnterpriseBidResponses,
+        response: { 200: EnterpriseBidComparison },
+      },
+    },
+    async (request, reply) => {
+      const { orgId } = requireOrg(request);
+      const scope = { orgId, ...request.params };
+      const { bidPackageId, normalizeCurrency, responseRevisionIds } = request.body;
+      if (bidPackageId !== scope.packageId) throw problem('not_found');
+      const data = await tenantTx(request, async (tx) => {
+        await checkEnabled(tx, orgId);
+        await checkProject(tx, orgId, scope.projectId, 'share');
+        const pack = await getPackage(tx, orgId, scope.projectId, scope.packageId);
+        const [found, pricing] = await Promise.all([
+          tx
+            .select({ row: responses, vendorName: invitations.vendorName })
+            .from(responses)
+            .innerJoin(
+              invitations,
+              and(scopeWhere(invitations, scope), eq(invitations.id, responses.invitationId)),
+            )
+            .where(and(scopeWhere(responses, scope), inArray(responses.id, responseRevisionIds))),
+          companyPricing(tx, orgId),
+        ]);
+        const byId = new Map(found.map(({ row, vendorName }) => [row.id, { row, vendorName }]));
+        if (byId.size !== responseRevisionIds.length) throw problem('not_found');
+        const sourceRows = responseRevisionIds.map((id) => {
+          const { row, vendorName } = byId.get(id)!;
+          return {
+            id,
+            vendorName,
+            createdAt: row.receivedAt,
+            amountMinor: row.subtotalMinor,
+            leadDays: row.leadTimeDays,
+            validThrough: row.validUntil,
+            qualifications: row.inclusions.join(' · '),
+            comparisonDetails: {
+              sourceCurrency: row.currency,
+              sourceBaseMinor: row.subtotalMinor,
+              baseLines: row.lines,
+              taxMinor: row.taxMinor,
+              alternates: [],
+              exclusions: row.exclusions,
+            },
+          };
+        });
+        const rates = await loadBidFxRates(
+          tx,
+          orgId,
+          found.map(({ row }) => row.currency),
+          normalizeCurrency,
+          pricing.effectiveOn,
+        );
+        return {
+          bidPackageId,
+          packageRevision: pack.revision,
+          scope: pack.scope,
+          normalizeCurrency,
+          readAt: new Date().toISOString(),
+          responses: compareBidResponses(
+            sourceRows,
+            normalizeCurrency,
+            pricing.effectiveOn,
+            new Set(),
+            rates,
+          ),
+        };
+      });
+      return reply.header('cache-control', cache).send(data);
     },
   );
 

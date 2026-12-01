@@ -7,6 +7,7 @@ import {
   enterpriseRfqClarificationReplies as replies,
   enterpriseRfqClarifications as threads,
 } from '../../db/schema/enterpriseRfqClarifications';
+import { enterpriseReviewedRfqs as drafts } from '../../db/schema/enterpriseReviewedRfq';
 import { memberships, permissionOverrides } from '../../db/schema/team';
 import { notify } from '../../services/notifications';
 import { clarificationWhere } from './rfqClarificationData';
@@ -30,10 +31,19 @@ export async function notifyRfqClarification(
   const [receipt] = await tx
     .select({
       threadBuyerId: threads.createdByUserId,
+      preparerId: drafts.preparedByUserId,
       replyBuyerId: replies.buyerUserId,
       replyAuthor: replies.author,
     })
     .from(threads)
+    .innerJoin(
+      drafts,
+      and(
+        eq(drafts.orgId, orgId),
+        eq(drafts.projectId, projectId),
+        eq(drafts.packageId, packageId),
+      ),
+    )
     .innerJoin(
       enterpriseSettings,
       and(eq(enterpriseSettings.orgId, orgId), eq(enterpriseSettings.enabled, true)),
@@ -47,8 +57,14 @@ export async function notifyRfqClarification(
       ),
     )
     .where(and(clarificationWhere(threads, scope), eq(threads.id, threadId)));
-  if (!receipt || (revision > 1 && receipt.replyAuthor !== actor)) return;
-  const userId = actor === 'buyer' && revision > 1 ? receipt.replyBuyerId : receipt.threadBuyerId;
+  if (!receipt) return;
+  const recordedAuthor =
+    revision > 1 ? receipt.replyAuthor : receipt.threadBuyerId ? 'buyer' : 'vendor';
+  if (recordedAuthor !== actor) return;
+  const userId =
+    actor === 'buyer' && revision > 1
+      ? receipt.replyBuyerId
+      : (receipt.threadBuyerId ?? receipt.preparerId);
   if (!userId) return;
   const [recipient] = await tx
     .select({
@@ -84,7 +100,11 @@ export async function notifyRfqClarification(
     category: 'system',
     channels: ['in_app'],
     title:
-      actor === 'vendor' ? 'Vendor replied to RFQ clarification' : 'RFQ clarification published',
+      actor === 'vendor'
+        ? revision === 1
+          ? 'Vendor requested RFQ clarification'
+          : 'Vendor replied to RFQ clarification'
+        : 'RFQ clarification published',
     link: '/enterprise/bids',
     dedupeKey: 'bid.rfq_clarification_changed:' + threadId + ':' + revision,
     correlationId: eventId,

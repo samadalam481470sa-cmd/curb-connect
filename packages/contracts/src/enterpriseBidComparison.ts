@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CurrencyCodeSchema } from './common';
+import { BidFxRateSource } from './enterpriseBidFx';
 
 const id = z.uuid();
 const scopeCode = z
@@ -71,6 +72,7 @@ const Risk = z.object({
   code: z.enum([
     'breakdown_missing',
     'currency_unavailable',
+    'currency_out_of_range',
     'quantity_missing',
     'unit_price_missing',
     'scope_missing',
@@ -98,7 +100,8 @@ const comparisonRow = z.object({
   receivedAt: z.iso.datetime(),
   sourceCurrency: CurrencyCodeSchema.nullable(),
   sourceAmountMinor: minor,
-  comparableBaseMinor: minor.nullable(),
+  comparableBaseMinor: z.number().int().nonnegative().nullable(),
+  conversion: BidFxRateSource.nullable().optional(),
   taxMinor: minor.nullable(),
   quoteTotalWithTaxMinor: z.number().int().nonnegative().nullable(),
   leadDays: z.number().int().nonnegative(),

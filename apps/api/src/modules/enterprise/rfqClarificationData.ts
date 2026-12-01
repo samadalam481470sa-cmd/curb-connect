@@ -28,6 +28,7 @@ export function clarificationDto(thread: Thread, messages: Reply[]) {
   return RfqClarificationThread.parse({
     id,
     visibility,
+    askedBy: thread.createdByUserId ? 'buyer' : 'vendor',
     question,
     createdAt: createdAt.toISOString(),
     revision: messages.at(-1)?.revision ?? 1,

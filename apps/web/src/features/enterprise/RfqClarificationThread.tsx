@@ -68,8 +68,9 @@ export function RfqClarificationThread({
         <strong>
           {thread.visibility === 'all' ? 'Shared clarification' : 'Private clarification'}
         </strong>
-        {vendorName && ' · ' + vendorName} · {new Date(thread.createdAt).toLocaleString()} ·
-        Revision {thread.revision}
+        {vendorName && ' · ' + vendorName}
+        {thread.askedBy === 'vendor' && ' · Vendor question'} ·{' '}
+        {new Date(thread.createdAt).toLocaleString()} · Revision {thread.revision}
       </p>
       <p style={{ whiteSpace: 'pre-wrap' }}>{thread.question}</p>
       {thread.replies.length > 0 && (

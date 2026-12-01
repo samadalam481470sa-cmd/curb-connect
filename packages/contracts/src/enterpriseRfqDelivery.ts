@@ -33,6 +33,7 @@ export const RfqVendorPacket = z.object({
   reference: z.uuid(),
   issuedAt: z.iso.datetime(),
   dueAt: z.iso.datetime(),
+  respondingOpen: z.boolean(),
   title: z.string(),
   trade: z.string(),
   scope: z.string(),

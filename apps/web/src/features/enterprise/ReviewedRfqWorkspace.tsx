@@ -16,6 +16,8 @@ import { useApi, useSession } from '../../lib/session';
 import { RfqVendorInvitations, RfqVendorQualification } from './RfqVendorInvitations';
 import { RfqResponseHistory } from './RfqResponseHistory';
 import { RfqClarifications } from './RfqClarifications';
+import { RfqDeadlineExtensions } from './RfqDeadlineExtensions';
+import { BidExchangeRates } from './BidExchangeRates';
 
 type Draft = z.infer<typeof ReviewedRfqDraft>;
 type Template = z.infer<typeof PublishedRfqScopeTemplate>;
@@ -60,6 +62,7 @@ export function ReviewedRfqWorkspace({
   return (
     <details className="enterprise-stack" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>Reviewed RFQs</summary>
+      {canReview && open && <BidExchangeRates />}
       {canReview && options.isPending && <p role="status">Loading approved scope sources…</p>}
       {canReview && options.isError && (
         <div>
@@ -128,8 +131,15 @@ export function ReviewedRfqWorkspace({
           </p>
           {row.issue && <p>Issue review reason · {row.issue.reason}</p>}
           {canReview && row.issue && (
+            <RfqDeadlineExtensions
+              path={path + '/' + row.packageId + '/deadline'}
+              keyPrefix={[...key, row.packageId]}
+            />
+          )}
+          {canReview && row.issue && (
             <RfqResponseHistory
               path={path + '/' + row.packageId + '/responses'}
+              packageId={row.packageId}
               queryKey={[...key, row.packageId]}
             />
           )}

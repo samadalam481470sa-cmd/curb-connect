@@ -11,6 +11,7 @@ import {
 import type { enterpriseRfqDeliveries as deliveries } from '../../db/schema/enterpriseRfqDelivery';
 import { enterpriseRfqInvitations as invitations } from '../../db/schema/enterpriseRfqInvitations';
 import { organizations } from '../../db/schema/orgs';
+import { effectiveRfqDeadline } from './rfqDeadlineData';
 import { rfqVendorEligibilityReasons, type RfqQualificationContext } from './rfqInvitations';
 import { latestRfqVendorProfiles } from './rfqVendors';
 
@@ -78,14 +79,16 @@ export async function currentRfqGrant(
   tx: Tx,
   context: RfqQualificationContext,
   invitation: Invitation,
+  allowPastDeadline = false,
 ) {
   const [latest] = await latestRfqVendorProfiles(tx, invitation.orgId, [invitation.vendorId]);
   if (!latest || latest.recipientEmail !== invitation.recipientEmail) return null;
-  if (rfqVendorEligibilityReasons(latest, context, invitation.region).length) return null;
+  const reasons = rfqVendorEligibilityReasons(latest, context, invitation.region);
+  if (reasons.some((reason) => !allowPastDeadline || reason !== 'deadline_passed')) return null;
   return latest;
 }
 
-export async function readRfqDeliveryScope(tx: Tx, delivery: Delivery) {
+export async function readRfqDeliveryScope(tx: Tx, delivery: Delivery, allowPastDeadline = false) {
   const scope = delivery;
   const [row] = await tx
     .select({
@@ -114,12 +117,13 @@ export async function readRfqDeliveryScope(tx: Tx, delivery: Delivery) {
     .where(scopeWhere(drafts, scope));
   if (!row) return null;
   const { draft, dueOn, open, invitation } = row;
+  const deadline = await effectiveRfqDeadline(tx, scope, { dueAt: draft.dueAt, dueOn });
   const target = {
-    dueAt: draft.dueAt,
-    dueOn,
+    ...deadline,
     tradeId: draft.tradeId,
     open: open === 'collecting',
     now: Date.now(),
   };
-  return (await currentRfqGrant(tx, target, invitation)) ? row : null;
+  if (!(await currentRfqGrant(tx, target, invitation, allowPastDeadline))) return null;
+  return { ...row, ...deadline, respondingOpen: deadline.dueAt.getTime() > target.now };
 }

@@ -25,6 +25,12 @@ export const ReplyToRfqClarification = z.strictObject({
   clientRequestId: z.uuid(),
   expectedRevision: z.number().int().positive(),
 });
+export const AskPrivateRfqQuestion = z.strictObject({
+  ...RfqVendorAccess.shape,
+  clientRequestId: z.uuid(),
+  question: message,
+  responseId: z.uuid().nullable().default(null),
+});
 export const RfqVendorClarificationReply = ReplyToRfqClarification.extend(RfqVendorAccess.shape);
 export const RfqClarificationMessage = z.object({
   id: z.uuid(),
@@ -36,6 +42,7 @@ export const RfqClarificationMessage = z.object({
 export const RfqClarificationThread = z.object({
   id: z.uuid(),
   visibility: z.enum(['private', 'all']),
+  askedBy: z.enum(['buyer', 'vendor']),
   question: message,
   revision: z.number().int().positive(),
   createdAt: z.iso.datetime(),

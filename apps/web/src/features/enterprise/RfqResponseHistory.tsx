@@ -5,13 +5,16 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { errorHint } from '../../lib/api';
 import { useApi } from '../../lib/session';
+import { EnterpriseBidComparison } from './EnterpriseBidComparison';
 import { estimatePrice } from './estimateDisplay';
 
 export function RfqResponseHistory({
   path,
+  packageId,
   queryKey,
 }: {
   path: string;
+  packageId: string;
   queryKey: readonly unknown[];
 }) {
   const { api } = useApi();
@@ -34,6 +37,18 @@ export function RfqResponseHistory({
         </div>
       )}
       {responses.data?.items.length === 0 && <p>No vendor response has been received.</p>}
+      {open && responses.data && (
+        <EnterpriseBidComparison
+          path={path + '/compare'}
+          packageId={packageId}
+          quotes={responses.data.items.map(({ id, vendorName, receivedAt, revision }) => ({
+            id,
+            vendorName,
+            createdAt: receivedAt,
+            revision,
+          }))}
+        />
+      )}
       {responses.data?.items.map((row) => (
         <details key={row.id} className="enterprise-stack">
           <summary>

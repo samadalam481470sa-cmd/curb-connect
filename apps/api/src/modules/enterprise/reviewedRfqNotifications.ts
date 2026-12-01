@@ -6,6 +6,7 @@ import {
   enterpriseReviewedRfqs as drafts,
   enterpriseReviewedRfqIssues as issues,
 } from '../../db/schema/enterpriseReviewedRfq';
+import { enterpriseRfqDeadlineExtensions as extensions } from '../../db/schema/enterpriseRfqDeadlines';
 import { memberships, permissionOverrides } from '../../db/schema/team';
 import { notify } from '../../services/notifications';
 
@@ -13,6 +14,7 @@ export const ReviewedRfqEvent = z.object({
   projectId: z.uuid(),
   packageId: z.uuid(),
   issueId: z.uuid().optional(),
+  extensionId: z.uuid().optional(),
 });
 export async function notifyReviewedRfq(
   tx: Tx,
@@ -20,7 +22,7 @@ export async function notifyReviewedRfq(
   eventId: string,
   input: z.infer<typeof ReviewedRfqEvent>,
 ) {
-  const { projectId, packageId, issueId } = input;
+  const { projectId, packageId, issueId, extensionId } = input;
   const denied = tx
     .select({ id: permissionOverrides.id })
     .from(permissionOverrides)
@@ -33,6 +35,22 @@ export async function notifyReviewedRfq(
         or(isNull(permissionOverrides.expiresAt), gt(permissionOverrides.expiresAt, new Date())),
       ),
     );
+  if (extensionId) {
+    if (!issueId) return;
+    const [extension] = await tx
+      .select({ id: extensions.id })
+      .from(extensions)
+      .where(
+        and(
+          eq(extensions.orgId, orgId),
+          eq(extensions.projectId, projectId),
+          eq(extensions.packageId, packageId),
+          eq(extensions.issueId, issueId),
+          eq(extensions.id, extensionId),
+        ),
+      );
+    if (!extension) return;
+  }
   const [recipient] = await tx
     .select({ id: memberships.id })
     .from(drafts)
@@ -71,9 +89,17 @@ export async function notifyReviewedRfq(
     recipientMembershipId: recipient.id,
     category: 'system',
     channels: ['in_app'],
-    title: issueId ? 'Reviewed RFQ issue saved' : 'Reviewed RFQ draft saved',
+    title: extensionId
+      ? 'Reviewed RFQ deadline extended'
+      : issueId
+        ? 'Reviewed RFQ issue saved'
+        : 'Reviewed RFQ draft saved',
     link: '/enterprise/bids',
-    dedupeKey: issueId ? 'bid.rfq_issue_frozen:' + issueId : 'bid.rfq_prepared:' + packageId,
+    dedupeKey: extensionId
+      ? 'bid.rfq_deadline_extended:' + extensionId
+      : issueId
+        ? 'bid.rfq_issue_frozen:' + issueId
+        : 'bid.rfq_prepared:' + packageId,
     correlationId: eventId,
   });
 }

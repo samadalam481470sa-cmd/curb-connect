@@ -168,6 +168,7 @@ const vendorRfqResponses: FastifyPluginAsyncZod = async (app) => {
           request.params.deliveryId,
           request.body.token,
           secret,
+          true,
         );
         const found = await tx
           .select()
@@ -231,8 +232,20 @@ const vendorRfqResponses: FastifyPluginAsyncZod = async (app) => {
         return rfqResponseDto(prior, await fileList(tx, scope, [prior.id]));
       }
       const first = await platformTx(request, operation, async (tx) => {
-        const { delivery } = await openVendorRfqPacket(tx, deliveryId, token, secret);
-        return { delivery, prior: await existing(tx, delivery) };
+        const { delivery, respondingOpen } = await openVendorRfqPacket(
+          tx,
+          deliveryId,
+          token,
+          secret,
+          true,
+        );
+        const prior = await existing(tx, delivery);
+        if (!prior && !respondingOpen)
+          throw problem(
+            'conflict',
+            'The RFQ deadline passed. Ask the buyer to record an extension before submitting.',
+          );
+        return { delivery, prior };
       });
       if (first.prior) {
         setEtag(reply, first.prior.revision);
@@ -244,10 +257,21 @@ const vendorRfqResponses: FastifyPluginAsyncZod = async (app) => {
         const { orgId, projectId, packageId, invitationId } = first.delivery;
         await getPackage(tx, orgId, projectId, packageId, true);
         await lockRfqVendors(tx, orgId);
-        const { delivery } = await openVendorRfqPacket(tx, deliveryId, token, secret);
+        const { delivery, respondingOpen } = await openVendorRfqPacket(
+          tx,
+          deliveryId,
+          token,
+          secret,
+          true,
+        );
         const scope = { orgId, projectId, packageId, invitationId };
         const prior = await existing(tx, scope);
         if (prior) return { created: false, value: prior };
+        if (!respondingOpen)
+          throw problem(
+            'conflict',
+            'The RFQ deadline passed. Ask the buyer to record an extension before submitting.',
+          );
         const [current] = await tx
           .select({ revision: responses.revision })
           .from(responses)
@@ -330,6 +354,7 @@ const vendorRfqResponses: FastifyPluginAsyncZod = async (app) => {
           request.params.deliveryId,
           request.body.token,
           secret,
+          true,
         );
         const [row] = await tx
           .select()

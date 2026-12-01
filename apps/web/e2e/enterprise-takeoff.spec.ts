@@ -1172,3 +1172,102 @@ for (const cad of cadSamples) {
     },
   );
 }
+
+test('prepares private high-resolution tiles for the selected earlier revision', async ({
+  page,
+  baseURL,
+}) => {
+  test.skip(
+    process.env.E2E_ENTERPRISE_DEV !== '1' || process.env.E2E_TAKEOFF_TILES_SCANNER !== '1',
+    'Requires the seeded workspace, isolated PDF scanner, and tile worker.',
+  );
+  test.setTimeout(120_000);
+  const origin = new URL(baseURL ?? 'http://localhost:3000').origin;
+  const pdf = (width: number, height: number) =>
+    Buffer.from(
+      pdfFromPages([{ width, height, content: '0 0 0 rg 0 200 1000 100 re f' }]),
+    ).toString('base64');
+  async function api(
+    method: string,
+    path: string,
+    status: number,
+    data?: object,
+    revision?: number,
+  ) {
+    const response = await page.request.fetch('/v1/enterprise' + path, {
+      method,
+      data,
+      headers: { origin, ...(revision === undefined ? {} : { 'if-match': String(revision) }) },
+    });
+    expect(response.status(), await response.text()).toBe(status);
+    return response.json();
+  }
+  await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise%2Ftakeoff');
+  if (process.env.FIELDPRO_E2E_EVIDENCE_ACTORS === '1')
+    await chooseDevIdentity(page, 'demo-roof-owner');
+  await page.waitForURL('**/enterprise/takeoff');
+  if (!(await api('GET', '/status', 200)).enabled)
+    await api('PUT', '/status', 200, { enabled: true });
+  const project = await api('POST', '/projects', 201, {
+    name: 'Tile proof ' + randomUUID().slice(0, 8),
+  });
+  const root = '/projects/' + project.id;
+  const first = await api('POST', root + '/documents', 201, {
+    title: 'Retail wing drawings',
+    category: 'plans',
+    filename: 'retail-wing-a.pdf',
+    contentBase64: pdf(1200, 600),
+    clientRequestId: randomUUID(),
+  });
+  expect(first.scanStatus).toBe('clean');
+  await api('POST', root + '/takeoff/plan-sets', 201, {
+    title: 'Retail wing release A',
+    revisionLabel: 'Release A',
+    versionIds: [first.id],
+    clientRequestId: randomUUID(),
+  });
+  await api(
+    'POST',
+    root + '/documents/' + first.documentSetId + '/versions',
+    201,
+    {
+      filename: 'retail-wing-b.pdf',
+      revisionNote: 'New vault revision with different dimensions.',
+      contentBase64: pdf(900, 900),
+      clientRequestId: randomUUID(),
+    },
+    1,
+  );
+
+  await page.reload();
+  await page.getByRole('combobox', { name: /^Commercial project/ }).selectOption(project.id);
+  await page.getByRole('button', { name: /^Retail wing release A/ }).click();
+  await page.getByRole('button', { name: 'Open sheet 1' }).click();
+  const viewer = page.getByRole('region', { name: 'Plan sheet viewer' });
+  await expect(
+    viewer.getByText('Release A · Retail wing drawings · Vault version 1'),
+  ).toBeVisible();
+  await viewer.getByText('High-resolution tiles', { exact: true }).click();
+  await viewer.getByRole('button', { name: 'Prepare high-resolution tiles' }).click();
+  await expect(
+    viewer.getByText('High-resolution tiles ready for this sheet revision.'),
+  ).toBeVisible({
+    timeout: 45_000,
+  });
+  const tile = viewer.locator('[data-takeoff-tile-level] img').first();
+  await expect.poll(() => tile.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(512);
+  const source = await tile.getAttribute('src');
+  expect(source).toContain('sourceVersionId=' + first.id);
+  const response = await page.request.get(source!);
+  expect(response.ok()).toBe(true);
+  expect(response.headers()['content-type']).toBe('image/png');
+  expect(response.headers()['cache-control']).toBe('private, no-store');
+  await viewer.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(viewer.getByLabel('View zoom')).toHaveText('125% of fit');
+  await viewer.getByRole('button', { name: 'Rotate clockwise' }).click();
+  await expect.poll(() => tile.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(512);
+  await expect(viewer.locator('[data-takeoff-tile-level]')).toHaveCSS(
+    'transform',
+    /^matrix\(0, 1, -1, 0,/,
+  );
+});

@@ -18,6 +18,7 @@ import { problem } from '../../http/problem';
 import { enqueue } from '../../jobs/outbox';
 import { audit, checkEnabled, checkProject } from './access';
 import { getPackage } from './bidding';
+import { effectiveRfqDeadline } from './rfqDeadlineData';
 import {
   addClarificationReply,
   clarificationDto,
@@ -48,7 +49,8 @@ async function requireOpen(tx: Tx, scope: DeliveryScope) {
     .from(drafts)
     .where(scopeWhere(drafts, scope));
   if (!draft) throw problem('not_found');
-  if (pack.status !== 'collecting' || draft.dueAt.getTime() <= Date.now())
+  const deadline = await effectiveRfqDeadline(tx, scope, { dueAt: draft.dueAt, dueOn: pack.dueOn });
+  if (pack.status !== 'collecting' || deadline.dueAt.getTime() <= Date.now())
     throw problem('conflict', 'The RFQ is closed for clarification.');
 }
 

@@ -100,7 +100,7 @@ export async function deliverReviewedRfq(deps: WorkerDeps, orgId: string, event:
       recipient: packet.invitation.recipientEmail,
       title: packet.draft.title,
       organization: packet.organization,
-      dueAt: packet.draft.dueAt,
+      dueAt: packet.dueAt,
       token,
     };
   });

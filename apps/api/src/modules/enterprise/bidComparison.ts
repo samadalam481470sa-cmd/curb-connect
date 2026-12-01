@@ -1,6 +1,7 @@
 import type {
   BidComparisonDetails,
   BidComparisonUnit,
+  BidFxRateSource,
   EnterpriseBidComparison,
 } from '@fieldline/contracts';
 import { dec, PricingDecimal } from '@fieldline/pricing';
@@ -12,6 +13,7 @@ type Response = Comparison['responses'][number];
 type Risk = Response['risks'][number];
 type Line = Response['lines'][number];
 type Unit = z.infer<typeof BidComparisonUnit>;
+type ExchangeRate = z.infer<typeof BidFxRateSource>;
 type Group = { normalizedUnit: Line['normalizedUnit']; factor: string; divide?: boolean };
 const groups: Record<Unit, Group> = {
   ea: { normalizedUnit: 'ea', factor: '1' },
@@ -61,11 +63,24 @@ function normalize(line: Details['baseLines'][number]): Line {
   };
 }
 
+function convertMinor(amount: number, rate: ExchangeRate) {
+  const places = (currency: string) =>
+    new Intl.NumberFormat('en-US', { style: 'currency', currency }).resolvedOptions()
+      .maximumFractionDigits ?? 2;
+  const precision = places(rate.targetCurrency) - places(rate.sourceCurrency);
+  const converted = dec(amount)
+    .times(rate.rate)
+    .times(dec(10).pow(precision))
+    .toDecimalPlaces(0, PricingDecimal.ROUND_HALF_UP);
+  return converted.greaterThan(Number.MAX_SAFE_INTEGER) ? null : converted.toNumber();
+}
+
 export function compareBidResponses(
   sources: Source[],
   normalizeCurrency: string,
   asOf: string,
   nonresponsive: ReadonlySet<string>,
+  exchangeRates: ReadonlyMap<string, ExchangeRate> = new Map(),
 ): Response[] {
   const normalized = sources.map((source) => ({
     source,
@@ -91,8 +106,15 @@ export function compareBidResponses(
     if (source.validThrough < asOf) risks.push({ code: 'expired' });
     if (nonresponsive.has(source.id)) risks.push({ code: 'nonresponsive' });
     if (!details) risks.push({ code: 'breakdown_missing' });
-    if (details && details.sourceCurrency !== normalizeCurrency)
-      risks.push({ code: 'currency_unavailable' });
+    const needsConversion = details && details.sourceCurrency !== normalizeCurrency;
+    const conversion = needsConversion ? (exchangeRates.get(details.sourceCurrency) ?? null) : null;
+    if (needsConversion && !conversion) risks.push({ code: 'currency_unavailable' });
+    const convertedBase = conversion ? convertMinor(sourceBase, conversion) : sourceBase;
+    const nativeTotal = details?.taxMinor != null ? sourceBase + details.taxMinor : null;
+    const convertedTotal =
+      nativeTotal !== null && conversion ? convertMinor(nativeTotal, conversion) : nativeTotal;
+    if (conversion && (convertedBase === null || (nativeTotal !== null && convertedTotal === null)))
+      risks.push({ code: 'currency_out_of_range' });
     if (details?.taxMinor === null) risks.push({ code: 'tax_missing' });
     if (details) {
       const selected = new Map(lines.map((line) => [line.scopeCode, line]));
@@ -127,10 +149,10 @@ export function compareBidResponses(
       receivedAt: source.createdAt.toISOString(),
       sourceCurrency: details?.sourceCurrency ?? null,
       sourceAmountMinor: sourceBase,
-      comparableBaseMinor: baseAvailable ? sourceBase : null,
+      comparableBaseMinor: baseAvailable ? convertedBase : null,
+      ...(conversion && { conversion }),
       taxMinor: details?.taxMinor ?? null,
-      quoteTotalWithTaxMinor:
-        baseAvailable && details.taxMinor !== null ? sourceBase + details.taxMinor : null,
+      quoteTotalWithTaxMinor: baseAvailable ? convertedTotal : null,
       leadDays: source.leadDays,
       validThrough: source.validThrough,
       qualifications: source.qualifications,

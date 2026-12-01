@@ -92,7 +92,8 @@ export function VendorReviewedRfq({ deliveryId }: { deliveryId: string }) {
             <>
               <h2>{packet.title}</h2>
               <p>
-                {packet.trade} · Responses due {new Date(packet.dueAt).toLocaleString()}
+                {packet.trade} · Responses due{' '}
+                <time dateTime={packet.dueAt}>{new Date(packet.dueAt).toLocaleString()}</time>
               </p>
               <h3>Work scope</h3>
               <p style={{ whiteSpace: 'pre-wrap' }}>{packet.scope}</p>
@@ -105,7 +106,7 @@ export function VendorReviewedRfq({ deliveryId }: { deliveryId: string }) {
                     </p>
                     <button
                       type="button"
-                      disabled={Boolean(pendingDocument)}
+                      disabled={!packet.respondingOpen || Boolean(pendingDocument)}
                       onClick={() => void download(plan)}
                     >
                       {pendingDocument === plan.versionId
@@ -116,8 +117,12 @@ export function VendorReviewedRfq({ deliveryId }: { deliveryId: string }) {
                 ))}
               </ul>
               {downloadError && <p role="alert">{downloadError}</p>}
-              <VendorRfqResponses path={path + '/responses'} token={token} />
-              <VendorRfqClarifications path={path} token={token} />
+              <VendorRfqResponses
+                path={path + '/responses'}
+                token={token}
+                respondingOpen={packet.respondingOpen}
+              />
+              {packet.respondingOpen && <VendorRfqClarifications path={path} token={token} />}
             </>
           )
         )}

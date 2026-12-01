@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Logger, runOnce } from 'graphile-worker';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { pdfFromPages } from '../../../test/fixtures/plan-pdf';
 import {
   call,
@@ -30,6 +30,8 @@ afterEach(async () => {
   await context.owner.client.begin(async (sql) => {
     await sql`set local session_replication_role = replica`;
     for (const table of [
+      'bid_rfq_deadline_extensions',
+      'bid_fx_rates',
       'bid_rfq_clarification_replies',
       'bid_rfq_clarifications',
       'bid_rfq_response_attachments',
@@ -520,7 +522,7 @@ describe('Qualified Enterprise RFQ invitations', () => {
 });
 
 describe('Vendor-specific Enterprise RFQ delivery', () => {
-  it('preserves revised vendor receipts and keeps private and shared clarifications scoped', async () => {
+  it('compares approved currency rates and preserves private vendor questions, receipts, and extensions', async () => {
     const company = await createCompany(context, { roles: ['reviewer'] });
     const outsider = await createCompany(context);
     const owner = company.owner;
@@ -1014,6 +1016,58 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
     expect((await guest(second.path + '/clarifications', second.token)).json().items).toHaveLength(
       1,
     );
+    const vendorQuestion = {
+      token: first.token,
+      question: 'Will the buyer provide a staging diagram at the site?',
+      responseId: revision.id,
+      clientRequestId: randomUUID(),
+    };
+    const questions = first.path + '/clarifications/questions';
+    expect(
+      (await guestQuote(questions, { ...vendorQuestion, token: second.token })).statusCode,
+    ).toBe(404);
+    expect(
+      (
+        await guestQuote(second.path + '/clarifications/questions', {
+          ...vendorQuestion,
+          token: second.token,
+        })
+      ).statusCode,
+    ).toBe(404);
+    const asks = await Promise.all([
+      guestQuote(questions, vendorQuestion),
+      guestQuote(questions, vendorQuestion),
+    ]);
+    expect(
+      asks.map(({ statusCode }) => statusCode).sort(),
+      asks.map(({ body }) => body).join('\n'),
+    ).toEqual([200, 201]);
+    const asked = asks[0]!.json();
+    expect(asks[1]!.json()).toEqual(asked);
+    expect(asked).toMatchObject({
+      question: vendorQuestion.question,
+      askedBy: 'vendor',
+      visibility: 'private',
+      revision: 1,
+    });
+    expect(
+      (await guestQuote(questions, { ...vendorQuestion, question: 'A changed replay question.' }))
+        .statusCode,
+    ).toBe(409);
+    const askingVendor = await guest(first.path + '/clarifications', first.token);
+    expect(askingVendor.json().items).toContainEqual(asked);
+    expect((await guest(second.path + '/clarifications', second.token)).body).not.toContain(
+      vendorQuestion.question,
+    );
+    const internal = await ok('GET', clarifications, 200);
+    expect(internal.items).toContainEqual(
+      expect.objectContaining({
+        id: asked.id,
+        responseId: revision.id,
+        askedBy: 'vendor',
+        vendorName: 'Private vendor 0',
+      }),
+    );
     await runOnce({
       connectionString: workerConnectionString(platformTestUrl()),
       noHandleSignals: true,
@@ -1025,10 +1079,294 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
       select payload from public.domain_events where org_id = ${company.orgId}
         and event_type = 'bid.rfq_clarification_changed' and status = 'dispatched'
     `;
-    expect(clarificationEvents).toHaveLength(4);
+    expect(clarificationEvents).toHaveLength(5);
+    expect(JSON.stringify(clarificationEvents)).not.toContain(vendorQuestion.question);
+    const questionNotice = await context.owner.client`
+      select title from public.notifications where org_id = ${company.orgId}
+        and dedupe_key = ${'bid.rfq_clarification_changed:' + asked.id + ':1:in_app'}
+    `;
+    expect(questionNotice).toEqual([{ title: 'Vendor requested RFQ clarification' }]);
     expect(JSON.stringify(clarificationEvents)).not.toMatch(
       /gate|marked|token|example.test|Private vendor/i,
     );
+    const competitor = await guestQuote(second.path + '/responses', {
+      ...quote,
+      token: second.token,
+      clientRequestId: randomUUID(),
+      lines: [{ ...quote.lines[0], quantity: '288', unit: 'sq_in', unitPriceMinor: 100 }],
+      taxMinor: 0,
+      leadTimeDays: 12,
+      inclusions: ['Includes standard site protection.'],
+      exclusions: ['Exclude north walkway.'],
+      attachments: [],
+    });
+    expect(competitor.statusCode, competitor.body).toBe(201);
+    const competitorQuote = competitor.json();
+    const comparisons = target + '/responses/compare';
+    const comparison = {
+      bidPackageId: draft.packageId,
+      responseRevisionIds: [revision.id, competitorQuote.id],
+      normalizeCurrency: 'USD',
+    };
+    expect((await api('POST', comparisons, comparison, undefined, reviewer)).statusCode).toBe(403);
+    expect((await api('POST', comparisons, comparison, undefined, outsider.owner)).statusCode).toBe(
+      404,
+    );
+    expect(
+      (await api('POST', comparisons, { ...comparison, responseRevisionIds: [randomUUID()] }))
+        .statusCode,
+    ).toBe(404);
+    expect(
+      (await api('POST', comparisons, { ...comparison, bidPackageId: randomUUID() })).statusCode,
+    ).toBe(404);
+    const beforeComparison = await ok('GET', target + '/responses', 200);
+    const sideBySide = await api('POST', comparisons, comparison);
+    expect(sideBySide.statusCode, sideBySide.body).toBe(200);
+    expect(sideBySide.headers['cache-control']).toBe('private, no-store');
+    expect(sideBySide.json()).toMatchObject({
+      bidPackageId: draft.packageId,
+      packageRevision: frozen.packageRevision,
+      scope: draft.scope,
+      responses: [
+        {
+          responseRevisionId: revision.id,
+          comparableBaseMinor: 25002,
+          taxMinor: 1000,
+          quoteTotalWithTaxMinor: 26002,
+          risks: [],
+          lines: [{ normalizedQuantity: '2', normalizedUnit: 'sq_ft' }],
+        },
+        {
+          responseRevisionId: competitorQuote.id,
+          comparableBaseMinor: 28800,
+          taxMinor: 0,
+          leadDays: 12,
+          exclusions: ['Exclude north walkway.'],
+          risks: [],
+          lines: [{ normalizedQuantity: '2', normalizedUnit: 'sq_ft' }],
+        },
+      ],
+    });
+    const changedScope = await ok('POST', comparisons, 200, {
+      ...comparison,
+      responseRevisionIds: [original.id, competitorQuote.id],
+    });
+    expect(changedScope.responses[0]).toMatchObject({
+      comparableBaseMinor: null,
+      risks: [{ code: 'quantity_differs', scopeCode: 'SLAB' }],
+    });
+    const noRate = await ok('POST', comparisons, 200, { ...comparison, normalizeCurrency: 'EUR' });
+    expect(noRate.responses[0]).toMatchObject({
+      sourceAmountMinor: 25002,
+      comparableBaseMinor: null,
+      risks: [{ code: 'currency_unavailable' }],
+    });
+    const ratePath = '/v1/enterprise/bidding/exchange-rates';
+    const rateInput = {
+      sourceCurrency: 'USD',
+      targetCurrency: 'JPY',
+      effectiveOn: '2020-01-01',
+      rate: '150',
+      sourceReference: 'Approved finance reference FX-70',
+      approvalReason: 'Reviewed historical pricing basis.',
+      expectedRevision: 0,
+      clientRequestId: randomUUID(),
+    };
+    const preRate = await ok('POST', comparisons, 200, { ...comparison, normalizeCurrency: 'JPY' });
+    expect(preRate.responses[0]).toMatchObject({
+      comparableBaseMinor: null,
+      risks: [{ code: 'currency_unavailable' }],
+    });
+    expect((await api('POST', ratePath, rateInput, undefined, reviewer)).statusCode).toBe(403);
+    expect((await api('POST', ratePath, { ...rateInput, targetCurrency: 'USD' })).statusCode).toBe(
+      400,
+    );
+    const published = await Promise.all([
+      api('POST', ratePath, rateInput),
+      api('POST', ratePath, rateInput),
+    ]);
+    expect(
+      published.map(({ statusCode }) => statusCode).sort(),
+      published.map(({ body }) => body).join('\n'),
+    ).toEqual([200, 201]);
+    expect(published[0]!.json()).toEqual(published[1]!.json());
+    expect(
+      (await api('POST', ratePath, { ...rateInput, clientRequestId: randomUUID() })).statusCode,
+    ).toBe(412);
+    const updatedRate = await ok('POST', ratePath, 201, {
+      ...rateInput,
+      rate: '152.5',
+      sourceReference: 'Approved finance reference FX-71',
+      expectedRevision: 1,
+      clientRequestId: randomUUID(),
+    });
+    await ok('POST', ratePath, 201, {
+      ...rateInput,
+      effectiveOn: '2099-01-01',
+      rate: '990',
+      clientRequestId: randomUUID(),
+    });
+    expect(await ok('GET', ratePath, 200, undefined, undefined, outsider.owner)).toEqual({
+      items: [],
+    });
+    const history = await ok(
+      'GET',
+      ratePath + '?sourceCurrency=USD&targetCurrency=JPY&effectiveOn=2020-01-01',
+      200,
+    );
+    expect(history.items.map(({ revision }: { revision: number }) => revision)).toEqual([2, 1]);
+    const normalized = await ok('POST', comparisons, 200, {
+      ...comparison,
+      normalizeCurrency: 'JPY',
+    });
+    expect(normalized.responses).toMatchObject([
+      {
+        sourceCurrency: 'USD',
+        sourceAmountMinor: 25002,
+        comparableBaseMinor: 38128,
+        taxMinor: 1000,
+        quoteTotalWithTaxMinor: 39653,
+        conversion: { id: updatedRate.id, rate: '152.5', revision: 2, effectiveOn: '2020-01-01' },
+        risks: [],
+      },
+      {
+        sourceAmountMinor: 28800,
+        comparableBaseMinor: 43920,
+        quoteTotalWithTaxMinor: 43920,
+        risks: [],
+      },
+    ]);
+    expect(JSON.stringify(normalized)).not.toContain(updatedRate.approvalReason);
+    await runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      noHandleSignals: true,
+      concurrency: 1,
+      taskList: { 'bid.fx_rate_recorded': tasks['bid.fx_rate_recorded']! },
+      logger: new Logger(() => () => {}),
+    });
+    const rateEvents = await context.owner.client`
+      select payload from public.domain_events where org_id = ${company.orgId}
+        and event_type = 'bid.fx_rate_recorded' and status = 'dispatched'
+    `;
+    expect(rateEvents).toHaveLength(3);
+    expect(JSON.stringify(rateEvents)).not.toMatch(/152.5|FX-71/);
+    expect(await ok('GET', target + '/responses', 200)).toEqual(beforeComparison);
+    expect((await guest(first.path + '/responses/history', first.token)).json().items).toEqual([
+      revision,
+      original,
+    ]);
+
+    const deadlines = target + '/deadline';
+    const initialDeadline = await ok('GET', deadlines, 200);
+    expect(initialDeadline).toEqual({
+      originalDueAt: draft.dueAt,
+      dueAt: draft.dueAt,
+      revision: 0,
+      collecting: true,
+      extensions: [],
+    });
+    const lateQuote = {
+      ...quote,
+      expectedRevision: 2,
+      attachments: [],
+      clientRequestId: randomUUID(),
+    };
+    vi.setSystemTime(new Date('2099-08-01T15:05:00.000Z'));
+    try {
+      const expired = await guest(first.path, first.token);
+      expect(expired.statusCode, expired.body).toBe(200);
+      expect(expired.json()).toMatchObject({ dueAt: draft.dueAt, respondingOpen: false });
+      const late = await guestQuote(quotePath, lateQuote);
+      expect(late.statusCode, late.body).toBe(409);
+      expect(late.json().detail).toMatch(/record an extension/);
+      expect((await guestQuote(quotePath, quote)).json()).toEqual(original);
+      expect((await guest(quotePath + '/history', first.token)).json().items).toEqual([
+        revision,
+        original,
+      ]);
+      expect(
+        (await guest(quotePath + '/attachments/' + attachmentId, first.token)).rawPayload,
+      ).toEqual(planBytes);
+      expect((await guest(first.path + '/documents/' + plan.id, first.token)).statusCode).toBe(404);
+    } finally {
+      vi.useRealTimers();
+    }
+    const extensionInput = {
+      dueAt: '2099-08-01T16:30:00.000Z',
+      reason: 'Buyer approved extra time for the complete submission.',
+      expectedRevision: 0,
+      clientRequestId: randomUUID(),
+    };
+    expect((await api('POST', deadlines, extensionInput, undefined, reviewer)).statusCode).toBe(
+      403,
+    );
+    expect(
+      (await api('POST', deadlines, extensionInput, undefined, outsider.owner)).statusCode,
+    ).toBe(404);
+    expect(
+      (await api('POST', deadlines, { ...extensionInput, dueAt: draft.dueAt })).statusCode,
+    ).toBe(400);
+    const extending = await Promise.all([
+      api('POST', deadlines, extensionInput),
+      api('POST', deadlines, extensionInput),
+    ]);
+    expect(
+      extending.map(({ statusCode }) => statusCode).sort(),
+      extending.map(({ body }) => body).join('\n'),
+    ).toEqual([200, 201]);
+    const extension = extending[0]!.json();
+    expect(extending[1]!.json()).toEqual(extension);
+    expect(extension).toMatchObject({
+      previousDueAt: draft.dueAt,
+      dueAt: extensionInput.dueAt,
+      revision: 1,
+      reason: extensionInput.reason,
+    });
+    expect(
+      (await api('POST', deadlines, { ...extensionInput, clientRequestId: randomUUID() }))
+        .statusCode,
+    ).toBe(412);
+    expect(await ok('GET', deadlines, 200)).toEqual({
+      ...initialDeadline,
+      dueAt: extension.dueAt,
+      revision: 1,
+      extensions: [extension],
+    });
+    vi.setSystemTime(new Date('2099-08-01T15:05:00.000Z'));
+    try {
+      const reopened = await guest(first.path, first.token);
+      expect(reopened.statusCode, reopened.body).toBe(200);
+      expect(reopened.json()).toMatchObject({ dueAt: extension.dueAt, respondingOpen: true });
+      expect(reopened.body).not.toContain(extension.reason);
+      const accepted = await guestQuote(quotePath, lateQuote);
+      expect(accepted.statusCode, accepted.body).toBe(201);
+      const history = await guest(quotePath + '/history', first.token);
+      expect(history.json().items).toEqual([
+        expect.objectContaining({ revision: 3 }),
+        revision,
+        original,
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+    await runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      noHandleSignals: true,
+      concurrency: 1,
+      taskList: { 'bid.rfq_deadline_extended': tasks['bid.rfq_deadline_extended']! },
+      logger: new Logger(() => () => {}),
+    });
+    const deadlineEvents = await context.owner.client`
+      select payload from public.domain_events where org_id = ${company.orgId}
+        and event_type = 'bid.rfq_deadline_extended' and status = 'dispatched'
+    `;
+    expect(deadlineEvents).toHaveLength(1);
+    expect(JSON.stringify(deadlineEvents)).not.toContain(extension.reason);
+    expect((await ok('GET', path, 200)).items[0]).toMatchObject({
+      dueAt: draft.dueAt,
+      issue: frozen.issue,
+    });
+
     const recorded = await context.owner.client`
       select payload from public.domain_events where org_id = ${company.orgId} and event_type = 'bid.rfq_delivery_queued'
     `;
@@ -1072,6 +1410,10 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
         })
       ).statusCode,
     ).toBe(404);
-    expect((await ok('GET', target + '/responses', 200)).items).toHaveLength(2);
+    expect(
+      (await ok('GET', target + '/responses', 200)).items
+        .filter((item: { invitationId: string }) => item.invitationId === firstInvitation.id)
+        .map((item: { revision: number }) => item.revision),
+    ).toEqual([3, 2, 1]);
   });
 });

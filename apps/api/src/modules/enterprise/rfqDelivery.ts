@@ -19,6 +19,7 @@ import { assertRevision, parseIfMatch } from '../../http/revision';
 import { enqueue } from '../../jobs/outbox';
 import { audit, checkEnabled, checkProject } from './access';
 import { getPackage } from './bidding';
+import { effectiveRfqDeadline } from './rfqDeadlineData';
 import {
   currentRfqGrant,
   deliveryDto,
@@ -113,7 +114,11 @@ const rfqDelivery: FastifyPluginAsyncZod = async (app) => {
           };
         }
         assertRevision(pack.revision, expected);
-        if (pack.status !== 'collecting' || draft.dueAt.getTime() <= Date.now())
+        const deadline = await effectiveRfqDeadline(tx, scope, {
+          dueAt: draft.dueAt,
+          dueOn: pack.dueOn,
+        });
+        if (pack.status !== 'collecting' || deadline.dueAt.getTime() <= Date.now())
           throw problem('conflict', 'This RFQ is closed for delivery.');
         const [issue] = await tx.select().from(issues).where(scopeWhere(issues, scope));
         if (!issue) throw problem('conflict', 'Review and freeze the RFQ issue before sending.');
@@ -126,8 +131,7 @@ const rfqDelivery: FastifyPluginAsyncZod = async (app) => {
 
         await lockRfqVendors(tx, orgId);
         const grantScope = {
-          dueAt: draft.dueAt,
-          dueOn: pack.dueOn,
+          ...deadline,
           tradeId: draft.tradeId,
           open: true,
           now: Date.now(),

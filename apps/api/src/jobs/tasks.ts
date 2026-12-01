@@ -95,6 +95,8 @@ import { RfqInvitationEvent, notifyRfqInvitationReceipt } from '../modules/enter
 import { RfqDeliveryEvent, deliverReviewedRfq } from '../modules/enterprise/rfqDeliveryWorker';
 import { RfqClarificationEvent, notifyRfqClarification } from '../modules/enterprise/rfqClarificationNotifications';
 import { RfqResponseEvent, notifyRfqResponse } from '../modules/enterprise/rfqResponseNotifications';
+import { TakeoffTileEvent, processTakeoffTiles } from '../modules/enterprise/takeoffTileWorker';
+import { BidFxRateEvent, notifyBidFxRate } from '../modules/enterprise/bidFxNotifications';
 import { JOB_TASKS, type JobTask } from './outbox';
 import { outreachTasks } from './outreach';
 import { permitSourcesTasks } from './permitSources';
@@ -1285,11 +1287,22 @@ const HANDLERS: Record<JobTask, Handler> = {
       notifyProjectProposalApproval(tx, payload.orgId, payload.eventId, event),
     );
   },
+  'takeoff.tiles_prepare': async (payload, deps, helpers) => {
+    const event = TakeoffTileEvent.parse(payload);
+    const storage = deps.jobsiteMedia?.storage ?? createStorage(deps.config);
+    await processTakeoffTiles((fn) => inOrg(deps, payload.orgId, fn), payload.orgId, event, {
+      storage, lastAttempt: helpers.job.attempts >= helpers.job.max_attempts,
+    });
+  },
   'takeoff.image_source_process': processTakeoffPlanSource,
   'takeoff.cad_source_process': processTakeoffPlanSource,
   'bid.rfq_clarification_changed': async (payload, deps) => {
     const event = RfqClarificationEvent.parse(payload);
     await inOrg(deps, payload.orgId, (tx) => notifyRfqClarification(tx, payload.orgId, payload.eventId, event));
+  },
+  'bid.fx_rate_recorded': async (payload, deps) => {
+    const { rateId } = BidFxRateEvent.parse(payload);
+    await inOrg(deps, payload.orgId, (tx) => notifyBidFxRate(tx, payload.orgId, payload.eventId, rateId));
   },
   'bid.vendor_response_received': async (payload, deps) => {
     const event = RfqResponseEvent.parse(payload);
@@ -1304,6 +1317,7 @@ const HANDLERS: Record<JobTask, Handler> = {
   },
   'bid.rfq_prepared': notifyRfq,
   'bid.rfq_issue_frozen': notifyRfq,
+  'bid.rfq_deadline_extended': notifyRfq,
   'estimating.price_calculated': async (payload, deps) => {
     const event = EstimatePricingSavedEvent.parse(payload);
     await inOrg(deps, payload.orgId, (tx) =>

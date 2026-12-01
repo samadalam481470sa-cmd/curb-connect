@@ -3,11 +3,10 @@
 import {
   CompareEnterpriseBidResponses,
   EnterpriseBidComparison as Comparison,
-  type EnterpriseBidQuote,
 } from '@fieldline/contracts';
 import { useMutation } from '@tanstack/react-query';
 import { formatMinorUnits } from '@fieldline/ui';
-import { useRef, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import type { z } from 'zod';
 import { useApi, useSession } from '../../lib/session';
 import { SalesLeadFailure } from './EnterpriseSalesLeads';
@@ -17,6 +16,7 @@ type Response = Snapshot['responses'][number];
 const riskLabels: Record<Response['risks'][number]['code'], string> = {
   breakdown_missing: 'Source breakdown unavailable',
   currency_unavailable: 'No approved conversion for this currency',
+  currency_out_of_range: 'Converted amount exceeds the comparison limit',
   quantity_missing: 'Quantity unquoted',
   unit_price_missing: 'Unit price unquoted',
   scope_missing: 'Scope not quoted',
@@ -42,14 +42,17 @@ export function EnterpriseBidComparison({
 }: {
   path: string;
   packageId: string;
-  quotes: EnterpriseBidQuote[];
+  quotes: { id: string; vendorName: string; createdAt: string; revision?: number }[];
 }) {
   const { api } = useApi();
   const session = useSession();
   const locale = session.me.user.locale;
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState('');
+  const [currency, setCurrency] = useState('USD');
+  const [selected, setSelected] = useState<string[]>([]);
   const opening = useRef<HTMLButtonElement>(null);
+  const comparisonId = useId();
   const query = useMutation({
     mutationFn: (body: z.infer<typeof CompareEnterpriseBidResponses>) =>
       api.post(path, body, { schema: Comparison }),
@@ -65,14 +68,14 @@ export function EnterpriseBidComparison({
         type="button"
         ref={opening}
         aria-expanded={open}
-        aria-controls="normalized-bid-responses"
+        aria-controls={comparisonId}
         onClick={() => (open ? close() : setOpen(true))}
       >
         Compare submitted bids
       </button>
       {open && (
         <section
-          id="normalized-bid-responses"
+          id={comparisonId}
           className="enterprise-panel"
           aria-label="Normalized bid comparison"
         >
@@ -82,13 +85,10 @@ export function EnterpriseBidComparison({
             onSubmit={(event) => {
               event.preventDefault();
               if (query.isPending) return;
-              const form = new FormData(event.currentTarget);
               const request = CompareEnterpriseBidResponses.safeParse({
                 bidPackageId: packageId,
-                responseRevisionIds: form.getAll('responseRevisionIds'),
-                normalizeCurrency: String(form.get('currency') ?? '')
-                  .trim()
-                  .toUpperCase(),
+                responseRevisionIds: selected,
+                normalizeCurrency: currency.trim().toUpperCase(),
               });
               if (!request.success) {
                 setMessage(request.error.issues[0]?.message ?? 'Review the comparison inputs.');
@@ -108,7 +108,8 @@ export function EnterpriseBidComparison({
                 name="currency"
                 required
                 maxLength={3}
-                defaultValue={query.variables?.normalizeCurrency ?? 'USD'}
+                value={currency}
+                onChange={(event) => setCurrency(event.currentTarget.value)}
                 pattern="[A-Za-z]{3}"
                 disabled={query.isPending}
               />
@@ -121,9 +122,16 @@ export function EnterpriseBidComparison({
                     type="checkbox"
                     name="responseRevisionIds"
                     value={quote.id}
-                    defaultChecked={query.variables?.responseRevisionIds.includes(quote.id)}
+                    checked={selected.includes(quote.id)}
+                    onChange={(event) => {
+                      const checked = event.currentTarget.checked;
+                      setSelected((current) =>
+                        checked ? [...current, quote.id] : current.filter((id) => id !== quote.id),
+                      );
+                    }}
                   />
-                  {quote.vendorName} · Received{' '}
+                  {quote.vendorName}
+                  {quote.revision ? ' · Revision ' + quote.revision : ''} · Received{' '}
                   {new Date(quote.createdAt).toLocaleDateString(locale)}
                 </label>
               ))}
@@ -152,7 +160,18 @@ function Matrix({ snapshot, locale }: { snapshot: Snapshot; locale: string }) {
     },
     {
       label: 'Comparable base',
-      render: (row) => value(row.comparableBaseMinor, snapshot.normalizeCurrency, locale),
+      render: (row) => (
+        <>
+          {value(row.comparableBaseMinor, snapshot.normalizeCurrency, locale)}
+          {row.conversion && (
+            <small className="enterprise-stack">
+              {row.conversion.sourceCurrency} → {row.conversion.targetCurrency} ·{' '}
+              {row.conversion.rate} · {row.conversion.effectiveOn} ·{' '}
+              {row.conversion.sourceReference}
+            </small>
+          )}
+        </>
+      ),
     },
     { label: 'Quoted tax', render: (row) => value(row.taxMinor, row.sourceCurrency, locale) },
     {

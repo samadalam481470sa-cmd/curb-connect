@@ -22,6 +22,7 @@ import { problem } from '../../http/problem';
 import { enqueue } from '../../jobs/outbox';
 import { audit, checkEnabled, checkProject } from './access';
 import { getPackage } from './bidding';
+import { effectiveRfqDeadline } from './rfqDeadlineData';
 import { latestRfqVendorProfiles, lockRfqVendors, rfqVendorDto } from './rfqVendors';
 
 const path = '/enterprise/projects/:projectId/reviewed-rfqs/:packageId/invitations';
@@ -71,7 +72,7 @@ async function packageDetails(tx: Tx, scope: Scope, lock = false) {
   const now = Date.now();
   return {
     ...draft,
-    dueOn: pack.dueOn,
+    ...(await effectiveRfqDeadline(tx, scope, { dueAt: draft.dueAt, dueOn: pack.dueOn })),
     open: pack.status === 'collecting',
     market: market?.region,
     now,

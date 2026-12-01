@@ -45,7 +45,15 @@ function readFile(file: File) {
   });
 }
 
-export function VendorRfqResponses({ path, token }: { path: string; token: string }) {
+export function VendorRfqResponses({
+  path,
+  token,
+  respondingOpen,
+}: {
+  path: string;
+  token: string;
+  respondingOpen: boolean;
+}) {
   const { api } = useApi();
   const [draft, setDraft] = useState<{ base: Quote | null; expected: number } | null>(null);
   const [downloadError, setDownloadError] = useState('');
@@ -104,7 +112,10 @@ export function VendorRfqResponses({ path, token }: { path: string; token: strin
           </button>
         </div>
       )}
-      {history.isSuccess && !draft && (
+      {!respondingOpen && (
+        <p>The response deadline passed. Contact the buyer to request an extension.</p>
+      )}
+      {history.isSuccess && respondingOpen && !draft && (
         <button
           type="button"
           onClick={() => setDraft({ base: latest, expected: latest?.revision ?? 0 })}
@@ -112,7 +123,7 @@ export function VendorRfqResponses({ path, token }: { path: string; token: strin
           {latest ? 'Revise latest quote' : 'Prepare quote'}
         </button>
       )}
-      {draft && (
+      {respondingOpen && draft && (
         <VendorQuoteForm
           path={path}
           token={token}

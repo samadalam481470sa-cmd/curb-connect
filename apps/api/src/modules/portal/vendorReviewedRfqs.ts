@@ -19,7 +19,13 @@ const operation = 'portal.vendor_reviewed_rfq';
 const tags = ['portal'];
 const cache = 'private, no-store';
 
-export async function openVendorRfqPacket(tx: Tx, deliveryId: string, token: string, secret: string) {
+export async function openVendorRfqPacket(
+  tx: Tx,
+  deliveryId: string,
+  token: string,
+  secret: string,
+  allowPastDeadline = false,
+) {
   const tokenHash = rfqAccessHash(token);
   const [delivery] = await tx
     .select()
@@ -27,7 +33,7 @@ export async function openVendorRfqPacket(tx: Tx, deliveryId: string, token: str
     .where(and(eq(deliveries.id, deliveryId), eq(deliveries.tokenHash, tokenHash)));
   if (!delivery || rfqAccessHash(rfqAccessToken(secret, delivery)) !== tokenHash)
     throw problem('not_found');
-  const grant = await readRfqDeliveryScope(tx, delivery);
+  const grant = await readRfqDeliveryScope(tx, delivery, allowPastDeadline);
   if (!grant) throw problem('not_found');
   return { delivery, ...grant };
 }
@@ -42,16 +48,18 @@ const vendorReviewedRfqs: FastifyPluginAsyncZod = async (app) => {
     },
     async (request, reply) => {
       const packet = await platformTx(request, operation, async (tx) => {
-        const { delivery, draft, issuedAt } = await openVendorRfqPacket(
+        const { delivery, draft, issuedAt, dueAt, respondingOpen } = await openVendorRfqPacket(
           tx,
           request.params.deliveryId,
           request.body.token,
           secret,
+          true,
         );
         return {
           reference: delivery.id,
           issuedAt: issuedAt.toISOString(),
-          dueAt: draft.dueAt.toISOString(),
+          dueAt: dueAt.toISOString(),
+          respondingOpen,
           title: draft.title,
           trade: draft.trade,
           scope: draft.scope,

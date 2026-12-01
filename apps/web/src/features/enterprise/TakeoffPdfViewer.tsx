@@ -1,6 +1,12 @@
 'use client';
 
 import { TakeoffMarkupExport } from './TakeoffMarkupExport';
+import {
+  TakeoffTileControls,
+  TakeoffTileDrawing,
+  useTakeoffTiles,
+  type TileDrawing,
+} from './TakeoffTiles';
 import { areaDraftPreview, lengthDraftPreview, takeoffQuantity } from './takeoffDraftPreview';
 import {
   MAX_TAKEOFF_AREA_POINTS,
@@ -114,6 +120,15 @@ export function TakeoffPdfViewer({
   onClose: () => void;
 }) {
   const session = useSession();
+  const tileState = useTakeoffTiles(sheetPath, sheet.sourceVersionId);
+  const tileManifest = tileState.query.data?.manifest;
+  const tiles: TileDrawing | undefined = tileManifest
+    ? {
+        path: tileState.path,
+        sourceVersionId: sheet.sourceVersionId,
+        manifest: tileManifest,
+      }
+    : undefined;
   const [snapEnabled, setSnapEnabled] = useState(() => {
     try {
       return localStorage.getItem(geometryKey) !== 'false';
@@ -483,6 +498,7 @@ export function TakeoffPdfViewer({
           {preferenceError}
         </p>
       )}
+      <TakeoffTileControls state={tileState} />
       <TakeoffMarkupExport
         key={'markup:' + sheet.id}
         sheetPath={sheetPath}
@@ -554,6 +570,7 @@ export function TakeoffPdfViewer({
               scale={scale}
               rotation={rotation}
               label={'Rendered drawing for sheet ' + sheet.pageLabel}
+              tiles={tiles}
               markers={points}
               onPoint={canCapture ? drawPoint : undefined}
               onFinish={drawingLength ? finishMeasurement : drawingArea ? closeAreaRing : undefined}
@@ -682,6 +699,7 @@ function PlanCanvas({
   scale,
   rotation,
   label,
+  tiles,
   markers,
   onPoint,
   onFinish,
@@ -700,6 +718,7 @@ function PlanCanvas({
   scale: number;
   rotation: number;
   label?: string;
+  tiles?: TileDrawing;
   markers?: CalibrationPoints;
   onPoint?: ((point: EnterpriseTakeoffPoint) => void) | undefined;
   onFinish?: (() => void) | undefined;
@@ -842,6 +861,15 @@ function PlanCanvas({
           hidden={state.status !== 'ready'}
         />
 
+        {tiles && state.status === 'ready' && (
+          <TakeoffTileDrawing
+            tiles={tiles}
+            scale={scale}
+            rotation={rotation as 0 | 90 | 180 | 270}
+            viewportWidth={Math.ceil(state.viewport.width)}
+            viewportHeight={Math.ceil(state.viewport.height)}
+          />
+        )}
         {indicator && snap && (
           <span
             className="enterprise-takeoff-snap"

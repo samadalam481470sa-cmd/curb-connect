@@ -36,6 +36,7 @@ import { assertRevision, parseIfMatch, setEtag } from '../../http/revision';
 import { enqueue } from '../../jobs/outbox';
 import { audit, checkEnabled, checkProject } from './access';
 import { compareBidResponses } from './bidComparison';
+import { loadBidFxRates } from './bidFxData';
 import { requireBudgetProject } from './budgetAccess';
 import { companyPricing } from './salesEstimateSources';
 import {
@@ -285,6 +286,15 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
             .filter(({ outcome }) => outcome === 'nonresponsive')
             .map(({ quoteId }) => quoteId),
         );
+        const rates = await loadBidFxRates(
+          tx,
+          org.orgId,
+          items.flatMap(({ comparisonDetails }) =>
+            comparisonDetails ? [comparisonDetails.sourceCurrency] : [],
+          ),
+          normalizeCurrency,
+          pricing.effectiveOn,
+        );
         return {
           bidPackageId,
           packageRevision: pack.revision,
@@ -296,6 +306,7 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
             normalizeCurrency,
             pricing.effectiveOn,
             nonresponsive,
+            rates,
           ),
         };
       });

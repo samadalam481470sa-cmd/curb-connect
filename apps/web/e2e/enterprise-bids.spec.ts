@@ -895,7 +895,7 @@ test('sends an approved vendor link and opens the exact plan in a guest browser'
   }
 });
 
-test('submits and revises a vendor quote from its private reviewed RFQ link', async ({
+test('compares private vendor quote revisions at an approved currency rate', async ({
   page,
   browser,
   baseURL,
@@ -1084,6 +1084,45 @@ test('submits and revises a vendor quote from its private reviewed RFQ link', as
     await expect(staff).toBeVisible();
     await staff.click();
     await expect(panel.getByText(/SLAB · Foundation labor · 3 ea/)).toBeVisible();
+    const compare = panel.getByRole('button', { name: 'Compare submitted bids' });
+    await compare.click();
+    const comparison = panel.getByRole('region', { name: 'Normalized bid comparison' });
+    await comparison.getByRole('checkbox', { name: /Revision 2/ }).check();
+    await comparison.getByRole('button', { name: 'Build comparison' }).click();
+    await expect(comparison.getByRole('table')).toBeVisible();
+    await expect(comparison.getByRole('row', { name: /^Comparable base/ })).toContainText('37.50');
+    await comparison.getByRole('checkbox', { name: /Revision 1/ }).check();
+    await comparison.getByRole('button', { name: 'Build comparison' }).click();
+    await expect(comparison.getByText(/Normalized quantities differ/)).toHaveCount(2);
+    await comparison.getByRole('button', { name: 'Close comparison' }).click();
+    await expect(compare).toBeFocused();
+    await compare.click();
+    await expect(comparison.getByRole('checkbox', { name: /Revision 1/ })).toBeChecked();
+    await expect(comparison.getByRole('checkbox', { name: /Revision 2/ })).toBeChecked();
+
+    await comparison.getByRole('button', { name: 'Close comparison' }).click();
+    await page.getByText('Approved bid exchange rates', { exact: true }).click();
+    const rates = page.getByRole('form', { name: 'Record approved bid exchange rate' });
+    const reference = 'Checked finance rate ' + marker;
+    await rates.getByLabel('Target currency').fill('JPY');
+    await rates.getByLabel('Effective date').fill('2020-01-01');
+    await rates.getByLabel('Target units per source unit').fill('152.5');
+    await rates.getByLabel('Checked source reference').fill(reference);
+    await rates
+      .getByLabel('Approval reason')
+      .fill('Reviewed the submitted rate against finance evidence.');
+    await rates.getByRole('button', { name: 'Record approved exchange rate' }).click();
+    await expect(rates.getByRole('status')).toContainText('recorded');
+    await compare.click();
+    await comparison.getByRole('checkbox', { name: /Revision 1/ }).uncheck();
+    await comparison.getByLabel('Comparison currency').fill('JPY');
+    await comparison.getByRole('button', { name: 'Build comparison' }).click();
+    const converted = comparison.getByRole('row', { name: /^Comparable base/ });
+    await expect(converted).toContainText('5,719');
+    await expect(converted).toContainText(reference);
+    await expect(comparison.getByRole('row', { name: /^Quoted source base/ })).toContainText(
+      '37.50',
+    );
 
     const unauthenticated = new URL(link);
     unauthenticated.hash = '';
@@ -1094,7 +1133,7 @@ test('submits and revises a vendor quote from its private reviewed RFQ link', as
   }
 });
 
-test('revises a vendor quote and exchanges a private RFQ clarification', async ({
+test('asks a private vendor question and checks the recorded deadline extension', async ({
   page,
   browser,
   baseURL,
@@ -1191,7 +1230,7 @@ test('revises a vendor quote and exchanges a private RFQ clarification', async (
       regions: ['US-TX'],
       invitationConsent: true,
       consentReference: 'Reviewed vendor consent.',
-      insuranceValidThrough: '2099-08-10',
+      insuranceValidThrough: '2099-08-12',
       insuranceReviewReference: 'Reviewed insurance.',
       approvalReason: 'Approved the recorded vendor qualification.',
       clientRequestId: randomUUID(),
@@ -1286,8 +1325,12 @@ test('revises a vendor quote and exchanges a private RFQ clarification', async (
 
     await panel.getByText('RFQ clarifications', { exact: true }).click();
     const clarification = panel.getByRole('form', { name: 'Request RFQ clarification' });
-    await clarification.getByRole('combobox', { name: 'Vendor', exact: true }).selectOption({ label: vendorName });
-    await clarification.getByRole('combobox', { name: 'Quote revision' }).selectOption({ label: 'Revision 2' });
+    await clarification
+      .getByRole('combobox', { name: 'Vendor', exact: true })
+      .selectOption({ label: vendorName });
+    await clarification
+      .getByRole('combobox', { name: 'Quote revision' })
+      .selectOption({ label: 'Revision 2' });
     const question = 'Can the crew use the north entry?';
     await clarification.getByLabel('Private question').fill(question);
     await clarification.getByRole('button', { name: 'Send private question' }).click();
@@ -1324,6 +1367,41 @@ test('revises a vendor quote and exchanges a private RFQ clarification', async (
     await page.getByText('Reviewed RFQs', { exact: true }).click();
     await panel.getByText('RFQ clarifications', { exact: true }).click();
     await expect(buyerThread.getByText(answer, { exact: true })).toBeVisible();
+
+    await portalClarifications
+      .getByRole('button', { name: 'Request private clarification' })
+      .click();
+    const askBuyer = portalClarifications.getByRole('form', { name: 'Ask the buyer privately' });
+    const vendorQuestion = 'Can the crew get a staging diagram before delivery?';
+    await askBuyer.getByLabel('Question for the buyer').fill(vendorQuestion);
+    await askBuyer.getByRole('button', { name: 'Send private question' }).click();
+    await expect(portalClarifications.getByRole('article', { name: vendorQuestion })).toContainText(
+      'Vendor question',
+    );
+    await page.reload();
+    await page
+      .getByRole('combobox', { name: 'Commercial project', exact: true })
+      .selectOption(project.id);
+    await page.getByText('Reviewed RFQs', { exact: true }).click();
+    await panel.getByText('RFQ clarifications', { exact: true }).click();
+    await expect(panel.getByRole('article', { name: vendorQuestion })).toContainText(vendorName);
+
+    await panel.getByText('Response deadline', { exact: true }).click();
+    await panel.getByRole('button', { name: 'Extend response deadline' }).click();
+    const extension = panel.getByRole('form', { name: 'Extend RFQ response deadline' });
+    const newDeadline = '2099-08-11T12:30';
+    const extendedIso = await page.evaluate((value) => new Date(value).toISOString(), newDeadline);
+    const extensionReason = 'Buyer approved extra time for all invited vendors.';
+    await extension.getByLabel('New response deadline').fill(newDeadline);
+    await extension.getByLabel('Extension reason').fill(extensionReason);
+    await extension.getByRole('button', { name: 'Record deadline extension' }).click();
+    const extensionHistory = panel.getByRole('list', { name: 'Recorded deadline extensions' });
+    await expect(extensionHistory.getByText(extensionReason, { exact: false })).toBeVisible();
+    await expect(extensionHistory.locator('time')).toHaveAttribute('datetime', extendedIso);
+    await visitor.reload();
+    await expect(visitor.locator('time[datetime="' + extendedIso + '"]')).toBeVisible();
+    await expect(visitor.getByRole('button', { name: 'Revise latest quote' })).toBeVisible();
+    await expect(visitor.getByText(extensionReason, { exact: true })).toHaveCount(0);
 
     const unauthenticated = new URL(link);
     unauthenticated.hash = '';

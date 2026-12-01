@@ -20,7 +20,7 @@ export const enterpriseRfqClarifications = suite.table('bid_rfq_clarifications',
   visibility: text('visibility').$type<'private' | 'all'>().notNull(),
   question: text('question').notNull(),
   reviewReason: varchar('review_reason', { length: 700 }),
-  createdByUserId: uuid('created_by_user_id').notNull(),
+  createdByUserId: uuid('created_by_user_id'),
   createdAt: createdAt(),
   ...receipt(),
 });
