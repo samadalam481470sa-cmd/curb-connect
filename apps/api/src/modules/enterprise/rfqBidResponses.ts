@@ -16,6 +16,7 @@ import {
 import { enterpriseRfqReviewSources as reviewedSources } from '../../db/schema/enterpriseRfqReviewSources';
 import { enterpriseReviewedRfqs as drafts } from '../../db/schema/enterpriseReviewedRfq';
 import { enterpriseRfqInvitations as invitations } from '../../db/schema/enterpriseRfqInvitations';
+import { enterpriseRfqOutcomes as outcomes } from '../../db/schema/enterpriseRfqOutcomes';
 import {
   enterpriseRfqResponseAttachments as attachments,
   enterpriseRfqResponses as responses,
@@ -41,7 +42,7 @@ const tags = ['enterprise'];
 const cache = 'private, no-store';
 
 function scopeWhere(
-  table: typeof responses | typeof attachments | typeof invitations | typeof drafts,
+  table: typeof responses | typeof attachments | typeof invitations | typeof drafts | typeof outcomes,
   scope: DeliveryScope,
 ) {
   return and(
@@ -74,11 +75,20 @@ const rfqBidResponses: FastifyPluginAsyncZod = async (app) => {
             row: responses,
             vendorName: invitations.vendorName,
             preparedQuoteId: reviewedSources.quoteId,
+            awardOutcome: outcomes,
           })
           .from(responses)
           .leftJoin(
             reviewedSources,
             and(reviewSourceScope(scope), eq(reviewedSources.responseId, responses.id)),
+          )
+          .leftJoin(
+            outcomes,
+            and(
+              scopeWhere(outcomes, scope),
+              eq(outcomes.responseId, responses.id),
+              eq(outcomes.invitationId, responses.invitationId),
+            ),
           )
           .innerJoin(
             invitations,
@@ -107,11 +117,18 @@ const rfqBidResponses: FastifyPluginAsyncZod = async (app) => {
             ),
           )
           .orderBy(asc(attachments.position));
-        return found.map(({ vendorName, preparedQuoteId, row }) => ({
+        return found.map(({ vendorName, preparedQuoteId, awardOutcome, row }) => ({
           ...rfqResponseDto(row, files),
           vendorName,
           invitationId: row.invitationId,
           preparedQuoteId,
+          ...(awardOutcome && {
+            awardOutcome: {
+              decision: awardOutcome.outcome,
+              notification: awardOutcome.notification,
+              updatedAt: awardOutcome.notificationUpdatedAt?.toISOString() ?? null,
+            },
+          }),
         }));
       });
       return reply.header('cache-control', cache).send({ items });

@@ -50,6 +50,8 @@ export const RfqVendorPacket = z.object({
   ),
 });
 
+export const RfqOutcomeNotification = z.union([RfqDeliveryState, z.literal('not_requested')]);
+
 export const RfqVendorOutcome = z.object({
   title: z.string(),
   outcome: z.enum(['selected', 'declined']),

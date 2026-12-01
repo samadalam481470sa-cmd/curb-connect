@@ -662,7 +662,7 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
                 companyDay: effectiveOn,
               },
             );
-            await freezeVendorRfqOutcomes(tx, { orgId, projectId, packageId }, quoteId);
+            await freezeVendorRfqOutcomes(tx, { orgId, projectId, packageId }, quoteId, award.id, request.id);
           }
         }
         const [updated] = await tx

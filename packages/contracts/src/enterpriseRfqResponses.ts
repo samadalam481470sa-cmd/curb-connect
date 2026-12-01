@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { CurrencyCodeSchema } from './common';
 import { BidComparisonAlternate, BidComparisonLine } from './enterpriseBidComparison';
+import { RfqOutcomeNotification } from './enterpriseRfqDelivery';
 
 export const RFQ_ATTACHMENT_MAX_BYTES = 2 * 1024 * 1024;
 export const RFQ_ATTACHMENT_LIMIT = 3;
@@ -80,5 +81,10 @@ export const ProjectRfqResponse = RfqResponse.extend({
   vendorName: z.string(),
   invitationId: z.uuid(),
   preparedQuoteId: z.uuid().nullable().optional(),
+  awardOutcome: z.object({
+    decision: z.enum(['selected', 'declined']),
+    notification: RfqOutcomeNotification,
+    updatedAt: z.iso.datetime().nullable(),
+  }).optional(),
 });
 export const ProjectRfqResponseList = z.object({ items: z.array(ProjectRfqResponse) });

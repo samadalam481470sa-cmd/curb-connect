@@ -529,7 +529,7 @@ describe('Qualified Enterprise RFQ invitations', () => {
 });
 
 describe('Vendor-specific Enterprise RFQ delivery', () => {
-  it('preserves private bid terms and freezes one private outcome per current vendor quote after an exclusive approved award', async () => {
+  it('records private vendor outcomes and sends one authorized notice per submitted quote', async () => {
     const company = await createCompany(context, { roles: ['reviewer'] });
     const outsider = await createCompany(context);
     const owner = company.owner;
@@ -1569,6 +1569,62 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
     }
     expect((await guest(second.path + '/outcome', first.token)).statusCode).toBe(404);
     expect((await guest(first.path + '/outcome', second.token)).statusCode).toBe(404);
+
+    const noticePayloads = () => context.owner.client`
+      select status, payload, last_error from public.domain_events
+      where org_id = ${company.orgId} and event_type = 'bid.rfq_outcome_notice'
+      order by id
+    `;
+    const queuedNotices = await noticePayloads();
+    expect(queuedNotices).toHaveLength(2);
+    expect(queuedNotices.map(({ status }) => status)).toEqual(['pending', 'pending']);
+    const awaitingNotice = (await ok('GET', target + '/responses', 200)).items;
+    expect(awaitingNotice.filter((item: { awardOutcome?: object }) => item.awardOutcome))
+      .toEqual([
+        expect.objectContaining({ awardOutcome: expect.objectContaining({ notification: 'queued' }) }),
+        expect.objectContaining({ awardOutcome: expect.objectContaining({ notification: 'queued' }) }),
+      ]);
+    for (const secret of [recipientA, recipientB, first.token, second.token, 'Procurement selected'])
+      expect(JSON.stringify(queuedNotices)).not.toContain(secret);
+    const beforeNotices = context.mail.sent.length;
+    const processNotices = () => runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      noHandleSignals: true,
+      concurrency: 1,
+      taskList: { 'bid.rfq_outcome_notice': tasks['bid.rfq_outcome_notice']! },
+      logger: new Logger(() => () => {}),
+    });
+    await processNotices();
+    await processNotices();
+    const delivered = context.mail.sent.slice(beforeNotices);
+    expect(delivered.map(({ to }) => to).sort(), JSON.stringify(await noticePayloads())).toEqual([recipientA, recipientB]);
+    for (const party of [first, second]) {
+      const notice = delivered.find(({ to }) => to === party.to)!;
+      expect(notice.subject).toBe('A decision is available for your RFQ response');
+      expect(notice.text).toContain(party.path.replace(/^\/v1/, '') + '#rfq=' + party.token);
+      expect(notice.text).not.toContain(party === first ? second.token : first.token);
+      expect(notice.text).not.toMatch(/selected|declined|Procurement|allowance/);
+    }
+    expect((await noticePayloads()).every(({ status }) => status === 'dispatched')).toBe(true);
+    const buyerHistory = await ok('GET', target + '/responses', 200);
+    expect(buyerHistory.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: newerResponse.json().id,
+        awardOutcome: {
+          decision: firstSelected ? 'selected' : 'declined',
+          notification: 'confirmed',
+          updatedAt: expect.any(String),
+        },
+      }),
+      expect.objectContaining({
+        id: competitorQuote.id,
+        awardOutcome: {
+          decision: firstSelected ? 'declined' : 'selected',
+          notification: 'confirmed',
+          updatedAt: expect.any(String),
+        },
+      }),
+    ]));
     await ok(
       'POST',
       vendorPath,

@@ -6,6 +6,7 @@ import { useRef, useState } from 'react';
 import { errorHint } from '../../lib/api';
 import { useApi } from '../../lib/session';
 import { EnterpriseBidComparison } from './EnterpriseBidComparison';
+import { rfqDeliveryLabels } from './RfqDeliveryControls';
 import { bidAlternateInclusion, estimatePrice } from './estimateDisplay';
 
 export function RfqResponseHistory({
@@ -29,6 +30,10 @@ export function RfqResponseHistory({
     queryKey: [...queryKey, 'vendor-responses'],
     queryFn: () => api.get(path, { schema: ProjectRfqResponseList }),
     enabled: open,
+    refetchInterval: (query) =>
+      open && query.state.data?.items.some(({ awardOutcome }) =>
+        awardOutcome?.notification === 'queued' || awardOutcome?.notification === 'processing')
+        ? 3_000 : false,
   });
   const attempt = useRef<{ responseId: string; id: string } | null>(null);
   const prepare = useMutation({
@@ -111,6 +116,14 @@ export function RfqResponseHistory({
             Subtotal {estimatePrice(row.subtotalMinor, row.currency)} · Tax{' '}
             {estimatePrice(row.taxMinor, row.currency)}
           </p>
+          {row.awardOutcome && (
+            <p>
+              {row.awardOutcome.decision === 'selected' ? 'Selected' : 'Declined'} · Outcome email ·{' '}
+              {row.awardOutcome.notification === 'not_requested'
+                ? 'Earlier decision'
+                : rfqDeliveryLabels[row.awardOutcome.notification]}
+            </p>
+          )}
           {row.preparedQuoteId && (
             <div>
               <p>Prepared for responsiveness review.</p>

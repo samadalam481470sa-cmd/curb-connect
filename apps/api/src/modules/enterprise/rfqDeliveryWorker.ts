@@ -24,7 +24,7 @@ export const RfqDeliveryEvent = z.object({
 type Event = z.infer<typeof RfqDeliveryEvent>;
 type Status = Delivery['delivery'];
 
-async function authorizedSender(tx: Tx, orgId: string, userId: string) {
+export async function authorizedRfqSender(tx: Tx, orgId: string, userId: string) {
   const action = 'org:settings_update' as const;
   const [actor] = await tx
     .select({
@@ -85,7 +85,7 @@ export async function deliverReviewedRfq(deps: WorkerDeps, orgId: string, event:
     if (
       !packet ||
       rfqAccessHash(token) !== row.tokenHash ||
-      !(await authorizedSender(tx, orgId, row.createdByUserId))
+      !(await authorizedRfqSender(tx, orgId, row.createdByUserId))
     ) {
       await transition(tx, 'queued', 'failed');
       return null;
@@ -115,32 +115,41 @@ export async function deliverReviewedRfq(deps: WorkerDeps, orgId: string, event:
     claim.dueAt.toISOString() +
     '.';
   const idempotencyKey = 'enterprise-rfq-' + claim.row.id;
-  let status: Status;
-  try {
-    if (deps.mailer.available) {
-      await deps.mailer.send(
-        { orgId, userId: claim.row.createdByUserId },
-        {
-          mailbox: null,
-          to: claim.recipient,
-          subject,
-          text,
-          attachments: [],
-          idempotencyKey,
-        },
-      );
-    } else {
-      await deps.mail.send({ to: claim.recipient, subject, text, idempotencyKey });
-    }
-    status = 'confirmed';
-  } catch (cause) {
-    status =
-      cause instanceof MailerError &&
-      ['not_connected', 'unavailable', 'reconnect_required', 'invalid_request'].includes(cause.code)
-        ? 'failed'
-        : 'unknown';
-  }
+  const status = await sendPrivateRfqMail(deps, {
+    orgId,
+    userId: claim.row.createdByUserId,
+    to: claim.recipient,
+    subject,
+    text,
+    idempotencyKey,
+  });
   await inOrg(async (tx) => {
     await transition(tx, 'processing', status);
   });
+}
+
+export async function sendPrivateRfqMail(
+  deps: WorkerDeps,
+  { orgId, userId, ...mail }: {
+    orgId: string;
+    userId: string;
+    to: string;
+    subject: string;
+    text: string;
+    idempotencyKey: string;
+  },
+): Promise<'confirmed' | 'failed' | 'unknown'> {
+  try {
+    if (deps.mailer.available) {
+      await deps.mailer.send({ orgId, userId }, { ...mail, mailbox: null, attachments: [] });
+    } else {
+      await deps.mail.send(mail);
+    }
+    return 'confirmed';
+  } catch (cause) {
+    return cause instanceof MailerError &&
+      ['not_connected', 'unavailable', 'reconnect_required', 'invalid_request'].includes(cause.code)
+      ? 'failed'
+      : 'unknown';
+  }
 }

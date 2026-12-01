@@ -1199,6 +1199,20 @@ test('preserves private quote revisions, reviews the offer and opens its award r
     await api('POST', nativePath + '/decision', 200, {
       quoteId: reviewedQuote.id, approvalId: approval.id, note: internalReason,
     }, revision);
+    if (process.env.E2E_RFQ_OUTCOME_NOTICES === '1') {
+      const noticePath = join(inboxDirectory!, recipient + '.outcome.json');
+      await expect.poll(async () => {
+        const receipt = await api('GET', target + '/responses', 200);
+        return receipt.items.find((item: { revision: number }) => item.revision === 2)
+          ?.awardOutcome?.notification;
+      }, { timeout: 30_000 }).toBe('confirmed');
+      const notice = JSON.parse(await readFile(noticePath, 'utf8'));
+      expect(notice).toMatchObject({
+        to: recipient, subject: 'A decision is available for your RFQ response',
+      });
+      expect(notice.text).toContain(link);
+      expect(notice.text).not.toContain(internalReason);
+    }
     await visitor.reload();
     await expect(visitor.getByText('Your quote was selected.')).toBeVisible();
     await expect(visitor.getByText(/Quote revision 2 · Decision recorded/)).toBeVisible();

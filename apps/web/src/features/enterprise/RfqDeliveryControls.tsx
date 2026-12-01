@@ -14,7 +14,7 @@ import { useApi } from '../../lib/session';
 
 type Invitation = z.infer<typeof RfqInvitation>;
 
-const labels: Record<z.infer<typeof RfqDeliveryState>, string> = {
+export const rfqDeliveryLabels: Record<z.infer<typeof RfqDeliveryState>, string> = {
   queued: 'Queued',
   processing: 'Processing',
   confirmed: 'Accepted by mail service',
@@ -130,7 +130,7 @@ export function RfqDeliveryControls({
             const receipt = deliveries.get(id);
             return receipt ? (
               <li key={id}>
-                {name} · {labels[receipt.delivery]}
+                {name} · {rfqDeliveryLabels[receipt.delivery]}
               </li>
             ) : (
               []

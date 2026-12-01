@@ -93,6 +93,7 @@ import { processTakeoffImageSource, TakeoffRasterEvent } from '../modules/enterp
 import { ReviewedRfqEvent, notifyReviewedRfq } from '../modules/enterprise/reviewedRfqNotifications';
 import { RfqInvitationEvent, notifyRfqInvitationReceipt } from '../modules/enterprise/rfqInvitationNotifications';
 import { RfqDeliveryEvent, deliverReviewedRfq } from '../modules/enterprise/rfqDeliveryWorker';
+import { RfqOutcomeEvent, deliverRfqAwardOutcome } from '../modules/enterprise/rfqOutcomeWorker';
 import { RfqClarificationEvent, notifyRfqClarification } from '../modules/enterprise/rfqClarificationNotifications';
 import { RfqResponseEvent, notifyRfqResponse } from '../modules/enterprise/rfqResponseNotifications';
 import { TakeoffTileEvent, processTakeoffTiles } from '../modules/enterprise/takeoffTileWorker';
@@ -1314,6 +1315,9 @@ const HANDLERS: Record<JobTask, Handler> = {
   },
   'bid.rfq_delivery_queued': async (payload, deps) => {
     await deliverReviewedRfq(deps, payload.orgId, RfqDeliveryEvent.parse(payload));
+  },
+  'bid.rfq_outcome_notice': async (payload, deps) => {
+    await deliverRfqAwardOutcome(deps, payload.orgId, RfqOutcomeEvent.parse(payload));
   },
   'bid.vendor_invitations_prepared': async (payload, deps) => {
     const event = RfqInvitationEvent.parse(payload);
