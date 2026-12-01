@@ -56,7 +56,8 @@ describe('steel framing production (0137)', () => {
       as: company.owner,
       body: { stage: 'fabricated' },
     });
-    expect(backward.statusCode).toBe(422);
+    expect(backward.statusCode).toBe(400);
+    expect(backward.json()).toMatchObject({ code: 'validation_failed', detail: expect.stringMatching(/cannot move .* back to/i) });
   });
 
   it('dashboard counts only entered production', async () => {
@@ -91,7 +92,8 @@ describe('steel framing production (0137)', () => {
       as: company.owner,
       body: { jobId, frameIds: [frameId] },
     });
-    expect(refused.statusCode).toBe(422);
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json()).toMatchObject({ code: 'validation_failed', detail: expect.stringMatching(/not fabricated yet/i) });
 
     await call(ctx, 'PATCH', `/v1/steel-framing/frames/${frameId}`, {
       as: company.owner,
@@ -108,7 +110,8 @@ describe('steel framing production (0137)', () => {
       as: company.owner,
       body: { signerName: 'Sam Driver', typedSignature: 'Someone Else' },
     });
-    expect(badSign.statusCode).toBe(422);
+    expect(badSign.statusCode).toBe(400);
+    expect(badSign.json()).toMatchObject({ code: 'validation_failed', detail: expect.stringMatching(/typed signature must match/i) });
 
     const signed = await call(ctx, 'POST', `/v1/steel-framing/manifests/${manifestId}/sign`, {
       as: company.owner,
