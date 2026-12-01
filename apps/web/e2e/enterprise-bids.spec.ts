@@ -332,7 +332,10 @@ const approveAndCopyBid = (currency: 'USD' | 'JPY', selectAlternates = false) =>
       await expect(approval.getByText(fxReference, { exact: false })).toBeVisible();
       await expect(approval.getByText(fundedDisplay, { exact: true })).toBeVisible();
     }
-    if (selectAlternates) await expect(approval.getByText('ALT, CREDIT', { exact: true })).toBeVisible();
+    if (selectAlternates) {
+      await expect(approval.getByText('ALT, CREDIT', { exact: true })).toBeVisible();
+      await expect(approval.getByText('JPY 48999', { exact: true })).toBeVisible();
+    }
     await page.getByLabel('Award or close reason').fill('Approved complete installation scope.');
     await record.click();
     const outcomes = page.getByRole('list', { name: 'Recorded award outcomes' });

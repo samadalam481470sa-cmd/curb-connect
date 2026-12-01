@@ -79,7 +79,13 @@ export function BidAwardAuthorization({
           {current.fxConversion && (
             <>
               <dt>Original quote</dt>
-              <dd>{estimatePrice(current.fxConversion.sourceAmountMinor, current.fxConversion.rate.sourceCurrency)}</dd>
+              <dd>{estimatePrice(quote.amountMinor, current.fxConversion.rate.sourceCurrency)}</dd>
+              {current.fxConversion.sourceAmountMinor !== String(quote.amountMinor) && (
+                <>
+                  <dt>Quoted total with selected alternates</dt>
+                  <dd>{estimatePrice(current.fxConversion.sourceAmountMinor, current.fxConversion.rate.sourceCurrency)}</dd>
+                </>
+              )}
               <dt>Approved exchange rate</dt>
               <dd>{current.fxConversion.rate.sourceReference} · {current.fxConversion.rate.effectiveOn}</dd>
             </>
