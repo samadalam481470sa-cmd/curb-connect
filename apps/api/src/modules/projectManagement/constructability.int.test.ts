@@ -1,4 +1,4 @@
-// Schedule Quality Report integration tests (0142): report over
+// Schedule Quality Report integration tests (0144): report over
 // stored tasks/RFIs, SOP rule CRUD with revision checks, and the
 // annotation-only guarantee (running the report changes nothing).
 // Runs in CI against TEST_DATABASE_URL; skipped locally without one.
@@ -44,7 +44,7 @@ async function seedJobWithTasks() {
   return { company, jobId, predId, succId: (succ.json() as { id: string }).id };
 }
 
-describe('schedule quality report (0142)', () => {
+describe('schedule quality report (0144)', () => {
   it('reports the dependency overlap as a hard violation and changes nothing', async () => {
     const { company, jobId, succId } = await seedJobWithTasks();
     const report = await call(ctx, 'GET', `/v1/pm/jobs/${jobId}/schedule/quality-report`, {
@@ -127,7 +127,11 @@ describe('schedule quality report (0142)', () => {
         after: { trade: 'hvac', visitType: null, titleContains: null },
       },
     });
-    expect(refused.statusCode).toBe(422);
+    expect(refused.statusCode, refused.body).toBe(400);
+    expect(refused.json()).toMatchObject({
+      code: 'validation_failed',
+      detail: expect.stringMatching(/before.*at least one entered matcher/i),
+    });
   });
 
   it('lists quality jobs with stored counts', async () => {
