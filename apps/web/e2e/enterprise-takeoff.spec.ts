@@ -1203,12 +1203,12 @@ for (const autoPrepare of [false, true]) {
       expect(response.status(), await response.text()).toBe(status);
       return response.json();
     }
-    await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise%2Ftakeoff', {
+    await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise', {
       waitUntil: 'domcontentloaded',
     });
     if (process.env.FIELDPRO_E2E_EVIDENCE_ACTORS === '1')
       await chooseDevIdentity(page, 'demo-roof-owner');
-    await page.waitForURL('**/enterprise/takeoff');
+    await page.waitForURL('**/enterprise');
     if (!(await api('GET', '/status', 200)).enabled)
       await api('PUT', '/status', 200, { enabled: true });
     const project = await api('POST', '/projects', 201, {
