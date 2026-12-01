@@ -739,6 +739,8 @@ Desktop and mobile Chromium passed `uploads a scanned PNG and opens the converte
 
 Desktop and mobile Chromium passed `reviews vendor eligibility and saves a scoped RFQ invitation` and `sends an approved vendor link and opens the exact plan in a guest browser`. The tests verify the visible rejection details, one saved recipient, server-confirmed delivery, exact guest PDF and neutral denial when the credential is absent. [Vendor bidding browser tests](../../../apps/web/e2e/enterprise-bids.spec.ts)
 
+The release rerun passed all six Chromium cases for issue freeze, invitation and vendor delivery on desktop and mobile. Fresh isolated development and test databases applied the full migration journal through 0143. The HVAC readiness migration keeps both checks under distinct names so a fresh install succeeds. [HVAC migration](../../../apps/api/drizzle/0139_hvac_split_visits.sql)
+
 ## Pending and blocked requirements already reviewed
 
 | Source                                                    | Status  | Requirement and remaining work                                                                                                                                                                                                                                              |
