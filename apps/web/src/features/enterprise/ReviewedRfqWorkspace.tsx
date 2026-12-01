@@ -13,6 +13,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { z } from 'zod';
 import { errorHint } from '../../lib/api';
 import { useApi, useSession } from '../../lib/session';
+import { RfqVendorInvitations, RfqVendorQualification } from './RfqVendorInvitations';
 
 type Draft = z.infer<typeof ReviewedRfqDraft>;
 type Template = z.infer<typeof PublishedRfqScopeTemplate>;
@@ -73,6 +74,11 @@ export function ReviewedRfqWorkspace({
             onSaved={() => options.refetch()}
           />
           <RfqDraftForm path={path} options={options.data} onSaved={refreshed} />
+          <RfqVendorQualification
+            keyPrefix={key}
+            templates={options.data.templates}
+            onSaved={refreshed}
+          />
         </>
       )}
       {open && list.isPending && <p role="status">Loading reviewed RFQs…</p>}
@@ -120,6 +126,15 @@ export function ReviewedRfqWorkspace({
           </p>
           {row.issue && <p>Issue review reason · {row.issue.reason}</p>}
           {canReview && !row.issue && <RfqIssueForm path={path} row={row} onSaved={refreshed} />}
+          {canReview && (
+            <RfqVendorInvitations
+              path={path}
+              packageId={row.packageId}
+              packageRevision={row.issue ? row.packageRevision : null}
+              keyPrefix={key}
+              onRefresh={refreshed}
+            />
+          )}
         </section>
       ))}
     </details>

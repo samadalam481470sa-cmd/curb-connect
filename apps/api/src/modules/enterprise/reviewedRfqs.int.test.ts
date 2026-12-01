@@ -16,6 +16,7 @@ import { createMailerClient } from '../../services/mailer-client';
 let context: TestContext;
 beforeAll(async () => {
   context = await createTestContext({
+    env: { SMTP_URL: 'smtp://127.0.0.1:2598', MAIL_FROM: 'fixture-rfq@example.test' },
     scanner: {
       name: 'scanned plan fixture',
       async scan() {
@@ -29,6 +30,12 @@ afterEach(async () => {
   await context.owner.client.begin(async (sql) => {
     await sql`set local session_replication_role = replica`;
     for (const table of [
+      'bid_rfq_delivery_requests',
+      'bid_rfq_deliveries',
+      'bid_rfq_invitation_requests',
+      'bid_rfq_invitations',
+      'bid_rfq_markets',
+      'bid_vendor_profiles',
       'bid_reviewed_rfq_issues',
       'bid_reviewed_rfqs',
       'bid_scope_templates',
@@ -254,5 +261,526 @@ describe('Reviewed Enterprise RFQ packages', () => {
       { channel: 'in_app', title: 'Reviewed RFQ draft saved' },
       { channel: 'in_app', title: 'Reviewed RFQ issue saved' },
     ]);
+  });
+});
+
+describe('Qualified Enterprise RFQ invitations', () => {
+  it('rejects unqualified vendors and records one scoped invitation for duplicate selections', async () => {
+    const company = await createCompany(context, { roles: ['reviewer'] });
+    const outside = await createCompany(context);
+    const owner = company.owner;
+    const reviewer = company.as('reviewer');
+    const callAs = (
+      method: 'GET' | 'POST' | 'PUT',
+      path: string,
+      as = owner,
+      body?: object,
+      version?: number,
+    ) =>
+      call(context, method, path, {
+        as,
+        body,
+        ...(version === undefined ? {} : { headers: { 'if-match': '"' + version + '"' } }),
+      });
+    async function ok(
+      method: 'GET' | 'POST' | 'PUT',
+      path: string,
+      code: number,
+      body?: object,
+      version?: number,
+      as = owner,
+    ) {
+      const response = await callAs(method, path, as, body, version);
+      expect(response.statusCode, response.body).toBe(code);
+      return response.json();
+    }
+    for (const actor of [owner, outside.owner]) {
+      await ok('PUT', '/v1/enterprise/status', 200, { enabled: true }, undefined, actor);
+    }
+    const project = await ok('POST', '/v1/enterprise/projects', 201, { name: 'RFQ invitations' });
+    const root = '/v1/enterprise/projects/' + project.id;
+    const template = (trade: string, as = owner) =>
+      ok(
+        'POST',
+        '/v1/enterprise/bidding/scope-templates',
+        201,
+        {
+          tradeId: null,
+          trade,
+          name: trade + ' scope',
+          scope: 'Supply all agreed trade materials.',
+          reason: 'Verified project scope.',
+          clientRequestId: randomUUID(),
+        },
+        0,
+        as,
+      );
+    const finish = await template('Finish flooring');
+    const roofing = await template('Roof installation');
+    const otherTrade = await template('Unrelated flooring trade', outside.owner);
+    const plan = await ok('POST', root + '/documents', 201, {
+      title: 'Invitations plan',
+      category: 'plans',
+      filename: 'plan.pdf',
+      contentBase64: Buffer.from(pdfFromPages([{ width: 310, height: 240 }])).toString('base64'),
+      clientRequestId: randomUUID(),
+    });
+    await ok(
+      'POST',
+      root + '/document-versions/' + plan.id + '/review',
+      200,
+      { decision: 'approved', note: 'Approved for bid.' },
+      undefined,
+      reviewer,
+    );
+    await ok('POST', root + '/purchase-cost-codes', 201, { code: '09', label: 'Finish work' });
+    const path = root + '/reviewed-rfqs';
+    const choices = await ok('GET', path + '/options', 200);
+    const draft = await ok('POST', path, 201, {
+      title: 'Finish flooring RFQ',
+      tradeId: finish.tradeId,
+      templateRevisionId: finish.id,
+      scope: finish.scope,
+      dueAt: '2099-05-01T20:35:00.000Z',
+      planRevisionIds: [plan.id],
+      costCodeIds: [choices.costCodes[0].id],
+      clientRequestId: randomUUID(),
+    });
+    const vendorPath = '/v1/enterprise/bidding/vendors';
+    const qualification = {
+      vendorId: null,
+      name: 'Qualified flooring',
+      recipientEmail: 'floor-signed@example.test',
+      tradeIds: [finish.tradeId],
+      regions: ['US-TX'],
+      insuranceValidThrough: '2099-05-01',
+      insuranceReviewReference: 'Fictional reviewed COI 4',
+      invitationConsent: true,
+      consentReference: 'Fictional consent 10',
+      approvalReason: 'Checked trade qualification.',
+    };
+    const eligible = await ok(
+      'POST',
+      vendorPath,
+      201,
+      { ...qualification, clientRequestId: randomUUID() },
+      0,
+    );
+    const blocked = await ok(
+      'POST',
+      vendorPath,
+      201,
+      {
+        ...qualification,
+        name: 'Unqualified roofing',
+        recipientEmail: 'roof@example.test',
+        tradeIds: [roofing.tradeId],
+        regions: ['US-NY'],
+        insuranceValidThrough: '2099-04-30',
+        invitationConsent: false,
+        consentReference: '',
+        clientRequestId: randomUUID(),
+      },
+      0,
+    );
+    const other = await ok(
+      'POST',
+      vendorPath,
+      201,
+      {
+        ...qualification,
+        name: 'Different tenant',
+        recipientEmail: 'tenant@example.test',
+        tradeIds: [otherTrade.tradeId],
+        clientRequestId: randomUUID(),
+      },
+      0,
+      outside.owner,
+    );
+    expect((await callAs('GET', vendorPath, reviewer)).statusCode).toBe(403);
+    const route = path + '/' + draft.packageId + '/invitations';
+    const region = 'US-TX';
+    const list = await ok('GET', route + '?region=' + region, 200);
+    expect(list.candidates).toEqual([
+      expect.objectContaining({
+        vendorId: eligible.vendorId,
+        eligibilityReasons: [],
+        invitationId: null,
+      }),
+      expect.objectContaining({
+        vendorId: blocked.vendorId,
+        eligibilityReasons: [
+          'trade_mismatch',
+          'region_mismatch',
+          'insurance_expires_before_due',
+          'consent_missing',
+        ],
+        invitationId: null,
+      }),
+    ]);
+    const command = {
+      region,
+      vendorIds: [eligible.vendorId, eligible.vendorId],
+      clientRequestId: randomUUID(),
+    };
+    expect((await callAs('POST', route, outside.owner, command)).statusCode).toBe(404);
+    expect((await callAs('POST', route, reviewer, command)).statusCode).toBe(403);
+    const rejected = await callAs('POST', route, owner, {
+      ...command,
+      vendorIds: [eligible.vendorId, blocked.vendorId, other.vendorId],
+    });
+    expect(rejected.statusCode, rejected.body).toBe(400);
+    expect(rejected.json().errors.map((error: { code: string }) => error.code)).toEqual(
+      expect.arrayContaining([
+        'trade_mismatch',
+        'region_mismatch',
+        'insurance_expires_before_due',
+        'consent_missing',
+        'vendor_unavailable',
+      ]),
+    );
+    expect(rejected.body).not.toContain(other.recipientEmail);
+    expect((await ok('GET', route, 200)).region).toBeNull();
+    const attempts = await Promise.all([
+      callAs('POST', route, owner, command),
+      callAs('POST', route, owner, command),
+    ]);
+    expect(
+      attempts.map(({ statusCode }) => statusCode).sort(),
+      attempts.map(({ body }) => body).join('\n'),
+    ).toEqual([200, 201]);
+    const saved = attempts[0]!.json();
+    expect(attempts[1]!.json()).toEqual(saved);
+    expect(saved.items).toEqual([
+      expect.objectContaining({
+        vendorId: eligible.vendorId,
+        profileRevision: 1,
+        region,
+        recipientEmail: qualification.recipientEmail,
+      }),
+    ]);
+    expect(await ok('POST', route, 200, { ...command, clientRequestId: randomUUID() })).toEqual(
+      saved,
+    );
+    expect((await callAs('POST', route, owner, { ...command, region: 'US-NY' })).statusCode).toBe(
+      409,
+    );
+    const reloaded = await ok('GET', route, 200);
+    expect(reloaded.region).toBe(region);
+    expect(reloaded.invitations).toEqual(saved.items);
+
+    const revised = await ok(
+      'POST',
+      vendorPath,
+      201,
+      {
+        ...qualification,
+        vendorId: eligible.vendorId,
+        invitationConsent: false,
+        consentReference: '',
+        approvalReason: 'Recorded withdrawal of recipient consent.',
+        clientRequestId: randomUUID(),
+      },
+      1,
+    );
+    expect(revised.revision).toBe(2);
+    const current = await ok('GET', route, 200);
+    expect(current.candidates[0]).toMatchObject({
+      vendorId: eligible.vendorId,
+      eligibilityReasons: ['consent_missing'],
+    });
+    expect(current.invitations).toEqual(saved.items);
+    const workers = buildTaskList({
+      platformDb: context.platformDb.db,
+      mail: context.mail,
+      mailer: createMailerClient(null),
+      config: context.config,
+    });
+    await runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      taskList: { 'bid.vendor_invitations_prepared': workers['bid.vendor_invitations_prepared']! },
+      noHandleSignals: true,
+      logger: new Logger(() => () => {}),
+      concurrency: 1,
+    });
+    const notices = await context.owner.client`
+      select title from public.notifications where org_id = ${company.orgId} and dedupe_key like 'bid.vendor_invitations_prepared:%'
+    `;
+    expect(notices).toEqual([{ title: 'Qualified RFQ invitations prepared' }]);
+    const sent = await context.owner.client`
+      select payload from public.domain_events where org_id = ${company.orgId} and event_type = 'bid.vendor_invitations_prepared' and status = 'dispatched'
+    `;
+    expect(sent).toHaveLength(1);
+    expect(JSON.stringify(sent)).not.toContain(qualification.recipientEmail);
+  });
+});
+
+describe('Vendor-specific Enterprise RFQ delivery', () => {
+  it('sends one private packet to each invited vendor and denies cross-recipient access', async () => {
+    const company = await createCompany(context, { roles: ['reviewer'] });
+    const outsider = await createCompany(context);
+    const owner = company.owner;
+    const reviewer = company.as('reviewer');
+    const api = (
+      method: 'GET' | 'POST' | 'PUT',
+      url: string,
+      body?: object,
+      revision?: number,
+      actor = owner,
+    ) =>
+      call(context, method, url, {
+        as: actor,
+        body,
+        ...(revision === undefined ? {} : { headers: { 'if-match': '"' + revision + '"' } }),
+      });
+    async function ok(
+      method: 'GET' | 'POST' | 'PUT',
+      url: string,
+      code: number,
+      body?: object,
+      revision?: number,
+      actor = owner,
+    ) {
+      const response = await api(method, url, body, revision, actor);
+      expect(response.statusCode, response.body).toBe(code);
+      return response.json();
+    }
+    for (const actor of [owner, outsider.owner])
+      await ok('PUT', '/v1/enterprise/status', 200, { enabled: true }, undefined, actor);
+    const project = await ok('POST', '/v1/enterprise/projects', 201, {
+      name: 'Scoped vendor delivery fixture',
+    });
+    const root = '/v1/enterprise/projects/' + project.id;
+    const template = await ok(
+      'POST',
+      '/v1/enterprise/bidding/scope-templates',
+      201,
+      {
+        tradeId: null,
+        trade: 'Finish concrete',
+        name: 'Approved slab scope',
+        scope: 'Finish the approved concrete slab.',
+        reason: 'The project scope was reviewed.',
+        clientRequestId: randomUUID(),
+      },
+      0,
+    );
+    const planBytes = Buffer.from(pdfFromPages([{ width: 278, height: 216 }]));
+    const plan = await ok('POST', root + '/documents', 201, {
+      title: 'Slab drawing',
+      category: 'plans',
+      filename: 'slab-approved.pdf',
+      contentBase64: planBytes.toString('base64'),
+      clientRequestId: randomUUID(),
+    });
+    await ok(
+      'POST',
+      root + '/document-versions/' + plan.id + '/review',
+      200,
+      { decision: 'approved', note: 'Approved for the reviewed bid package.' },
+      undefined,
+      reviewer,
+    );
+    const extra = await ok('POST', root + '/documents', 201, {
+      title: 'Internal notes',
+      category: 'plans',
+      filename: 'internal-notes.pdf',
+      contentBase64: Buffer.from(pdfFromPages([{ width: 217, height: 216 }])).toString('base64'),
+      clientRequestId: randomUUID(),
+    });
+    await ok('POST', root + '/purchase-cost-codes', 201, {
+      code: '03',
+      label: 'Internal commitment allowance',
+    });
+    const path = root + '/reviewed-rfqs';
+    const choices = await ok('GET', path + '/options', 200);
+    const draft = await ok('POST', path, 201, {
+      title: 'Vendor slab request',
+      tradeId: template.tradeId,
+      templateRevisionId: template.id,
+      scope: template.scope,
+      dueAt: '2099-08-01T15:00:00.000Z',
+      planRevisionIds: [plan.id],
+      costCodeIds: [choices.costCodes[0].id],
+      clientRequestId: randomUUID(),
+    });
+    const target = path + '/' + draft.packageId;
+    const profile = {
+      vendorId: null,
+      tradeIds: [template.tradeId],
+      regions: ['US-TX'],
+      insuranceValidThrough: '2099-08-01',
+      insuranceReviewReference: 'POL-100',
+      invitationConsent: true,
+      consentReference: 'CONS-100',
+      approvalReason: 'Reviewed qualification.',
+    };
+    const vendorPath = '/v1/enterprise/bidding/vendors';
+    const recipientA = 'concrete-a@example.test';
+    const recipientB = 'concrete-b@example.test';
+    const vendors = await Promise.all(
+      [recipientA, recipientB].map((recipientEmail, index) =>
+        ok(
+          'POST',
+          vendorPath,
+          201,
+          {
+            ...profile,
+            name: 'Private vendor ' + index,
+            recipientEmail,
+            clientRequestId: randomUUID(),
+          },
+          0,
+        ),
+      ),
+    );
+    const invitationList = await ok('POST', target + '/invitations', 201, {
+      region: 'US-TX',
+      vendorIds: vendors.map(({ vendorId }) => vendorId),
+      clientRequestId: randomUUID(),
+    });
+    const recipient = new Map<string, string>(
+      invitationList.items.map((row: { id: string; recipientEmail: string }) => [
+        row.id,
+        row.recipientEmail,
+      ]),
+    );
+    const command = { invitationIds: [...recipient.keys()], clientRequestId: randomUUID() };
+    expect(
+      (await api('POST', target + '/deliveries', command, draft.packageRevision)).statusCode,
+    ).toBe(409);
+    const frozen = await ok(
+      'POST',
+      target + '/issue',
+      201,
+      {
+        reason: 'Completed the work scope review.',
+        clientRequestId: randomUUID(),
+      },
+      draft.packageRevision,
+    );
+    expect(
+      (await api('POST', target + '/deliveries', command, draft.packageRevision)).statusCode,
+    ).toBe(412);
+    expect(
+      (await api('POST', target + '/deliveries', command, frozen.packageRevision, reviewer))
+        .statusCode,
+    ).toBe(403);
+    expect(
+      (await api('POST', target + '/deliveries', command, frozen.packageRevision, outsider.owner))
+        .statusCode,
+    ).toBe(404);
+    const sends = await Promise.all([
+      api('POST', target + '/deliveries', command, frozen.packageRevision),
+      api(
+        'POST',
+        target + '/deliveries',
+        { ...command, invitationIds: [...command.invitationIds, command.invitationIds[0]] },
+        frozen.packageRevision,
+      ),
+    ]);
+    expect(
+      sends.map(({ statusCode }) => statusCode).sort(),
+      sends.map(({ body }) => body).join('\n'),
+    ).toEqual([200, 201]);
+    const queued = sends[0]!.json();
+    expect(sends[1]!.json()).toEqual(queued);
+    expect(queued.items).toHaveLength(2);
+    expect(
+      queued.items.every(
+        (row: { delivery: string; issueId: string }) =>
+          row.delivery === 'queued' && row.issueId === frozen.issue.id,
+      ),
+    ).toBe(true);
+    expect(JSON.stringify(queued)).not.toContain(recipientA);
+    const tasks = buildTaskList({
+      platformDb: context.platformDb.db,
+      mail: context.mail,
+      mailer: createMailerClient(null),
+      config: context.config,
+    });
+    const runWorker = () =>
+      runOnce({
+        connectionString: workerConnectionString(platformTestUrl()),
+        noHandleSignals: true,
+        concurrency: 1,
+        taskList: { 'bid.rfq_delivery_queued': tasks['bid.rfq_delivery_queued']! },
+        logger: new Logger(() => () => {}),
+      });
+    const before = context.mail.sent.length;
+    await runWorker();
+    await runWorker();
+    const mail = context.mail.sent.slice(before);
+    expect(mail).toHaveLength(2);
+    const received = await ok('GET', target + '/deliveries', 200);
+    const links = received.items.map(
+      (row: { invitationId: string; id: string; delivery: string }) => {
+        expect(row.delivery).toBe('confirmed');
+        const message = mail.find(({ to }) => to === recipient.get(row.invitationId));
+        expect(message).toBeDefined();
+        expect(message!.text).not.toContain(message!.to === recipientA ? recipientB : recipientA);
+        expect(message!.text).not.toContain('Internal commitment allowance');
+        const href = message!.text?.match(/https?:\/\/\S+#rfq=[a-zA-Z0-9_-]+/)?.[0];
+        expect(href).toBeDefined();
+        const link = new URL(href!);
+        expect(link.pathname).toBe('/portal/vendor/rfqs/' + row.id);
+        expect(message!.text).not.toContain(
+          received.items.find((result: { id: string }) => result.id !== row.id).id,
+        );
+        return {
+          path: '/v1' + link.pathname,
+          token: new URLSearchParams(link.hash.slice(1)).get('rfq'),
+          to: message!.to,
+        };
+      },
+    );
+    expect(links[0].token).not.toBe(links[1].token);
+    const guest = (path: string, token: string) =>
+      call(context, 'POST', path, {
+        body: { token },
+        headers: { origin: context.config.appOrigin },
+      });
+    const first = links.find((link: { to: string }) => link.to === recipientA);
+    const second = links.find((link: { to: string }) => link.to === recipientB);
+    expect((await guest(first.path, second.token)).statusCode).toBe(404);
+    expect((await guest(second.path, first.token)).statusCode).toBe(404);
+    const preview = await guest(first.path, first.token);
+    expect(preview.statusCode, preview.body).toBe(200);
+    expect(preview.json()).toMatchObject({
+      title: draft.title,
+      scope: draft.scope,
+      documents: [{ versionId: plan.id, filename: 'slab-approved.pdf' }],
+    });
+    expect(preview.body).not.toMatch(
+      /costCode|allowance|internal-notes|example.test|Private vendor/i,
+    );
+    const pdf = await guest(first.path + '/documents/' + plan.id, first.token);
+    expect(pdf.statusCode, pdf.body).toBe(200);
+    expect(pdf.rawPayload).toEqual(planBytes);
+    expect((await guest(first.path + '/documents/' + extra.id, first.token)).statusCode).toBe(404);
+    const recorded = await context.owner.client`
+      select payload from public.domain_events where org_id = ${company.orgId} and event_type = 'bid.rfq_delivery_queued'
+    `;
+    expect(recorded).toHaveLength(2);
+    for (const forbidden of [first.token, second.token, recipientA, recipientB])
+      expect(JSON.stringify(recorded)).not.toContain(forbidden);
+    await ok(
+      'POST',
+      vendorPath,
+      201,
+      {
+        ...profile,
+        vendorId: vendors[0].vendorId,
+        name: 'Private vendor 0',
+        recipientEmail: recipientA,
+        invitationConsent: false,
+        consentReference: '',
+        clientRequestId: randomUUID(),
+        approvalReason: 'Consent withdrawn after sending.',
+      },
+      1,
+    );
+    expect((await guest(first.path, first.token)).statusCode).toBe(404);
+    expect((await guest(second.path, second.token)).statusCode).toBe(200);
   });
 });

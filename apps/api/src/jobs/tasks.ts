@@ -91,6 +91,8 @@ import { ProjectProposalPacketEvent, deliverProjectProposalPacket, notifyAccepte
 import { EstimateBudgetConversionEvent, notifyEstimateBudgetConversion } from '../modules/enterprise/estimateBudgetConversionEvents';
 import { processTakeoffImageSource, TakeoffRasterEvent } from '../modules/enterprise/takeoffRasterProcessing';
 import { ReviewedRfqEvent, notifyReviewedRfq } from '../modules/enterprise/reviewedRfqNotifications';
+import { RfqInvitationEvent, notifyRfqInvitationReceipt } from '../modules/enterprise/rfqInvitationNotifications';
+import { RfqDeliveryEvent, deliverReviewedRfq } from '../modules/enterprise/rfqDeliveryWorker';
 import { JOB_TASKS, type JobTask } from './outbox';
 import { outreachTasks } from './outreach';
 import { permitSourcesTasks } from './permitSources';
@@ -1279,6 +1281,13 @@ const HANDLERS: Record<JobTask, Handler> = {
     await processTakeoffImageSource((fn) => inOrg(deps, payload.orgId, fn), payload.orgId, event, {
       ...adapters, lastAttempt: helpers.job.attempts >= helpers.job.max_attempts,
     });
+  },
+  'bid.rfq_delivery_queued': async (payload, deps) => {
+    await deliverReviewedRfq(deps, payload.orgId, RfqDeliveryEvent.parse(payload));
+  },
+  'bid.vendor_invitations_prepared': async (payload, deps) => {
+    const event = RfqInvitationEvent.parse(payload);
+    await inOrg(deps, payload.orgId, (tx) => notifyRfqInvitationReceipt(tx, payload.orgId, payload.eventId, event));
   },
   'bid.rfq_prepared': notifyRfq,
   'bid.rfq_issue_frozen': notifyRfq,

@@ -1,0 +1,49 @@
+import { z } from 'zod';
+
+export const SendReviewedRfq = z.strictObject({
+  invitationIds: z.array(z.uuid()).min(1).max(50),
+  clientRequestId: z.uuid(),
+});
+
+export const RfqDeliveryState = z.enum([
+  'queued',
+  'processing',
+  'confirmed',
+  'failed',
+  'unknown',
+  'not_connected',
+]);
+
+export const RfqDeliveryReceipt = z.object({
+  id: z.uuid(),
+  invitationId: z.uuid(),
+  issueId: z.uuid(),
+  delivery: RfqDeliveryState,
+  updatedAt: z.iso.datetime(),
+  createdAt: z.iso.datetime(),
+});
+
+export const RfqDeliveryList = z.object({ items: z.array(RfqDeliveryReceipt) });
+
+export const RfqVendorAccess = z.strictObject({
+  token: z.string().regex(/^[a-zA-Z0-9_-]{43}$/),
+});
+
+export const RfqVendorPacket = z.object({
+  reference: z.uuid(),
+  issuedAt: z.iso.datetime(),
+  dueAt: z.iso.datetime(),
+  title: z.string(),
+  trade: z.string(),
+  scope: z.string(),
+  documents: z.array(
+    z.object({
+      versionId: z.uuid(),
+      category: z.enum(['plans', 'specifications']),
+      title: z.string(),
+      filename: z.string(),
+      version: z.number().int().positive(),
+      sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    }),
+  ),
+});

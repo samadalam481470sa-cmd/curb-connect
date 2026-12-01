@@ -995,6 +995,20 @@
       "when": 1796601600110,
       "tag": "0141_drywall_materials",
       "breakpoints": true
+    },
+    {
+      "idx": 142,
+      "version": "7",
+      "when": 1796601600111,
+      "tag": "0142_enterprise_rfq_invitations",
+      "breakpoints": true
+    },
+    {
+      "idx": 143,
+      "version": "7",
+      "when": 1796601600112,
+      "tag": "0143_enterprise_rfq_deliveries",
+      "breakpoints": true
     }
   ]
 }

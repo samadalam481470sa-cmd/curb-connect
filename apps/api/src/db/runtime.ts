@@ -103,6 +103,7 @@ export const PLATFORM_OPERATIONS = [
   'portal.selections',
   /** A bearer grant opens only its current, approved project photo derivatives. */
   'portal.jobsite_gallery',
+  'portal.vendor_reviewed_rfq',
   'portal.homeowner_finance',
   'portal.homeowner_estimate_proposal',
   'portal.homeowner_estimate_questionnaire',

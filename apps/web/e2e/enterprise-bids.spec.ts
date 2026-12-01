@@ -599,3 +599,298 @@ test('prepares and freezes a reviewed RFQ with the original plan revision', asyn
   await expect(saved.getByRole('link', { name: /New_floor\.pdf/ })).toHaveCount(0);
   await expect(saved.getByText(/Cost codes 09 · Flooring/)).toBeVisible();
 });
+
+test('reviews vendor eligibility and saves a scoped RFQ invitation', async ({ page, baseURL }) => {
+  const fixtureDirectory = process.env.E2E_RFQ_SCANNER_FIXTURES;
+  test.skip(
+    process.env.E2E_ENTERPRISE_DEV !== '1' || !fixtureDirectory,
+    'Requires a seeded workspace and the isolated plan scanner fixtures.',
+  );
+  test.setTimeout(120_000);
+  const origin = new URL(baseURL ?? 'http://localhost:3000').origin;
+  async function api(
+    method: string,
+    path: string,
+    status: number,
+    data?: object,
+    revision?: number,
+  ) {
+    const response = await page.request.fetch('/v1' + path, {
+      method,
+      data,
+      headers: { origin, ...(revision === undefined ? {} : { 'if-match': String(revision) }) },
+    });
+    expect(response.status(), await response.text()).toBe(status);
+    return response.json();
+  }
+  await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise');
+  if (process.env.FIELDPRO_E2E_EVIDENCE_ACTORS === '1')
+    await chooseDevIdentity(page, 'demo-roof-owner');
+  await page.waitForURL('**/enterprise');
+  await expect(page.getByRole('heading', { name: 'Commercial Construction Suite' })).toBeVisible();
+  if (!(await api('GET', '/enterprise/status', 200)).enabled)
+    await api('PUT', '/enterprise/status', 200, { enabled: true });
+  const marker = randomUUID().slice(0, 8);
+  const project = await api('POST', '/enterprise/projects', 201, {
+    name: 'RFQ invitations ' + marker,
+  });
+  const root = '/enterprise/projects/' + project.id;
+  const trade = 'Finish work ' + marker;
+  const template = await api(
+    'POST',
+    '/enterprise/bidding/scope-templates',
+    201,
+    {
+      tradeId: null,
+      trade,
+      name: 'Reviewed finish work',
+      scope: 'Supply approved labor and materials.',
+      reason: 'Verified trade scope.',
+      clientRequestId: randomUUID(),
+    },
+    0,
+  );
+  const contents = await readFile(join(fixtureDirectory!, 'plan-a.pdf'));
+  const plan = await api('POST', root + '/documents', 201, {
+    title: 'Finish plan',
+    category: 'plans',
+    filename: 'Finish_plan.pdf',
+    contentBase64: contents.toString('base64'),
+    clientRequestId: randomUUID(),
+  });
+  expect(plan.scanStatus).toBe('clean');
+  await api('POST', root + '/document-versions/' + plan.id + '/review', 200, {
+    decision: 'approved',
+    note: 'Reviewed this plan revision.',
+  });
+  await api('POST', root + '/purchase-cost-codes', 201, { code: '09', label: 'Finish work' });
+  const reviewed = root + '/reviewed-rfqs';
+  const options = await api('GET', reviewed + '/options', 200);
+  const draft = await api('POST', reviewed, 201, {
+    tradeId: template.tradeId,
+    templateRevisionId: template.id,
+    title: 'Finish invitation ' + marker,
+    scope: template.scope,
+    dueAt: '2099-07-10T15:35:00.000Z',
+    planRevisionIds: [plan.id],
+    costCodeIds: [options.costCodes[0].id],
+    clientRequestId: randomUUID(),
+  });
+  const blocked = 'Out-of-region ' + marker;
+  await api(
+    'POST',
+    '/enterprise/bidding/vendors',
+    201,
+    {
+      vendorId: null,
+      name: blocked,
+      recipientEmail: 'excluded-' + marker + '@example.test',
+      tradeIds: [template.tradeId],
+      regions: ['US-NY'],
+      invitationConsent: false,
+      consentReference: '',
+      insuranceValidThrough: null,
+      insuranceReviewReference: '',
+      approvalReason: 'Recorded the current limitations.',
+      clientRequestId: randomUUID(),
+    },
+    0,
+  );
+
+  await page.goto('/enterprise/bids');
+  await page
+    .getByRole('combobox', { name: 'Commercial project', exact: true })
+    .selectOption(project.id);
+  await page.getByText('Reviewed RFQs', { exact: true }).click();
+  await page.getByText('Approve vendor qualifications', { exact: true }).click();
+  const profile = page.getByRole('form', { name: 'Approve RFQ vendor' });
+  const name = 'Qualified finish vendor ' + marker;
+  const email = 'approved-' + marker + '@example.test';
+  await profile.getByLabel('Vendor name').fill(name);
+  await profile.getByLabel('Invitation email').fill(email);
+  await profile.getByRole('checkbox', { name: trade, exact: true }).check();
+  await profile.getByLabel('Service regions, separated by commas').fill('US-TX');
+  await profile.getByLabel('Insurance valid through').fill('2099-07-10');
+  await profile.getByLabel('Insurance review reference').fill('Reviewed fictional COI');
+  await profile.getByLabel('Recipient consents to RFQ invitations').check();
+  await profile.getByLabel('Consent reference').fill('Recorded test recipient consent');
+  await profile
+    .getByLabel('Qualification review reason')
+    .fill('The approved trade, insurance and consent were reviewed.');
+  await profile.getByRole('button', { name: 'Save reviewed qualification' }).click();
+  await expect(profile.getByText('Approved qualification revision 1')).toBeVisible();
+
+  const panel = page.getByRole('region', { name: draft.title + ' reviewed RFQ' });
+  await panel.getByText('Qualify and invite vendors', { exact: true }).click();
+  await panel.getByRole('textbox', { name: 'Procurement region' }).fill('US-TX');
+  await panel.getByRole('button', { name: 'Check vendor eligibility' }).click();
+  const excluded = panel.getByRole('checkbox', {
+    name: new RegExp(blocked + '.*Outside procurement region'),
+  });
+  await expect(excluded).toBeDisabled();
+  const eligible = panel.getByRole('checkbox', { name: name + ' · Eligible', exact: true });
+  await eligible.check();
+  await panel.getByRole('button', { name: 'Save recipient invitations' }).click();
+  const receipts = panel.getByRole('list', { name: 'Saved recipient invitations' });
+  await expect(receipts.getByRole('listitem')).toHaveCount(1);
+  await expect(receipts).toContainText(name + ' · ' + email);
+  await expect(receipts).not.toContainText(blocked);
+});
+
+test('sends an approved vendor link and opens the exact plan in a guest browser', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const fixtureDirectory = process.env.E2E_RFQ_SCANNER_FIXTURES;
+  const inboxDirectory = process.env.E2E_RFQ_DELIVERY_INBOX;
+  test.skip(
+    process.env.E2E_ENTERPRISE_DEV !== '1' || !fixtureDirectory || !inboxDirectory,
+    'Requires the isolated PDF scanner and local vendor outbox.',
+  );
+  test.setTimeout(140_000);
+  const origin = new URL(baseURL ?? 'http://localhost:3000').origin;
+  async function api(
+    method: string,
+    path: string,
+    status: number,
+    data?: object,
+    revision?: number,
+  ) {
+    const response = await page.request.fetch('/v1' + path, {
+      method,
+      data,
+      headers: { origin, ...(revision === undefined ? {} : { 'if-match': String(revision) }) },
+    });
+    expect(response.status(), await response.text()).toBe(status);
+    return response.json();
+  }
+  await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise');
+  if (process.env.FIELDPRO_E2E_EVIDENCE_ACTORS === '1')
+    await chooseDevIdentity(page, 'demo-roof-owner');
+  await page.waitForURL('**/enterprise');
+  await expect(page.getByRole('heading', { name: 'Commercial Construction Suite' })).toBeVisible();
+  if (!(await api('GET', '/enterprise/status', 200)).enabled)
+    await api('PUT', '/enterprise/status', 200, { enabled: true });
+  const marker = randomUUID().slice(0, 8);
+  const project = await api('POST', '/enterprise/projects', 201, {
+    name: 'Vendor dispatch ' + marker,
+  });
+  const root = '/enterprise/projects/' + project.id;
+  const template = await api(
+    'POST',
+    '/enterprise/bidding/scope-templates',
+    201,
+    {
+      tradeId: null,
+      trade: 'Foundation ' + marker,
+      name: 'Foundation scope',
+      scope: 'Furnish the foundation per the approved plan.',
+      reason: 'Reviewed the procurement scope.',
+      clientRequestId: randomUUID(),
+    },
+    0,
+  );
+  const planBytes = await readFile(join(fixtureDirectory!, 'plan-a.pdf'));
+  const plan = await api('POST', root + '/documents', 201, {
+    title: 'Foundation plan',
+    category: 'plans',
+    filename: 'Foundation.pdf',
+    contentBase64: planBytes.toString('base64'),
+    clientRequestId: randomUUID(),
+  });
+  expect(plan.scanStatus).toBe('clean');
+  await api('POST', root + '/document-versions/' + plan.id + '/review', 200, {
+    decision: 'approved',
+    note: 'Reviewed for vendor delivery.',
+  });
+  await api('POST', root + '/purchase-cost-codes', 201, {
+    code: '03',
+    label: 'Private cost center',
+  });
+  const reviewed = root + '/reviewed-rfqs';
+  const options = await api('GET', reviewed + '/options', 200);
+  const draft = await api('POST', reviewed, 201, {
+    tradeId: template.tradeId,
+    templateRevisionId: template.id,
+    title: 'Foundation RFQ ' + marker,
+    scope: template.scope,
+    dueAt: '2099-08-10T15:35:00.000Z',
+    planRevisionIds: [plan.id],
+    costCodeIds: [options.costCodes[0].id],
+    clientRequestId: randomUUID(),
+  });
+  const vendorName = 'Approved foundation team ' + marker;
+  const recipient = 'approved-dispatch-' + marker + '@example.test';
+  const vendor = await api(
+    'POST',
+    '/enterprise/bidding/vendors',
+    201,
+    {
+      vendorId: null,
+      name: vendorName,
+      recipientEmail: recipient,
+      tradeIds: [template.tradeId],
+      regions: ['US-TX'],
+      invitationConsent: true,
+      consentReference: 'Reviewed vendor consent.',
+      insuranceValidThrough: '2099-08-10',
+      insuranceReviewReference: 'Reviewed insurance.',
+      approvalReason: 'Approved the recorded vendor qualification.',
+      clientRequestId: randomUUID(),
+    },
+    0,
+  );
+  const target = reviewed + '/' + draft.packageId;
+  await api('POST', target + '/invitations', 201, {
+    vendorIds: [vendor.vendorId],
+    region: 'US-TX',
+    clientRequestId: randomUUID(),
+  });
+  await api(
+    'POST',
+    target + '/issue',
+    201,
+    {
+      reason: 'Reviewed the clean plan and document history.',
+      clientRequestId: randomUUID(),
+    },
+    draft.packageRevision,
+  );
+
+  await page.goto('/enterprise/bids');
+  await page
+    .getByRole('combobox', { name: 'Commercial project', exact: true })
+    .selectOption(project.id);
+  await page.getByText('Reviewed RFQs', { exact: true }).click();
+  const panel = page.getByRole('region', { name: draft.title + ' reviewed RFQ' });
+  await panel.getByText('Qualify and invite vendors', { exact: true }).click();
+  const delivery = panel.getByRole('region', { name: 'RFQ secure delivery' });
+  await delivery
+    .getByRole('checkbox', { name: vendorName + ' · ' + recipient, exact: true })
+    .check();
+  await delivery.getByRole('button', { name: 'Send private RFQ links' }).click();
+  await expect(delivery.getByText(/Accepted by mail service/)).toBeVisible({ timeout: 30_000 });
+
+  const recordPath = join(inboxDirectory!, recipient + '.json');
+  const note = JSON.parse(await readFile(recordPath, 'utf8'));
+  const link = note.text.match(/https?:\/\/\S+#rfq=[a-zA-Z0-9_-]+/)?.[0];
+  expect(Boolean(link)).toBe(true);
+  const guest = await browser.newContext({ baseURL: origin });
+  try {
+    const visitor = await guest.newPage();
+    await visitor.goto(link);
+    await expect(visitor.getByRole('heading', { name: draft.title })).toBeVisible();
+    await expect(visitor.getByText(template.scope, { exact: true })).toBeVisible();
+    await expect(visitor.getByText('Private cost center')).toHaveCount(0);
+    const download = visitor.waitForEvent('download');
+    await visitor.getByRole('button', { name: 'Download Foundation.pdf' }).click();
+    expect(await readFile(await (await download).path())).toEqual(planBytes);
+    const unauthenticated = new URL(link);
+    unauthenticated.hash = '';
+    await visitor.goto(unauthenticated.toString());
+    await expect(visitor.getByText('This RFQ link is unavailable.')).toBeVisible();
+  } finally {
+    await guest.close();
+  }
+});
