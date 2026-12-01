@@ -81,3 +81,16 @@ export const CAD_TAKEOFF_FIXTURE =
     0,
     'EOF',
   ].join('\n') + '\n';
+
+const classicEntities = [
+  [0, 'POLYLINE'], [8, 'FLOOR'], [66, 1], [70, 1],
+  [0, 'VERTEX'], [8, 'FLOOR'], [10, 0], [20, 0], [30, 0],
+  [0, 'VERTEX'], [8, 'FLOOR'], [10, 24], [20, 0], [30, 0],
+  [0, 'VERTEX'], [8, 'FLOOR'], [10, 24], [20, 12], [30, 0],
+  [0, 'SEQEND'], [8, 'FLOOR'],
+].flat().join('\n') + '\n';
+
+export const CLASSIC_CAD_TAKEOFF_FIXTURE = CAD_TAKEOFF_FIXTURE.replace(
+  /0\nLWPOLYLINE\n[\s\S]+?(?=0\nLINE\n)/,
+  classicEntities,
+);

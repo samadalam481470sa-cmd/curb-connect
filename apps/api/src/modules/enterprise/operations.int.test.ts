@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import { sha256Hex } from '@fieldline/pdf';
 import { withPlanDocument } from '../../services/plan-pdf';
 import { extractPlanGeometry } from '../../services/plan-geometry';
-import { CAD_TAKEOFF_FIXTURE } from '../../../test/fixtures/takeoff-cad';
+import { CAD_TAKEOFF_FIXTURE, CLASSIC_CAD_TAKEOFF_FIXTURE } from '../../../test/fixtures/takeoff-cad';
 import { pdfFromContent, pdfFromPages } from '../../../test/fixtures/plan-pdf';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -4967,6 +4967,16 @@ describe('Enterprise takeoff CAD plan sources', () => {
       contentBase64: Buffer.from(unsupported).toString('base64'), clientRequestId: randomUUID() });
     expect(malformedResponse.statusCode, malformedResponse.body).toBe(201);
     expect(unsupportedResponse.statusCode, unsupportedResponse.body).toBe(201);
+    const classic = Buffer.from(CLASSIC_CAD_TAKEOFF_FIXTURE);
+    const truncated = Buffer.from(CLASSIC_CAD_TAKEOFF_FIXTURE.replace('SEQEND\n', 'LINE\n'));
+    const uploadClassic = (payload: Buffer, title: string) => after(route, {
+      ...input, title, filename: 'cad-legacy.dxf',
+      contentBase64: payload.toString('base64'), clientRequestId: randomUUID(),
+    });
+    const classicResponse = await uploadClassic(classic, 'Closed classic polyline');
+    const truncatedResponse = await uploadClassic(truncated, 'Classic polyline missing its terminator');
+    expect(classicResponse.statusCode, classicResponse.body).toBe(201);
+    expect(truncatedResponse.statusCode, truncatedResponse.body).toBe(201);
     const seen: string[] = [];
     const tasks = buildTaskList({
       platformDb: ctx.platformDb.db, mail: ctx.mail, mailer: createMailerClient(null),
@@ -4980,17 +4990,31 @@ describe('Enterprise takeoff CAD plan sources', () => {
       concurrency: 1, noHandleSignals: true, logger: new Logger(() => () => {}),
     });
     expect(seen).toEqual(expect.arrayContaining([sha256Hex(bytes), sha256Hex(Buffer.from(unsupported)),
-      sha256Hex(Buffer.from(malformed))]));
+      sha256Hex(Buffer.from(malformed)), sha256Hex(classic), sha256Hex(truncated)]));
     const results = (await call(ctx, 'GET', route, { as: estimator })).json().items;
     expect(results).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: queued.id, state: 'ready', documentVersionId: queued.id,
         cadWidthPoints: 1248, cadHeightPoints: 648, cadUnits: 'feet' }),
       expect.objectContaining({ id: malformedResponse.json().id, state: 'rejected', errorCode: 'invalid_cad' }),
       expect.objectContaining({ id: unsupportedResponse.json().id, state: 'rejected', errorCode: 'unsupported_cad' }),
+      expect.objectContaining({ id: classicResponse.json().id, state: 'ready',
+        documentVersionId: classicResponse.json().id, cadWidthPoints: 1248, cadHeightPoints: 648, cadUnits: 'feet' }),
+      expect.objectContaining({ id: truncatedResponse.json().id, state: 'rejected', errorCode: 'invalid_cad' }),
     ]));
     expect((await call(ctx, 'GET', root + '/takeoff/image-sources', { as: estimator })).json().items).toEqual([]);
     const source = (await call(ctx, 'GET', root + '/takeoff/sources', { as: estimator })).json().items;
-    expect(source).toEqual([expect.objectContaining({ filename: 'cad-a.pdf', scanStatus: 'clean', versionId: queued.id })]);
+    expect(source).toHaveLength(2);
+    expect(source).toEqual(expect.arrayContaining([
+      expect.objectContaining({ filename: 'cad-a.pdf', scanStatus: 'clean', versionId: queued.id }),
+      expect.objectContaining({ filename: 'cad-legacy.pdf', scanStatus: 'clean', versionId: classicResponse.json().id }),
+    ]));
+    const classicPdf = await call(ctx, 'GET',
+      root + '/document-versions/' + classicResponse.json().id + '/download', { as: estimator });
+    expect(classicPdf.statusCode, classicPdf.body).toBe(200);
+    const classicVector = await extractPlanGeometry(new Uint8Array(classicPdf.rawPayload));
+    expect(classicVector[0]?.segments.some(({ x1, y1, x2, y2 }) =>
+      Math.abs(Math.abs(x1 - x2) - 1200) < 0.01 && Math.abs(Math.abs(y1 - y2) - 600) < 0.01,
+    )).toBe(true);
     const pdf = await call(ctx, 'GET', root + '/document-versions/' + queued.id + '/download', { as: estimator });
     expect(pdf.statusCode, pdf.body).toBe(200);
     const vector = await extractPlanGeometry(new Uint8Array(pdf.rawPayload));

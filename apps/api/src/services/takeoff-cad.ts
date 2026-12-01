@@ -151,15 +151,57 @@ function stroke(kind: string, groups: Group[]): CadStroke {
   throw new TakeoffCadError('unsupported_cad');
 }
 
+function entityEnd(groups: Group[], start: number) {
+  let end = start + 1;
+  while (groups[end] && groups[end]![0] !== 0) end += 1;
+  return end;
+}
+
+function classicPolyline(groups: Group[], header: Group[], start: number) {
+  ensurePlanar(header);
+  const flags = numberOr(header, 70, 0);
+  const supportedFlags = [0, 1, 128, 129];
+  if (
+    !supportedFlags.includes(flags) ||
+    [40, 41].some((code) => numberOr(header, code, 0) !== 0)
+  )
+    throw new TakeoffCadError('unsupported_cad');
+
+  const points: CadPoint[] = [];
+  let end = start;
+  while (groups[end]?.[1] === 'VERTEX') {
+    const next = entityEnd(groups, end);
+    const vertex = groups.slice(end + 1, next);
+    ensurePlanar(vertex);
+    if ([30, 40, 41, 42, 70].some((code) => numberOr(vertex, code, 0) !== 0))
+      throw new TakeoffCadError('unsupported_cad');
+    points.push([numeric(get(vertex, 10)), numeric(get(vertex, 20))]);
+    if (points.length > maxStrokes) throw new TakeoffCadError('cad_too_complex');
+    end = next;
+  }
+  if (points.length < 2 || groups[end]?.[1] !== 'SEQEND')
+    throw new TakeoffCadError('invalid_cad');
+
+  const shape: CadStroke = { kind: 'polyline', points, closed: Boolean(flags & 1) };
+  return { shape, end: entityEnd(groups, end) };
+}
+
 function drawables(groups: Group[]) {
   const strokes: CadStroke[] = [];
   for (let index = 0; index < groups.length; index += 1) {
     const [code, kind] = groups[index]!;
     if (code === 999) continue;
     if (code !== 0) throw new TakeoffCadError('invalid_cad');
-    const first = index + 1;
-    while (groups[index + 1] && groups[index + 1]![0] !== 0) index += 1;
-    strokes.push(stroke(kind, groups.slice(first, index + 1)));
+    const end = entityEnd(groups, index);
+    const fields = groups.slice(index + 1, end);
+    if (kind === 'POLYLINE') {
+      const classic = classicPolyline(groups, fields, end);
+      strokes.push(classic.shape);
+      index = classic.end - 1;
+    } else {
+      strokes.push(stroke(kind, fields));
+      index = end - 1;
+    }
     if (strokes.length > maxStrokes) throw new TakeoffCadError('cad_too_complex');
   }
   if (!strokes.length) throw new TakeoffCadError('unsupported_cad');
