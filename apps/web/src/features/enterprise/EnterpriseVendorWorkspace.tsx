@@ -18,6 +18,7 @@ const statuses: Record<VendorState, string> = {
   approved: 'Approved',
   rejected: 'Rejected',
   review_due: 'Review due',
+  suspended: 'Suspended',
 };
 
 export function EnterpriseVendorWorkspace({

@@ -883,6 +883,20 @@ it('freezes current qualification evidence and retains it when an expired creden
     reviewAt: suspensionInput.reviewAt,
     qualificationDecisionId: newestDecision.id,
   });
+  const suspendedDirectory = await call(
+    context,
+    'GET',
+    '/v1/enterprise/vendors/directory?status=suspended',
+    { as: review },
+  );
+  expect(suspendedDirectory.statusCode, suspendedDirectory.body).toBe(200);
+  expect(suspendedDirectory.json().items).toEqual([
+    expect.objectContaining({
+      id: vendorId,
+      status: 'suspended',
+      legalName: 'Utility Design Fixture',
+    }),
+  ]);
   const suspensionState = await call(context, 'GET', qualified, { as: review });
   expect(suspensionState.json()).toMatchObject({
     status: 'suspended',
