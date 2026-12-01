@@ -741,6 +741,8 @@ Desktop and mobile Chromium passed `reviews vendor eligibility and saves a scope
 
 The release rerun passed all six Chromium cases for issue freeze, invitation and vendor delivery on desktop and mobile. Fresh isolated development and test databases applied the full migration journal through 0143. The HVAC readiness migration keeps both checks under distinct names so a fresh install succeeds. [HVAC migration](../../../apps/api/drizzle/0139_hvac_split_visits.sql)
 
+The focused release follow-up passed all 11 field-task, HVAC visit and drywall cases. `delta sync returns newly completed tasks so the offline cache can drop them` confirms the native database timestamp comparison, and `refuses to start start-up until rough-in is complete, naming the phase` also exercises the direct completion path. [Field task integration](../../../apps/api/src/modules/projectManagement/fieldToday.int.test.ts) · [HVAC visit integration](../../../apps/api/src/modules/projectManagement/visits.int.test.ts) · [Drywall integration](../../../apps/api/src/modules/drywall/drywall.int.test.ts)
+
 ## Pending and blocked requirements already reviewed
 
 | Source                                                    | Status  | Requirement and remaining work                                                                                                                                                                                                                                              |
