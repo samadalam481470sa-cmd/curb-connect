@@ -28,7 +28,7 @@ ALTER TABLE public.schedule_tasks ADD COLUMN IF NOT EXISTS rescheduled_from_ends
 --> statement-breakpoint
 ALTER TABLE public.schedule_tasks ADD COLUMN IF NOT EXISTS rescheduled_at timestamptz;
 --> statement-breakpoint
-ALTER TABLE public.schedule_tasks ADD CONSTRAINT schedule_tasks_not_ready_reason_check CHECK (readiness_status <> 'not_ready' OR not_ready_reason IS NOT NULL);
+ALTER TABLE public.schedule_tasks ADD CONSTRAINT schedule_tasks_readiness_requires_reason_check CHECK (readiness_status <> 'not_ready' OR not_ready_reason IS NOT NULL);
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS schedule_tasks_org_id_job_id_trade_visit_sequence_idx ON public.schedule_tasks(org_id, job_id, trade, visit_sequence);
 --> statement-breakpoint
