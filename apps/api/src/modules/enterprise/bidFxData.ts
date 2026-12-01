@@ -46,5 +46,5 @@ export function convertBidMinor(amount: number, rate: ReturnType<typeof bidFxSou
     .times(rate.rate)
     .times(dec(10).pow(precision))
     .toDecimalPlaces(0, PricingDecimal.ROUND_HALF_UP);
-  return converted.greaterThan(Number.MAX_SAFE_INTEGER) ? null : converted.toNumber();
+  return converted.abs().greaterThan(Number.MAX_SAFE_INTEGER) ? null : converted.toNumber();
 }

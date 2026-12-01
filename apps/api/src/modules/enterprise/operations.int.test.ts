@@ -2239,9 +2239,14 @@ describe('Enterprise purchase awarded source lines', () => {
     }, award)).toThrow('quantity and unit price for MAT');
   });
 
-  it.each(['USD', 'JPY'])(
-    'copies the reconciled %s winning lines and tax, then commits the exact order total on issue',
-    async (currency) => {
+  it.each([
+    { currency: 'USD', selected: false },
+    { currency: 'JPY', selected: false },
+    { currency: 'USD', selected: true },
+    { currency: 'JPY', selected: true },
+  ])(
+    'copies $currency winning lines and tax, commits the exact total, and uses selected alternates $selected',
+    async ({ currency, selected }) => {
       const company = await createCompany(ctx);
       const projectId = await project(company, 'Approved line purchase');
       const owner = company.owner;
@@ -2278,7 +2283,12 @@ describe('Enterprise purchase awarded source lines', () => {
           { scopeCode: 'DECK', label: 'Decking package', unit: 'sq_yd', quantity: '1.25', unitPriceMinor: 12_001 },
           { scopeCode: 'HARD', label: 'Fastener pack', unit: 'ea', quantity: '2', unitPriceMinor: 10_000 },
         ],
-        alternates: [{ scopeCode: 'ALT', label: 'Optional finish', amountMinor: 5500, leadDays: null }],
+        alternates: [
+          { scopeCode: 'ALT', label: 'Optional finish', amountMinor: 5500, leadDays: null, inclusion: 'optional' },
+          { scopeCode: 'CREDIT', label: 'Reusable pallet credit', amountMinor: -1501, leadDays: null },
+          { scopeCode: 'UNPRICED', label: 'Unpriced extra', amountMinor: null, leadDays: null },
+          { scopeCode: 'INCLUDED', label: 'Included decking', amountMinor: 500, leadDays: null, inclusion: 'included' },
+        ],
         exclusions: ['Installation by others.'],
       };
       const quote = await post(path + '/quotes', {
@@ -2296,10 +2306,15 @@ describe('Enterprise purchase awarded source lines', () => {
         rationale: 'Reviewed complete supply scope.', exceptionNote: null, clientRequestId: randomUUID(),
       }, 2);
       expect(review.statusCode, review.body).toBe(201);
-      const prepare = () => post(path + '/award-approvals', {
+      const prepare = (codes = selected ? ['CREDIT', 'ALT'] : []) => post(path + '/award-approvals', {
         responseRevisionId: quoteId, costCodeId: configured.id,
         reason: 'Approved against the framing allowance.', clientRequestId: randomUUID(),
+        ...(codes.length && { alternateCodes: codes }),
       }, 3);
+      if (selected) {
+        for (const blocked of ['UNPRICED', 'INCLUDED', 'UNKNOWN'])
+          expect((await prepare([blocked])).statusCode).toBe(400);
+      }
       const recordRate = async (rate: string, expectedRevision: number) => {
         const reply = await post('/v1/enterprise/bidding/exchange-rates', {
           sourceCurrency: 'JPY', targetCurrency: 'USD', effectiveOn: asOf, rate, expectedRevision,
@@ -2317,7 +2332,7 @@ describe('Enterprise purchase awarded source lines', () => {
         await recordRate('0.00675', 0);
         const earlier = await prepare();
         expect(earlier.statusCode, earlier.body).toBe(201);
-        expect(earlier.json().amountMinor).toBe('25398');
+        expect(earlier.json().amountMinor).toBe(selected ? '28097' : '25398');
         await recordRate('0.00672', 1);
         const stale = await post(path + '/decision', {
           quoteId, approvalId: earlier.json().id, note: 'Previous approval used a different rate.',
@@ -2327,10 +2342,15 @@ describe('Enterprise purchase awarded source lines', () => {
       const approval = await prepare();
       expect(approval.statusCode, approval.body).toBe(201);
       const fx = approval.json().fxConversion;
+      const expectedTotal = currency === 'JPY' ? (selected ? 27972 : 25285) : (selected ? 41625 : 37626);
+      if (selected)
+        expect(approval.json().selectedAlternates).toMatchObject([
+          { scopeCode: 'ALT', amountMinor: 5500 }, { scopeCode: 'CREDIT', amountMinor: -1501 },
+        ]);
       if (currency === 'JPY') {
         expect(fx).toMatchObject({
           rate: { sourceCurrency: 'JPY', targetCurrency: 'USD', rate: '0.00672', revision: 2 },
-          sourceAmountMinor: '37626', budgetAmountMinor: '25285',
+          sourceAmountMinor: selected ? '41625' : '37626', budgetAmountMinor: String(expectedTotal),
         });
       }
       const decision = await post(path + '/decision', {
@@ -2338,6 +2358,7 @@ describe('Enterprise purchase awarded source lines', () => {
       }, 3);
       expect(decision.statusCode, decision.body).toBe(200);
       const award = decision.json().award;
+      expect(award.selectedAlternates).toEqual(approval.json().selectedAlternates);
       if (currency === 'JPY') {
         expect(award.fxConversion).toEqual(fx);
         await recordRate('0.007', 2);
@@ -2356,7 +2377,7 @@ describe('Enterprise purchase awarded source lines', () => {
       }, 4);
       expect(manualAddress.statusCode, manualAddress.body).toBe(400);
       expect((await post(order, { ...input, awardId: randomUUID() }, 4)).statusCode).toBe(404);
-      if (currency === 'JPY')
+      if (currency === 'JPY' || selected)
         expect((await post(order, { ...input, awardId: undefined }, 4)).statusCode).toBe(400);
       expect((await post(order, { ...input, costCode: '07' }, 4)).statusCode).toBe(400);
       const converted = await Promise.all([post(order, input, 4), post(order, input, 4)]);
@@ -2364,9 +2385,9 @@ describe('Enterprise purchase awarded source lines', () => {
       const drafted = converted[0]!.json();
       expect(converted[1]!.json()).toEqual(drafted);
       if (currency === 'JPY') {
-        expect(drafted).toMatchObject({ amountMinor: 25285, awardSource: {
+        expect(drafted).toMatchObject({ amountMinor: expectedTotal, awardSource: {
           awardId: award.id, quoteRevisionId: quoteId, approvalId: approval.json().id,
-          sourceTaxMinor: '2625', fxConversion: fx, baseMinor: '23521', taxMinor: '1764', totalMinor: '25285',
+          sourceTaxMinor: '2625', fxConversion: fx, baseMinor: '23521', taxMinor: '1764', totalMinor: String(expectedTotal),
           lines: [
             { scopeCode: 'DECK', unitPriceMinor: '8065', extendedMinor: '10081',
               sourceUnitPriceMinor: '12001', sourceExtendedMinor: '15001', costCode: '06' },
@@ -2374,21 +2395,27 @@ describe('Enterprise purchase awarded source lines', () => {
               sourceUnitPriceMinor: '10000', sourceExtendedMinor: '20000', costCode: '06' },
           ],
         } });
-      } else expect(drafted).toMatchObject({ amountMinor: 37626, awardSource: {
+      } else expect(drafted).toMatchObject({ amountMinor: expectedTotal, awardSource: {
         awardId: award.id, quoteRevisionId: quoteId, approvalId: approval.json().id,
-        baseMinor: '35001', taxMinor: '2625', totalMinor: '37626',
+        baseMinor: '35001', taxMinor: '2625', totalMinor: String(expectedTotal),
         lines: [
           { scopeCode: 'DECK', quantity: '1.25', unitPriceMinor: '12001', extendedMinor: '15001', costCode: '06' },
           { scopeCode: 'HARD', quantity: '2', unitPriceMinor: '10000', extendedMinor: '20000', costCode: '06' },
         ],
       } });
+      if (selected) {
+        expect(drafted.awardSource.alternateAdjustments).toMatchObject([
+          { scopeCode: 'ALT', costCode: '06', amountMinor: currency === 'JPY' ? '3696' : '5500' },
+          { scopeCode: 'CREDIT', costCode: '06', amountMinor: currency === 'JPY' ? '-1009' : '-1501' },
+        ]);
+      } else expect(drafted.awardSource.alternateAdjustments).toBeUndefined();
       const before = await call(ctx, 'GET', root + '/purchase-orders', { as: owner });
       expect(before.json().committedTotalMinor).toBe('0');
       const issued = await post(root + '/purchase-orders/' + drafted.id + '/issue', {}, 1);
       expect(issued.statusCode, issued.body).toBe(200);
       expect(issued.json().awardSource).toEqual(drafted.awardSource);
       const after = await call(ctx, 'GET', root + '/purchase-orders', { as: owner });
-      expect(after.json().committedTotalMinor).toBe(currency === 'JPY' ? '25285' : '37626');
+      expect(after.json().committedTotalMinor).toBe(String(expectedTotal));
       expect(after.json().items[0].awardSource).toEqual(drafted.awardSource);
     },
   );

@@ -135,7 +135,7 @@ test('compares normalized bid quantities and keeps missing vendor terms unavaila
   ]);
 });
 
-const approveAndCopyBid = (currency: 'USD' | 'JPY') => async ({ page, baseURL }: { page: Page; baseURL: string | undefined }) => {
+const approveAndCopyBid = (currency: 'USD' | 'JPY', selectAlternates = false) => async ({ page, baseURL }: { page: Page; baseURL: string | undefined }) => {
   test.skip(process.env.E2E_ENTERPRISE_DEV !== '1', 'Requires the seeded development company.');
   test.setTimeout(90_000);
   const origin = new URL(baseURL ?? 'http://localhost:3000').origin;
@@ -210,8 +210,9 @@ const approveAndCopyBid = (currency: 'USD' | 'JPY') => async ({ page, baseURL }:
       2,
     );
     const fxReference = 'Checked purchasing rate ' + token;
-    const fundedMinor = currency === 'JPY' ? 30240 : 45000;
-    const fundedDisplay = currency === 'JPY' ? '$302.40' : '$450.00';
+    const fundedMinor = selectAlternates ? 32927 : currency === 'JPY' ? 30240 : 45000;
+    const fundedDisplay = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+      .format(fundedMinor / 100);
     if (currency === 'JPY') {
       const rates = '/enterprise/bidding/exchange-rates';
       const existing = await api('GET', rates +
@@ -254,7 +255,11 @@ const approveAndCopyBid = (currency: 'USD' | 'JPY') => async ({ page, baseURL }:
               unitPriceMinor: 45000,
             },
           ],
-          alternates: [],
+          alternates: selectAlternates ? [
+            { scopeCode: 'ALT', label: 'Premium finish', amountMinor: 5500, leadDays: null, inclusion: 'optional' },
+            { scopeCode: 'CREDIT', label: 'Pallet credit', amountMinor: -1501, leadDays: null },
+            { scopeCode: 'UNPRICED', label: 'Unpriced finish', amountMinor: null, leadDays: null },
+          ] : [],
           exclusions: [],
         },
         clientRequestId: randomUUID(),
@@ -311,6 +316,12 @@ const approveAndCopyBid = (currency: 'USD' | 'JPY') => async ({ page, baseURL }:
     const approval = page.getByRole('region', { name: 'Bid award approval' });
     const form = approval.getByRole('form', { name: 'Record award approval' });
     await form.getByRole('combobox', { name: 'Budget cost code' }).selectOption(code.id);
+    if (selectAlternates) {
+      const scope = form.getByRole('group', { name: 'Alternate scope to award' });
+      await expect(scope.getByRole('checkbox', { name: /UNPRICED/ })).toBeDisabled();
+      await scope.getByRole('checkbox', { name: /^ALT/ }).check();
+      await scope.getByRole('checkbox', { name: /^CREDIT/ }).check();
+    }
     await form
       .getByLabel('Approval reason')
       .fill('Checked the current approved $1,000 scope allowance.');
@@ -321,6 +332,7 @@ const approveAndCopyBid = (currency: 'USD' | 'JPY') => async ({ page, baseURL }:
       await expect(approval.getByText(fxReference, { exact: false })).toBeVisible();
       await expect(approval.getByText(fundedDisplay, { exact: true })).toBeVisible();
     }
+    if (selectAlternates) await expect(approval.getByText('ALT, CREDIT', { exact: true })).toBeVisible();
     await page.getByLabel('Award or close reason').fill('Approved complete installation scope.');
     await record.click();
     const outcomes = page.getByRole('list', { name: 'Recorded award outcomes' });
@@ -377,6 +389,10 @@ const approveAndCopyBid = (currency: 'USD' | 'JPY') => async ({ page, baseURL }:
         await expect(order.getByText(fxReference, { exact: false })).toBeVisible();
         await expect(lines.getByText('JPY 45000 quoted', { exact: true })).toHaveCount(2);
       }
+      if (selectAlternates) {
+        await expect(lines.getByRole('row', { name: /ALT · Premium finish/ })).toContainText('$36.96');
+        await expect(lines.getByRole('row', { name: /CREDIT · Pallet credit/ })).toContainText('-$10.09');
+      }
       await order.getByRole('button', { name: 'Review and issue' }).click();
       await order.getByRole('button', { name: 'Issue purchase order' }).click();
       await expect(order.getByText('Issued · ' + fundedDisplay, { exact: true })).toBeVisible();
@@ -388,6 +404,8 @@ const approveAndCopyBid = (currency: 'USD' | 'JPY') => async ({ page, baseURL }:
 
 test('records the budget approval and exclusive outcome for a structured bid', approveAndCopyBid('USD'));
 test('uses the approved foreign-currency rate to issue the exact purchase total', approveAndCopyBid('JPY'));
+
+test('awards separately priced alternates and preserves signed purchase adjustments', approveAndCopyBid('JPY', true));
 
 test('selects and preserves a saved project delivery address on the awarded order', async ({
   page,

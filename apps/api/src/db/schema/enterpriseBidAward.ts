@@ -8,7 +8,7 @@ import {
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
-import type { BidAwardFxConversion, EnterpriseBidAwardBudget, EnterpriseBidAwardRecord } from '@fieldline/contracts';
+import type { BidAwardFxConversion, EnterpriseBidAwardBudget, EnterpriseBidAwardRecord, SelectedBidAwardAlternate } from '@fieldline/contracts';
 import type { z } from 'zod';
 
 const suite = pgSchema('enterprise_suite');
@@ -24,6 +24,7 @@ export const enterpriseBidAwardApprovals = suite.table('bid_award_approvals', {
   checkedPackageRevision: integer('checked_package_revision').notNull(),
   amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
   fxConversion: jsonb('fx_conversion').$type<z.infer<typeof BidAwardFxConversion>>(),
+  selectedAlternates: jsonb('selected_alternates').$type<SelectedBidAwardAlternate[]>().notNull().default([]),
   budget: jsonb('budget').$type<z.infer<typeof EnterpriseBidAwardBudget>>().notNull(),
   reason: text('reason').notNull(),
   approvedByUserId: uuid('approved_by_user_id').notNull(),
@@ -44,6 +45,7 @@ export const enterpriseBidApprovedAwards = suite.table('bid_approved_awards', {
     .$type<z.infer<typeof EnterpriseBidAwardRecord>['outcomes']>()
     .notNull(),
   fxConversion: jsonb('fx_conversion').$type<z.infer<typeof BidAwardFxConversion>>(),
+  selectedAlternates: jsonb('selected_alternates').$type<SelectedBidAwardAlternate[]>().notNull().default([]),
   budget: jsonb('budget').$type<z.infer<typeof EnterpriseBidAwardBudget>>().notNull(),
   awardedByUserId: uuid('awarded_by_user_id').notNull(),
   awardedAt: timestamp('awarded_at', { withTimezone: true }).notNull().defaultNow(),

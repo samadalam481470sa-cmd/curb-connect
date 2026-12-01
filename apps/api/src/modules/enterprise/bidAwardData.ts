@@ -3,6 +3,7 @@ import type {
   EnterpriseBidAwardApproval,
   EnterpriseBidAwardBudget,
   EnterpriseBidAwardRecord,
+  SelectedBidAwardAlternate,
 } from '@fieldline/contracts';
 import { and, asc, desc, eq, notExists, sql } from 'drizzle-orm';
 import type { z } from 'zod';
@@ -62,6 +63,7 @@ export function awardApprovalDto(row: Approval): z.infer<typeof EnterpriseBidAwa
     checkedPackageRevision: row.checkedPackageRevision,
     amountMinor: String(row.amountMinor),
     ...(row.fxConversion && { fxConversion: row.fxConversion }),
+    ...(row.selectedAlternates.length && { selectedAlternates: row.selectedAlternates }),
     budget: row.budget,
     reason: row.reason,
     approvedAt: row.approvedAt.toISOString(),
@@ -76,6 +78,7 @@ export function approvedAwardDto(row: Award): z.infer<typeof EnterpriseBidAwardR
     reason: row.reason,
     awardedAt: row.awardedAt.toISOString(),
     ...(row.fxConversion && { fxConversion: row.fxConversion }),
+    ...(row.selectedAlternates.length && { selectedAlternates: row.selectedAlternates }),
     outcomes: row.outcomes,
   };
 }
@@ -124,26 +127,43 @@ export async function qualifiedBid(
   return { quote, review };
 }
 
+export function selectAwardAlternates(
+  quote: typeof quotes.$inferSelect,
+  codes: string[],
+): SelectedBidAwardAlternate[] {
+  const quoted = new Map(quote.comparisonDetails?.alternates.map((item) => [item.scopeCode, item]));
+  return [...codes].sort().map((code) => {
+    const line = quoted.get(code);
+    if (!line || line.amountMinor === null || (line.inclusion && line.inclusion !== 'optional'))
+      throw problem('validation_failed', 'Choose a separately priced optional alternate for ' + code + '.');
+    return { ...line, amountMinor: line.amountMinor };
+  });
+}
+
 export async function awardQuoteFunding(
   tx: Tx,
   orgId: string,
   quote: typeof quotes.$inferSelect,
   companyDay: string,
+  alternates: SelectedBidAwardAlternate[],
 ): Promise<{ amountMinor: number; fxConversion: z.infer<typeof BidAwardFxConversion> | null }> {
+  const sourceAmount = alternates.reduce((sum, line) => sum + line.amountMinor, quote.amountMinor);
+  if (sourceAmount < 1 || sourceAmount > 1_000_000_000_000)
+    throw problem('conflict', 'The selected award amount falls outside the supported commitment range.');
   const currency = quote.comparisonDetails?.sourceCurrency ?? 'USD';
-  if (currency === 'USD') return { amountMinor: quote.amountMinor, fxConversion: null };
+  if (currency === 'USD') return { amountMinor: sourceAmount, fxConversion: null };
   await lockBidExchangeRates(tx, orgId);
   const rates = await loadBidFxRates(tx, orgId, [currency], 'USD', companyDay);
   const rate = rates.get(currency);
   if (!rate) throw problem('conflict', 'Record a current approved exchange rate to USD for this quote.');
-  const amountMinor = convertBidMinor(quote.amountMinor, rate);
+  const amountMinor = convertBidMinor(sourceAmount, rate);
   if (amountMinor === null || amountMinor < 1 || amountMinor > 1_000_000_000_000)
     throw problem('conflict', 'The converted quote total falls outside the supported USD commitment range.');
   return {
     amountMinor,
     fxConversion: {
       rate,
-      sourceAmountMinor: String(quote.amountMinor),
+      sourceAmountMinor: String(sourceAmount),
       budgetAmountMinor: String(amountMinor),
     },
   };
@@ -254,7 +274,7 @@ export async function createApprovedBidAward(
   const { quote, review } = await qualifiedBid(tx, scope, record.quoteId, record.companyDay);
   if (review.id !== approval.reviewId)
     throw problem('precondition_failed', 'Review the exact current bid before awarding.');
-  const funding = await awardQuoteFunding(tx, scope.orgId, quote, record.companyDay);
+  const funding = await awardQuoteFunding(tx, scope.orgId, quote, record.companyDay, approval.selectedAlternates);
   if (funding.amountMinor !== approval.amountMinor ||
       funding.fxConversion?.rate.id !== approval.fxConversion?.rate.id)
     throw problem('precondition_failed', 'The converted quote changed. Record a new award approval.');
@@ -285,6 +305,7 @@ export async function createApprovedBidAward(
       packageRevision: record.packageRevision + 1,
       reason: record.reason,
       fxConversion: funding.fxConversion,
+      selectedAlternates: approval.selectedAlternates,
       budget,
       awardedByUserId: record.userId,
       outcomes: responses.map(({ id }) => ({

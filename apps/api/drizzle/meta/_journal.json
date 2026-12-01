@@ -1114,6 +1114,13 @@
       "when": 1796601600127,
       "tag": "0158_enterprise_bid_award_currency",
       "breakpoints": true
+    },
+    {
+      "idx": 159,
+      "version": "7",
+      "when": 1796601600128,
+      "tag": "0159_enterprise_bid_award_alternates",
+      "breakpoints": true
     }
   ]
 }

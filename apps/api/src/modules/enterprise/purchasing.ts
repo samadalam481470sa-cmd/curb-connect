@@ -273,10 +273,7 @@ const enterprisePurchasingModule: FastifyPluginAsyncZod = async (app) => {
         if (!quote) throw problem('conflict', 'The awarded quote is unavailable.');
         const awardId = request.body.awardId;
         let awardSource;
-        if (quote.comparisonDetails?.sourceCurrency !== undefined &&
-            quote.comparisonDetails.sourceCurrency !== 'USD' && !awardId)
-          throw problem('validation_failed', 'Choose the approved currency award for this quote.');
-        if (awardId) {
+        if (awardId || quote.comparisonDetails) {
           const [approved] = await tx
             .select()
             .from(approvedAwards)
@@ -285,20 +282,27 @@ const enterprisePurchasingModule: FastifyPluginAsyncZod = async (app) => {
                 eq(approvedAwards.orgId, orgId),
                 eq(approvedAwards.projectId, projectId),
                 eq(approvedAwards.packageId, packageId),
-                eq(approvedAwards.id, awardId),
                 eq(approvedAwards.quoteId, quote.id),
                 eq(approvedAwards.packageRevision, pack.revision),
+                awardId ? eq(approvedAwards.id, awardId) : undefined,
               ),
             );
-          if (!approved) throw problem('not_found');
-          if (approved.budget.costCode !== request.body.costCode)
-            throw problem('validation_failed', 'Use the cost code approved for the awarded scope.');
-          awardSource = purchaseSourceLineSnapshot(quote, {
-            id: approved.id,
-            approvalId: approved.approvalId,
-            costCode: approved.budget.costCode,
-            fxConversion: approved.fxConversion,
-          });
+          const currency = quote.comparisonDetails?.sourceCurrency ?? 'USD';
+          if (!awardId && (currency !== 'USD' || approved?.selectedAlternates.length)) {
+            throw problem('validation_failed', 'Choose the approved award for the exact lines and adjustments.');
+          }
+          if (awardId) {
+            if (!approved) throw problem('not_found');
+            if (approved.budget.costCode !== request.body.costCode)
+              throw problem('validation_failed', 'Use the cost code approved for the awarded scope.');
+            awardSource = purchaseSourceLineSnapshot(quote, {
+              id: approved.id,
+              approvalId: approved.approvalId,
+              costCode: approved.budget.costCode,
+              fxConversion: approved.fxConversion,
+              selectedAlternates: approved.selectedAlternates,
+            });
+          }
         }
         const address = await resolvePurchaseDeliveryAddress(
           tx,

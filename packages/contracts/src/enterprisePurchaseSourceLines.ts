@@ -3,6 +3,7 @@ import { BidAwardFxConversion } from './enterpriseBidAward';
 import { BidComparisonLine, BidComparisonUnit } from './enterpriseBidComparison';
 
 const money = z.string().regex(/^\d+$/);
+const signed = z.string().regex(/^-?\d+$/);
 export const PurchaseSourceLine = z.strictObject({
   scopeCode: BidComparisonLine.shape.scopeCode,
   label: BidComparisonLine.shape.label,
@@ -21,6 +22,13 @@ export const PurchaseAwardSource = z.strictObject({
   currency: z.literal('USD'),
   fxConversion: BidAwardFxConversion.optional(),
   sourceTaxMinor: money.optional(),
+  alternateAdjustments: z.array(z.object({
+    scopeCode: BidComparisonLine.shape.scopeCode,
+    label: BidComparisonLine.shape.label,
+    amountMinor: signed,
+    sourceAmountMinor: signed.optional(),
+    costCode: z.string().min(1).max(24),
+  })).optional(),
   lines: z.array(PurchaseSourceLine).min(1).max(60),
   baseMinor: money,
   taxMinor: money,

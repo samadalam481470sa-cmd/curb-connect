@@ -1,4 +1,4 @@
-import { type BidAwardFxConversion, type BidComparisonDetails, PurchaseAwardSource } from '@fieldline/contracts';
+import { type BidAwardFxConversion, type BidComparisonDetails, type SelectedBidAwardAlternate, PurchaseAwardSource } from '@fieldline/contracts';
 import { dec, PricingDecimal } from '@fieldline/pricing';
 import type { z } from 'zod';
 import { problem } from '../../http/problem';
@@ -14,6 +14,7 @@ type Award = {
   approvalId: string;
   costCode: string;
   fxConversion?: z.infer<typeof BidAwardFxConversion> | null;
+  selectedAlternates?: SelectedBidAwardAlternate[];
 };
 
 export function purchaseSourceLineSnapshot(quote: Quote, award: Award) {
@@ -54,6 +55,11 @@ export function purchaseSourceLineSnapshot(quote: Quote, award: Award) {
       'The awarded lines and tax must reconcile to the approved order total.',
     );
   }
+  const selected = award.selectedAlternates ?? [];
+  const awardedTotal = selected.reduce((sum, line) => sum.plus(line.amountMinor), total);
+  if (awardedTotal.lt(1) || awardedTotal.gt(1_000_000_000_000)) {
+    throw problem('conflict', 'The awarded total falls outside the supported purchase range.');
+  }
   const identity = {
     awardId: award.id,
     quoteRevisionId: quote.id,
@@ -63,7 +69,7 @@ export function purchaseSourceLineSnapshot(quote: Quote, award: Award) {
   if (conversion) {
     if (source.sourceCurrency !== conversion.rate.sourceCurrency ||
         conversion.rate.targetCurrency !== 'USD' ||
-        conversion.sourceAmountMinor !== String(quote.amountMinor))
+        conversion.sourceAmountMinor !== awardedTotal.toFixed(0))
       throw problem('conflict', 'The award exchange rate does not match the winning quote.');
     const toUsd = (sourceMinor: number) => {
       const amount = convertBidMinor(sourceMinor, conversion.rate);
@@ -71,7 +77,7 @@ export function purchaseSourceLineSnapshot(quote: Quote, award: Award) {
         throw problem('conflict', 'The converted line price exceeds the supported purchase range.');
       return amount;
     };
-    const totalMinor = toUsd(total.toNumber());
+    const totalMinor = toUsd(awardedTotal.toNumber());
     if (String(totalMinor) !== conversion.budgetAmountMinor)
       throw problem('conflict', 'The converted winning quote does not reconcile to the approved award.');
     let sourceRunning = 0;
@@ -89,21 +95,42 @@ export function purchaseSourceLineSnapshot(quote: Quote, award: Award) {
         extendedMinor: String(extendedMinor),
       };
     });
+    const taxMinor = toUsd(total.toNumber()) - budgetRunning;
+    sourceRunning = total.toNumber();
+    let prior = budgetRunning + taxMinor;
+    const alternateAdjustments = selected.map(({ scopeCode, label, amountMinor }) => {
+      sourceRunning += amountMinor;
+      const converted = toUsd(sourceRunning);
+      const delta = converted - prior;
+      if (!Number.isSafeInteger(delta))
+        throw problem('conflict', 'The converted alternate exceeds the supported purchase range.');
+      prior = converted;
+      return {
+        scopeCode, label, amountMinor: String(delta), sourceAmountMinor: String(amountMinor),
+        costCode: award.costCode,
+      };
+    });
     return PurchaseAwardSource.parse({
       ...identity,
+      ...(alternateAdjustments.length && { alternateAdjustments }),
       fxConversion: conversion,
       sourceTaxMinor: String(source.taxMinor),
       lines: convertedLines,
       baseMinor: String(budgetRunning),
-      taxMinor: String(totalMinor - budgetRunning),
+      taxMinor: String(taxMinor),
       totalMinor: String(totalMinor),
     });
   }
   return PurchaseAwardSource.parse({
     ...identity,
+    ...(selected.length && {
+      alternateAdjustments: selected.map(({ scopeCode, label, amountMinor }) => ({
+        scopeCode, label, amountMinor: String(amountMinor), costCode: award.costCode,
+      })),
+    }),
     lines,
     baseMinor: base.toFixed(0),
     taxMinor: String(source.taxMinor),
-    totalMinor: total.toFixed(0),
+    totalMinor: awardedTotal.toFixed(0),
   });
 }

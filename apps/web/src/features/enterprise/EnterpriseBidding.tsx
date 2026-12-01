@@ -254,7 +254,7 @@ export function EnterpriseBidding({ projectId }: { projectId: string }) {
                     packageId={selectedId}
                     awardRevision={detail.data.package.revision}
                     awardId={detail.data.package.award?.id}
-                    requireAwardLines={Boolean(currentPackage.award?.fxConversion)}
+                    requireAwardLines={Boolean(currentPackage.award?.fxConversion || currentPackage.award?.selectedAlternates?.length)}
                   />
                 )}
               </>

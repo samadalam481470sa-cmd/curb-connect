@@ -50,6 +50,7 @@ import {
   createApprovedBidAward,
   qualifiedBid,
   scopedApprovedAwards,
+  selectAwardAlternates,
   scopedBidApproval,
 } from './bidAwardData';
 
@@ -485,6 +486,7 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
       schema: {
         tags: ['enterprise'],
         params: PackageParams,
+        querystring: z.object({ quoteId: z.uuid().optional() }),
         response: { 200: EnterpriseBidAwardOptions },
       },
     },
@@ -503,7 +505,18 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
             .orderBy(desc(awardApprovals.approvedAt))
             .limit(100),
         ]);
-        return { costCodes, approvals: rows.map(awardApprovalDto) };
+        const { quoteId } = request.query;
+        if (!quoteId) return { costCodes, approvals: rows.map(awardApprovalDto) };
+        const [quote] = await tx
+          .select({ comparisonDetails: quotes.comparisonDetails })
+          .from(quotes)
+          .where(and(quoteScope(scope.orgId, projectId, packageId), eq(quotes.id, quoteId)));
+        if (!quote) throw problem('not_found');
+        return {
+          costCodes,
+          approvals: rows.map(awardApprovalDto),
+          alternates: quote.comparisonDetails?.alternates ?? [],
+        };
       });
       return reply.header('cache-control', 'private, no-store').send(result);
     },
@@ -523,9 +536,13 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
     async (request, reply) => {
       const { projectId, packageId } = request.params;
       const expected = parseIfMatch(request);
-      const { responseRevisionId, costCodeId, reason, clientRequestId } = request.body;
+      const { alternateCodes = [], ...original } = request.body;
+      const { responseRevisionId, costCodeId, reason, clientRequestId } = original;
       const hash = createHash('sha256')
-        .update(JSON.stringify([expected, request.body]))
+        .update(JSON.stringify([expected, {
+          ...original,
+          ...(alternateCodes.length && { alternateCodes: [...alternateCodes].sort() }),
+        }]))
         .digest('hex');
       const result = await tenantTx(request, async (tx) => {
         const { org } = await requireBudgetProject(request, tx, projectId, true);
@@ -548,7 +565,8 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
         checkCollecting(pack);
         const { effectiveOn } = await companyPricing(tx, org.orgId);
         const { quote, review } = await qualifiedBid(tx, scope, responseRevisionId, effectiveOn);
-        const funding = await awardQuoteFunding(tx, org.orgId, quote, effectiveOn);
+        const selectedAlternates = selectAwardAlternates(quote, alternateCodes);
+        const funding = await awardQuoteFunding(tx, org.orgId, quote, effectiveOn, selectedAlternates);
         const budget = await bidAwardBudget(tx, scope, costCodeId, effectiveOn, funding.amountMinor);
         const [approval] = await tx
           .insert(awardApprovals)
@@ -560,6 +578,7 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
             checkedPackageRevision: expected,
             amountMinor: funding.amountMinor,
             fxConversion: funding.fxConversion,
+            selectedAlternates,
             budget,
             reason,
             approvedByUserId: org.userId,

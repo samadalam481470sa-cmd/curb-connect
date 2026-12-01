@@ -1,14 +1,23 @@
 import { z } from 'zod';
 import { BidFxRateSource } from './enterpriseBidFx';
+import { BidComparisonAlternate } from './enterpriseBidComparison';
 
 const id = z.uuid();
 const money = z.string().regex(/^\d+$/);
 const signed = z.string().regex(/^-?\d+$/);
 const reason = z.string().trim().min(3).max(1000);
 
+const alternateCodes = z.array(BidComparisonAlternate.shape.scopeCode).max(30)
+  .refine((codes) => new Set(codes).size === codes.length, 'Choose each alternate once.');
+export const SelectedBidAwardAlternate = BidComparisonAlternate.extend({
+  amountMinor: BidComparisonAlternate.shape.amountMinor.unwrap(),
+});
+export type SelectedBidAwardAlternate = z.infer<typeof SelectedBidAwardAlternate>;
+
 export const ApproveEnterpriseBidAward = z.strictObject({
   responseRevisionId: id,
   costCodeId: id,
+  alternateCodes: alternateCodes.optional(),
   reason,
   clientRequestId: id,
 });
@@ -35,12 +44,14 @@ export const EnterpriseBidAwardApproval = ApproveEnterpriseBidAward.omit({
   checkedPackageRevision: z.number().int().positive(),
   amountMinor: money,
   fxConversion: BidAwardFxConversion.optional(),
+  selectedAlternates: z.array(SelectedBidAwardAlternate).optional(),
   budget: EnterpriseBidAwardBudget,
   approvedAt: z.iso.datetime(),
 });
 export const EnterpriseBidAwardOptions = z.object({
   costCodes: z.array(z.object({ id, code: z.string(), label: z.string() })),
   approvals: z.array(EnterpriseBidAwardApproval),
+  alternates: z.array(BidComparisonAlternate).optional(),
 });
 export const EnterpriseBidPackageDecision = z.strictObject({
   quoteId: id.nullable(),
@@ -55,6 +66,7 @@ export const EnterpriseBidAwardRecord = z.object({
   reason,
   awardedAt: z.iso.datetime(),
   fxConversion: BidAwardFxConversion.optional(),
+  selectedAlternates: z.array(SelectedBidAwardAlternate).optional(),
   outcomes: z.array(
     z.object({ responseRevisionId: id, outcome: z.enum(['selected', 'declined']) }),
   ),

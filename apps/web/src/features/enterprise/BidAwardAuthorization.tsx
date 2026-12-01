@@ -30,10 +30,10 @@ export function BidAwardAuthorization({
   const { api } = useApi();
   const session = useSession();
   const cache = useQueryClient();
-  const key = [...orgKey(session.orgId, 'enterprise'), 'bid-award-approvals', target];
+  const key = [...orgKey(session.orgId, 'enterprise'), 'bid-award-approvals', target, quote.id];
   const options = useQuery({
     queryKey: key,
-    queryFn: () => api.get(target, { schema: EnterpriseBidAwardOptions }),
+    queryFn: () => api.get(target, { query: { quoteId: quote.id }, schema: EnterpriseBidAwardOptions }),
   });
   const [error, setError] = useState('');
   const retry = useRef<{ signature: string; id: string } | null>(null);
@@ -88,6 +88,12 @@ export function BidAwardAuthorization({
           <dd>{current.budget.costCode}</dd>
           <dt>Available at approval</dt>
           <dd>{amount(current.budget.availableMinor)}</dd>
+          {!!current.selectedAlternates?.length && (
+            <>
+              <dt>Approved alternate scope</dt>
+              <dd>{current.selectedAlternates.map(({ scopeCode }) => scopeCode).join(', ')}</dd>
+            </>
+          )}
         </dl>
       )}
       {options.data?.costCodes.length === 0 && (
@@ -105,6 +111,7 @@ export function BidAwardAuthorization({
               responseRevisionId: quote.id,
               costCodeId: data.get('costCode'),
               reason: data.get('reason'),
+              alternateCodes: data.getAll('alternate'),
             };
             const signature = JSON.stringify([packageRevision, fields]);
             if (retry.current?.signature !== signature)
@@ -134,6 +141,24 @@ export function BidAwardAuthorization({
                 ))}
               </select>
             </label>
+            {!!options.data.alternates?.length && (
+              <fieldset>
+                <legend>Alternate scope to award</legend>
+                {options.data.alternates.map(({ scopeCode, label, amountMinor, inclusion }) => (
+                  <label key={scopeCode}>
+                    <input
+                      type="checkbox"
+                      name="alternate"
+                      value={scopeCode}
+                      disabled={amountMinor === null || (Boolean(inclusion) && inclusion !== 'optional')}
+                    />
+                    {scopeCode} · {label} · {amountMinor === null
+                      ? 'Price unquoted'
+                      : estimatePrice(amountMinor, quote.sourceCurrency ?? 'USD')}
+                  </label>
+                ))}
+              </fieldset>
+            )}
             <label>
               Approval reason <textarea name="reason" required minLength={3} maxLength={1000} />
             </label>

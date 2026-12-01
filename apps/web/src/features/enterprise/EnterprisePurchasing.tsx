@@ -381,6 +381,19 @@ function PurchaseOrderDetails({ order }: { order: EnterprisePurchaseOrder }) {
                   </td>
                 </tr>
               ))}
+              {order.awardSource.alternateAdjustments?.map((line) => (
+                <tr key={'alternate-' + line.scopeCode}>
+                  <th scope="row">{line.scopeCode} · {line.label} · Approved alternate</th>
+                  <td colSpan={2}>Price adjustment</td>
+                  <td>{line.costCode}</td>
+                  <td>
+                    {money(line.amountMinor)}
+                    {rate && line.sourceAmountMinor && (
+                      <div>{estimatePrice(line.sourceAmountMinor, rate.sourceCurrency)} quoted</div>
+                    )}
+                  </td>
+                </tr>
+              ))}
             </tbody>
             <tfoot>
               <tr>
