@@ -38,6 +38,7 @@ import { audit, checkEnabled, checkProject } from './access';
 import { compareBidResponses } from './bidComparison';
 import { loadBidFxRates } from './bidFxData';
 import { assertReviewedVendorQuoteCurrent } from './rfqReviewSources';
+import { freezeVendorRfqOutcomes } from './rfqOutcomes';
 import { requireBudgetProject } from './budgetAccess';
 import { companyPricing } from './salesEstimateSources';
 import {
@@ -659,6 +660,7 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
                 companyDay: effectiveOn,
               },
             );
+            await freezeVendorRfqOutcomes(tx, { orgId, projectId, packageId }, quoteId);
           }
         }
         const [updated] = await tx

@@ -32,6 +32,7 @@ afterEach(async () => {
     await sql`set local session_replication_role = replica`;
     for (const table of [
       'bid_rfq_deadline_extensions',
+      'bid_rfq_outcomes',
       'bid_rfq_review_sources',
       'bid_fx_rates',
       'bid_rfq_clarification_replies',
@@ -524,7 +525,7 @@ describe('Qualified Enterprise RFQ invitations', () => {
 });
 
 describe('Vendor-specific Enterprise RFQ delivery', () => {
-  it('preserves private bid terms and compares alternates and pins only the current vendor response for review', async () => {
+  it('preserves private bid terms and freezes one private outcome per current vendor quote after an exclusive approved award', async () => {
     const company = await createCompany(context, { roles: ['reviewer'] });
     const outsider = await createCompany(context);
     const owner = company.owner;
@@ -1506,6 +1507,62 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
     expect(recorded).toHaveLength(2);
     for (const forbidden of [first.token, second.token, recipientA, recipientB])
       expect(JSON.stringify(recorded)).not.toContain(forbidden);
+    expect((await guest(first.path + '/outcome', first.token)).statusCode).toBe(404);
+    const budgetPath = root + '/budget';
+    const budgetOptions = await ok('GET', budgetPath, 200);
+    const budgetDraft = await ok('POST', budgetPath, 201, {
+      currency: 'USD', effectiveOn: budgetOptions.asOf, clientRequestId: randomUUID(),
+    }, 0);
+    const budget = budgetPath + '/' + budgetDraft.id;
+    const costCodeId = choices.costCodes[0].id;
+    await ok('POST', budget + '/lines', 201, {
+      currency: 'USD', costCodeId, amountMinor: 250_000, description: 'Foundation allowance',
+      unit: 'lump_sum', phase: 'Foundation', fundingSource: 'Project cost plan', clientRequestId: randomUUID(),
+    }, 1);
+    await ok('POST', budget + '/approval', 201, {
+      reason: 'Reviewed the foundation budget allocation.', clientRequestId: randomUUID(),
+    }, 2);
+    const firstCurrent = await ok('POST', prepareRoute(newerResponse.json().id), 201, {
+      expectedPackageRevision: reviewed.packageRevision, clientRequestId: randomUUID(),
+    });
+    const secondCurrent = await ok('POST', prepareRoute(competitorQuote.id), 201, {
+      expectedPackageRevision: firstCurrent.packageRevision, clientRequestId: randomUUID(),
+    });
+    const reviewCurrent = (quoteId: string, packageRevision: number) => ok(
+      'POST', nativePath + '/quotes/' + quoteId + '/reviews', 201,
+      { ...reviewInput, clientRequestId: randomUUID() }, packageRevision,
+    );
+    const firstReview = await reviewCurrent(firstCurrent.quoteId, secondCurrent.packageRevision);
+    const secondReview = await reviewCurrent(secondCurrent.quoteId, firstReview.packageRevision);
+    const approve = (quoteId: string) => ok('POST', nativePath + '/award-approvals', 201, {
+      responseRevisionId: quoteId, costCodeId, reason: 'Qualified within the approved cost code.',
+      clientRequestId: randomUUID(),
+    }, secondReview.packageRevision);
+    const approval1 = await approve(firstCurrent.quoteId);
+    const approval2 = await approve(secondCurrent.quoteId);
+    const choose = (quoteId: string, approvalId: string) => api('POST', nativePath + '/decision', {
+      quoteId, approvalId, note: 'Procurement selected the reviewed offer.',
+    }, secondReview.packageRevision);
+    const decisions = await Promise.all([
+      choose(firstCurrent.quoteId, approval1.id), choose(secondCurrent.quoteId, approval2.id),
+    ]);
+    expect(decisions.map(({ statusCode }) => statusCode).sort(),
+      decisions.map(({ body }) => body).join('\n')).toEqual([200, 412]);
+    const winning = decisions.find(({ statusCode }) => statusCode === 200)!.json();
+    const firstSelected = winning.awardedQuoteId === firstCurrent.quoteId;
+    for (const [party, responseRevision, selected] of [
+      [first, 4, firstSelected], [second, 1, !firstSelected],
+    ] as const) {
+      const outcome = await guest(party.path + '/outcome', party.token);
+      expect(outcome.statusCode, outcome.body).toBe(200);
+      expect(outcome.headers['cache-control']).toBe('private, no-store');
+      expect(outcome.json()).toEqual({
+        title: draft.title, outcome: selected ? 'selected' : 'declined',
+        responseRevision, awardedAt: winning.award.awardedAt,
+      });
+    }
+    expect((await guest(second.path + '/outcome', first.token)).statusCode).toBe(404);
+    expect((await guest(first.path + '/outcome', second.token)).statusCode).toBe(404);
     await ok(
       'POST',
       vendorPath,
@@ -1522,18 +1579,8 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
       },
       1,
     );
-    expect((await guest(first.path, first.token)).statusCode).toBe(404);
-    expect((await guest(second.path, second.token)).statusCode).toBe(200);
-    await ok(
-      'POST',
-      root + '/bid-packages/' + draft.packageId + '/decision',
-      200,
-      {
-        quoteId: null,
-        note: 'Responses are now closed.',
-      },
-      reviewed.packageRevision,
-    );
+    expect((await guest(first.path + '/outcome', first.token)).statusCode).toBe(404);
+    expect((await guest(second.path + '/outcome', second.token)).statusCode).toBe(200);
     expect(
       (
         await guestQuote(second.path + '/responses', {

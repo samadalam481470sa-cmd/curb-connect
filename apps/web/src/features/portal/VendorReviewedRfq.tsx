@@ -1,6 +1,6 @@
 'use client';
 
-import { RfqVendorAccess, RfqVendorPacket } from '@fieldline/contracts';
+import { RfqVendorAccess, RfqVendorOutcome, RfqVendorPacket } from '@fieldline/contracts';
 import { useQuery } from '@tanstack/react-query';
 import { useState, useSyncExternalStore } from 'react';
 import type { z } from 'zod';
@@ -39,6 +39,15 @@ export function VendorReviewedRfq({ deliveryId }: { deliveryId: string }) {
     refetchOnWindowFocus: false,
   });
   const packet = query.data;
+  const mayHaveOutcome = Boolean(token) && isApiError(query.error) && query.error.status === 404;
+  const outcome = useQuery({
+    queryKey: ['portal', 'vendor-rfq-outcome', deliveryId, token],
+    queryFn: () => api.post(path + '/outcome', { token }, { schema: RfqVendorOutcome }),
+    enabled: mayHaveOutcome,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
 
   async function download(plan: Plan) {
     if (pendingDocument || !token) return;
@@ -76,8 +85,19 @@ export function VendorReviewedRfq({ deliveryId }: { deliveryId: string }) {
     <main id="fl-main" className="js-public" tabIndex={-1}>
       <section className="js-public__card">
         <h1>Request for quote</h1>
-        {hash === null || (token && query.isPending) ? (
+        {hash === null || (token && query.isPending) || (mayHaveOutcome && outcome.isPending) ? (
           <p role="status">Checking your private RFQ link…</p>
+        ) : outcome.data ? (
+          <>
+            <h2>{outcome.data.title}</h2>
+            <p role="status">
+              {outcome.data.outcome === 'selected' ? 'Your quote was selected.' : 'Your quote was declined.'}
+            </p>
+            <p>
+              Quote revision {outcome.data.responseRevision} · Decision recorded{' '}
+              <time dateTime={outcome.data.awardedAt}>{new Date(outcome.data.awardedAt).toLocaleString()}</time>
+            </p>
+          </>
         ) : !token || query.isError ? (
           <div role="alert">
             <p>This RFQ link is unavailable.</p>

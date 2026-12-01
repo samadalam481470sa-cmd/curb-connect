@@ -1,15 +1,18 @@
-import { RfqVendorAccess, RfqVendorPacket } from '@fieldline/contracts';
+import { RfqVendorAccess, RfqVendorOutcome, RfqVendorPacket } from '@fieldline/contracts';
 import { and, eq } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Tx } from '../../db/runtime';
+import { enterpriseBidApprovedAwards as awards } from '../../db/schema/enterpriseBidAward';
+import { enterpriseRfqOutcomes as outcomes } from '../../db/schema/enterpriseRfqOutcomes';
+import { enterpriseRfqResponses as responses } from '../../db/schema/enterpriseRfqResponses';
 import { enterpriseDocumentVersions as documents } from '../../db/schema/enterpriseDocuments';
 import { enterpriseRfqDeliveries as deliveries } from '../../db/schema/enterpriseRfqDelivery';
 import { platformTx } from '../../http/context';
 import { problem } from '../../http/problem';
 import { safeFileName } from '../../storage';
 import { readVerifiedEnterpriseDocument } from '../enterprise/documentStorage';
-import { readRfqDeliveryScope, rfqAccessHash, rfqAccessToken } from '../enterprise/rfqDeliveryData';
+import { readRfqDeliveryScope, rfqAccessHash, rfqAccessToken, scopeWhere } from '../enterprise/rfqDeliveryData';
 
 const root = '/portal/vendor/rfqs/:deliveryId';
 const params = z.object({ deliveryId: z.uuid() });
@@ -25,6 +28,7 @@ export async function openVendorRfqPacket(
   token: string,
   secret: string,
   allowPastDeadline = false,
+  allowAwarded = false,
 ) {
   const tokenHash = rfqAccessHash(token);
   const [delivery] = await tx
@@ -33,7 +37,7 @@ export async function openVendorRfqPacket(
     .where(and(eq(deliveries.id, deliveryId), eq(deliveries.tokenHash, tokenHash)));
   if (!delivery || rfqAccessHash(rfqAccessToken(secret, delivery)) !== tokenHash)
     throw problem('not_found');
-  const grant = await readRfqDeliveryScope(tx, delivery, allowPastDeadline);
+  const grant = await readRfqDeliveryScope(tx, delivery, allowPastDeadline, allowAwarded);
   if (!grant) throw problem('not_found');
   return { delivery, ...grant };
 }
@@ -67,6 +71,47 @@ const vendorReviewedRfqs: FastifyPluginAsyncZod = async (app) => {
         };
       });
       return reply.header('cache-control', cache).send(packet);
+    },
+  );
+
+  app.post(
+    root + '/outcome',
+    {
+      config: options,
+      schema: { tags, params, body: RfqVendorAccess, response: { 200: RfqVendorOutcome } },
+    },
+    async (request, reply) => {
+      const receipt = await platformTx(request, operation, async (tx) => {
+        const { delivery, draft, open } = await openVendorRfqPacket(
+          tx,
+          request.params.deliveryId,
+          request.body.token,
+          secret,
+          true,
+          true,
+        );
+        if (open !== 'awarded') throw problem('not_found');
+        const [record] = await tx
+          .select({
+            outcome: outcomes.outcome,
+            responseRevision: responses.revision,
+            awardedAt: awards.awardedAt,
+          })
+          .from(outcomes)
+          .innerJoin(
+            responses,
+            and(
+              scopeWhere(responses, delivery),
+              eq(responses.invitationId, delivery.invitationId),
+              eq(responses.id, outcomes.responseId),
+            ),
+          )
+          .innerJoin(awards, scopeWhere(awards, delivery))
+          .where(and(scopeWhere(outcomes, delivery), eq(outcomes.invitationId, delivery.invitationId)));
+        if (!record) throw problem('not_found');
+        return { ...record, title: draft.title, awardedAt: record.awardedAt.toISOString() };
+      });
+      return reply.header('cache-control', cache).send(receipt);
     },
   );
 

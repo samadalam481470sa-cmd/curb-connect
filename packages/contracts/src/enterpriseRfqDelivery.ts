@@ -48,3 +48,10 @@ export const RfqVendorPacket = z.object({
     }),
   ),
 });
+
+export const RfqVendorOutcome = z.object({
+  title: z.string(),
+  outcome: z.enum(['selected', 'declined']),
+  responseRevision: z.number().int().positive(),
+  awardedAt: z.iso.datetime(),
+});

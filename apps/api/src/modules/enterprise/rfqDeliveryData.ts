@@ -88,7 +88,12 @@ export async function currentRfqGrant(
   return latest;
 }
 
-export async function readRfqDeliveryScope(tx: Tx, delivery: Delivery, allowPastDeadline = false) {
+export async function readRfqDeliveryScope(
+  tx: Tx,
+  delivery: Delivery,
+  allowPastDeadline = false,
+  allowAwarded = false,
+) {
   const scope = delivery;
   const [row] = await tx
     .select({
@@ -121,9 +126,9 @@ export async function readRfqDeliveryScope(tx: Tx, delivery: Delivery, allowPast
   const target = {
     ...deadline,
     tradeId: draft.tradeId,
-    open: open === 'collecting',
+    open: open === 'collecting' || (allowAwarded && open === 'awarded'),
     now: Date.now(),
   };
   if (!(await currentRfqGrant(tx, target, invitation, allowPastDeadline))) return null;
-  return { ...row, ...deadline, respondingOpen: deadline.dueAt.getTime() > target.now };
+  return { ...row, ...deadline, respondingOpen: open === 'collecting' && deadline.dueAt.getTime() > target.now };
 }

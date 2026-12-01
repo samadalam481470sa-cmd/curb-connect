@@ -895,7 +895,7 @@ test('sends an approved vendor link and opens the exact plan in a guest browser'
   }
 });
 
-test('preserves quoted and unpriced alternates and records a responsiveness review', async ({
+test('preserves private quote revisions, reviews the offer and opens its award receipt', async ({
   page,
   browser,
   baseURL,
@@ -1163,6 +1163,37 @@ test('preserves quoted and unpriced alternates and records a responsiveness revi
     await native.getByRole('button', { name: 'Save responsiveness review' }).click();
     await expect(native.getByText(/Responsive · Review at revision/)).toBeVisible();
     await expect(native.getByText(/ · Awarded/)).toHaveCount(0);
+
+    const nativePath = root + '/bid-packages/' + draft.packageId;
+    const evaluated = await api('GET', nativePath, 200);
+    const [reviewedQuote] = evaluated.quotes;
+    const revision = evaluated.package.revision;
+    const budgetPath = root + '/budget';
+    const { asOf } = await api('GET', budgetPath, 200);
+    const budget = await api('POST', budgetPath, 201, {
+      currency: 'USD', effectiveOn: asOf, clientRequestId: randomUUID(),
+    }, 0);
+    const version = budgetPath + '/' + budget.id;
+    await api('POST', version + '/lines', 201, {
+      currency: 'USD', costCodeId: options.costCodes[0].id, amountMinor: 100_000,
+      description: 'Foundation allowance', unit: 'lump_sum', phase: 'Foundation',
+      fundingSource: 'Approved project cost plan', clientRequestId: randomUUID(),
+    }, 1);
+    await api('POST', version + '/approval', 201, {
+      reason: 'Approved the planned foundation budget.', clientRequestId: randomUUID(),
+    }, 2);
+    const approval = await api('POST', nativePath + '/award-approvals', 201, {
+      responseRevisionId: reviewedQuote.id, costCodeId: options.costCodes[0].id,
+      reason: 'Reviewed the qualified revision against allocated funds.', clientRequestId: randomUUID(),
+    }, revision);
+    const internalReason = 'Selected after a private procurement review.';
+    await api('POST', nativePath + '/decision', 200, {
+      quoteId: reviewedQuote.id, approvalId: approval.id, note: internalReason,
+    }, revision);
+    await visitor.reload();
+    await expect(visitor.getByText('Your quote was selected.')).toBeVisible();
+    await expect(visitor.getByText(/Quote revision 2 · Decision recorded/)).toBeVisible();
+    await expect(visitor.getByText(internalReason)).toHaveCount(0);
 
     const unauthenticated = new URL(link);
     unauthenticated.hash = '';
