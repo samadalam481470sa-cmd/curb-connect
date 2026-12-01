@@ -768,6 +768,12 @@ export function EnterpriseSuiteView({
                 Select or create a commercial project to schedule work.
               </p>
             ))}
+          {area === 'bids' && (session.can('vendor_compliance:review') || session.can('org:settings_update')) && (
+            <nav className="enterprise-projectbar" aria-label="Vendor management shortcuts">
+              {session.can('vendor_compliance:review') && <Link href="/enterprise/vendors">Vendor directory</Link>}
+              <Link href="/enterprise/vendors/onboarding">Vendor onboarding</Link>
+            </nav>
+          )}
           {area === 'bids' && session.orgId && session.can('vendor_compliance:review') && (
             <VendorQualificationDesk key={'vendor-qualification:' + session.orgId} orgId={session.orgId} />
           )}

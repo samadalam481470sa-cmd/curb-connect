@@ -63,3 +63,24 @@ export const VendorQualificationWorkspace = z.object({
 export const VendorQualificationDirectory = z.object({
   items: z.array(z.object({ id, legalName: z.string() })),
 });
+
+export const VendorDirectoryQuery = z.object({
+  search: z.string().trim().min(1).max(120).optional(),
+  status: VendorQualificationWorkspace.shape.status.optional(),
+  cursor: z.uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+});
+export const VendorDirectoryPage = z.object({
+  items: z.array(
+    z.object({
+      id: z.uuid(),
+      legalName: z.string(),
+      status: VendorQualificationWorkspace.shape.status,
+      profileRevision: z.number().int().positive().nullable(),
+      tradeNames: z.array(z.string()),
+      regionCodes: z.array(z.string()),
+      nextReviewOn: z.iso.date().nullable(),
+    }),
+  ),
+  nextCursor: z.uuid().nullable(),
+});

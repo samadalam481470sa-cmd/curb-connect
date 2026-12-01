@@ -75,7 +75,7 @@ export function VendorQualificationDesk({ orgId }: { orgId: string }) {
   );
 }
 
-function VendorDecision({ orgId, vendorId }: { orgId: string; vendorId: string }) {
+export function VendorDecision({ orgId, vendorId }: { orgId: string; vendorId: string }) {
   const { api } = useApi();
   const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState('');

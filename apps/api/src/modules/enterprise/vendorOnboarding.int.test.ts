@@ -363,3 +363,80 @@ it('saves a verified owner profile revision and refuses another vendor ID or acc
   `;
   expect(immutable).toEqual([{ revision: 1 }, { revision: 2 }]);
 }, 90_000);
+
+it('filters and paginates tenant vendor records without projecting verified contacts or evidence', async () => {
+  const company = await createCompany(context, { roles: ['read_only'] });
+  const outsider = await createCompany(context);
+  for (const as of [company.owner, outsider.owner]) {
+    const enabled = await call(context, 'PUT', '/v1/enterprise/status', {
+      as,
+      body: { enabled: true },
+    });
+    expect(enabled.statusCode, enabled.body).toBe(200);
+  }
+  const template = await call(context, 'POST', '/v1/enterprise/bidding/scope-templates', {
+    as: company.owner,
+    headers: { 'if-match': '"0"' },
+    body: {
+      tradeId: null,
+      trade: 'Directory fixtures',
+      name: 'Verified directory scope',
+      scope: 'Inspect the approved utility trench.',
+      reason: 'Reviewed the directory trade.',
+      clientRequestId: randomUUID(),
+    },
+  });
+  expect(template.statusCode, template.body).toBe(201);
+  async function add(legalName: string, email: string) {
+    const entry = await call(context, 'POST', endpoint, {
+      as: company.owner,
+      body: {
+        legalName,
+        contactEmail: email,
+        verificationReference: 'Private enrollment verification',
+        tradeIds: [template.json().tradeId],
+        clientRequestId: randomUUID(),
+      },
+    });
+    expect(entry.statusCode, entry.body).toBe(201);
+    return entry.json().id;
+  }
+  const alpha = await add('Alpha Utility Services', 'alpha-fixture@example.test');
+  const beta = await add('Beta Roofing Supply', 'beta-fixture@example.test');
+  const gamma = await add('Gamma Utility Fixtures', 'gamma-fixture@example.test');
+  const path = '/v1/enterprise/vendors/directory';
+  const first = await call(context, 'GET', path + '?limit=1', { as: company.owner });
+  expect(first.statusCode, first.body).toBe(200);
+  expect(first.headers['cache-control']).toBe('private, no-store');
+  expect(first.json()).toEqual({
+    items: [
+      {
+        id: alpha,
+        legalName: 'Alpha Utility Services',
+        status: 'pending',
+        profileRevision: null,
+        tradeNames: [],
+        regionCodes: [],
+        nextReviewOn: null,
+      },
+    ],
+    nextCursor: alpha,
+  });
+  const next = await call(context, 'GET', path + '?limit=1&cursor=' + alpha, { as: company.owner });
+  expect(next.json()).toMatchObject({ items: [{ id: beta }], nextCursor: beta });
+  const filtered = await call(context, 'GET', path + '?search=utility&status=pending', {
+    as: company.owner,
+  });
+  expect(filtered.json().items.map(({ id }: { id: string }) => id)).toEqual([alpha, gamma]);
+  expect(filtered.body).not.toMatch(/@|verification|token/i);
+  const empty = await call(context, 'GET', path + '?status=approved', { as: company.owner });
+  expect(empty.json()).toEqual({ items: [], nextCursor: null });
+  expect((await call(context, 'GET', path, { as: company.as('read_only') })).statusCode).toBe(403);
+  expect(
+    (await call(context, 'GET', path + '?cursor=' + alpha, { as: outsider.owner })).statusCode,
+  ).toBe(404);
+  expect((await call(context, 'GET', path, { as: outsider.owner })).json()).toEqual({
+    items: [],
+    nextCursor: null,
+  });
+}, 90_000);

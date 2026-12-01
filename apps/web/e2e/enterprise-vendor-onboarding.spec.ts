@@ -407,6 +407,34 @@ test('submits the verified vendor profile through an authenticated return from t
         ).toContainText('Assigned vendor project ' + nonce);
       });
     }
+    if (process.env.E2E_VENDOR_DIRECTORY === '1') {
+      await test.step('opens the vendor directory, retains search, and opens the scoped record route', async () => {
+        await page.goto('/enterprise/bids');
+        const shortcuts = page.getByRole('navigation', { name: 'Vendor management shortcuts' });
+        await shortcuts.getByRole('link', { name: 'Vendor onboarding' }).click();
+        await expect(page.getByRole('heading', { name: 'Vendor onboarding' })).toBeVisible();
+        await expect(
+          page.getByRole('list', { name: 'Vendor onboarding invitations' }),
+        ).toContainText(legalName);
+        await page
+          .getByRole('navigation', { name: 'Vendor management', exact: true })
+          .getByRole('link', { name: 'Vendor directory' })
+          .click();
+        const filter = page.getByRole('form', { name: 'Filter vendors' });
+        await filter.getByRole('searchbox', { name: 'Search by vendor name' }).fill(legalName);
+        await filter.getByRole('button', { name: 'Apply vendor filters' }).click();
+        const list = page.getByRole('list', { name: 'Vendor directory', exact: true });
+        await expect(list.getByRole('listitem')).toHaveCount(1);
+        await list.getByRole('link', { name: legalName }).click();
+        await expect(page.getByRole('heading', { name: 'Vendor record' })).toBeVisible();
+        await expect(
+          page.getByRole('region', { name: legalName + ' qualification' }),
+        ).toBeVisible();
+        await page.goBack();
+        await expect(filter.getByRole('searchbox')).toHaveValue(legalName);
+        await expect(list.getByRole('link', { name: legalName })).toBeVisible();
+      });
+    }
   } finally {
     await supplier.close();
   }

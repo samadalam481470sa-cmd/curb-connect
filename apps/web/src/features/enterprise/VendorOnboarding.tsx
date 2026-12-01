@@ -16,9 +16,15 @@ import { VendorCredentialReview } from './VendorCredentialReview';
 const endpoint = '/v1/enterprise/vendors/onboarding/invitations';
 const tradeOptions = z.object({ items: z.array(PublishedRfqScopeTemplate) });
 
-export function VendorOnboarding({ orgId }: { orgId: string }) {
+export function VendorOnboarding({
+  orgId,
+  initiallyOpen = false,
+}: {
+  orgId: string;
+  initiallyOpen?: boolean;
+}) {
   const { api } = useApi();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -74,6 +80,7 @@ export function VendorOnboarding({ orgId }: { orgId: string }) {
   return (
     <details
       className="enterprise-panel enterprise-stack"
+      open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary>Vendor onboarding</summary>
