@@ -1135,6 +1135,13 @@
       "when": 1796601600130,
       "tag": "0161_enterprise_rfq_reminders",
       "breakpoints": true
+    },
+    {
+      "idx": 162,
+      "version": "7",
+      "when": 1796601600131,
+      "tag": "0162_enterprise_auto_purchase_drafts",
+      "breakpoints": true
     }
   ]
 }

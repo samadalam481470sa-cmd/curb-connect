@@ -29,6 +29,7 @@ export const enterpriseBidAwardApprovals = suite.table('bid_award_approvals', {
   reason: text('reason').notNull(),
   approvedByUserId: uuid('approved_by_user_id').notNull(),
   approvedAt: timestamp('approved_at', { withTimezone: true }).notNull().defaultNow(),
+  autoDraftDeliveryAddressId: uuid('auto_draft_delivery_address_id'),
   clientRequestId: uuid('client_request_id').notNull(),
   requestHash: varchar('request_hash', { length: 64 }).notNull(),
 });

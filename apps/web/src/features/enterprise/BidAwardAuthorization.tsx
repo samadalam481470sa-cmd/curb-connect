@@ -118,6 +118,7 @@ export function BidAwardAuthorization({
               costCodeId: data.get('costCode'),
               reason: data.get('reason'),
               alternateCodes: data.getAll('alternate'),
+              ...(data.get('autoDraftDeliveryAddressId') && { autoDraftDeliveryAddressId: data.get('autoDraftDeliveryAddressId') }),
             };
             const signature = JSON.stringify([packageRevision, fields]);
             if (retry.current?.signature !== signature)
@@ -164,6 +165,17 @@ export function BidAwardAuthorization({
                   </label>
                 ))}
               </fieldset>
+            )}
+            {options.data.automaticDrafts?.enabled && !!options.data.automaticDrafts.addresses.length && (
+              <label>
+                Automatic purchase draft delivery address
+                <select name="autoDraftDeliveryAddressId" defaultValue="">
+                  <option value="">Choose a saved delivery address</option>
+                  {options.data.automaticDrafts.addresses.map(({ id, label, address }) => (
+                    <option key={id} value={id}>{label} · {address}</option>
+                  ))}
+                </select>
+              </label>
             )}
             <label>
               Approval reason <textarea name="reason" required minLength={3} maxLength={1000} />

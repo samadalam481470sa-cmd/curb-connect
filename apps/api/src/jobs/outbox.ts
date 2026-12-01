@@ -52,6 +52,7 @@ export const JOB_TASKS = {
   'estimating.assembly_applied': { maxAttempts: 4 },
   'bid.award_approved': { maxAttempts: 4 },
   'bid.award_awarded': { maxAttempts: 4 },
+  'bid.auto_purchase_policy_changed': { maxAttempts: 4 },
   'purchase.delivery_linked': { maxAttempts: 4 },
   'estimating.proposal_scope_approved': { maxAttempts: 4 },
   'estimating.proposal_issued': { maxAttempts: 4 },

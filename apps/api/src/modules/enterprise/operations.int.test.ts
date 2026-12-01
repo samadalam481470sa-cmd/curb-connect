@@ -49,6 +49,7 @@ afterEach(async () => {
       await sql`delete from enterprise_suite.purchase_commitment_revisions where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.purchase_orders where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.purchase_cost_codes where org_id = any(${orgIds}::uuid[])`;
+      await sql`delete from enterprise_suite.bid_auto_purchase_policies where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.bid_approved_awards where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.bid_award_approvals where org_id = any(${orgIds}::uuid[])`;
       await sql`delete from enterprise_suite.purchase_delivery_addresses where org_id = any(${orgIds}::uuid[])`;
@@ -2240,14 +2241,16 @@ describe('Enterprise purchase awarded source lines', () => {
   });
 
   it.each([
-    { currency: 'USD', selected: false },
-    { currency: 'JPY', selected: false },
-    { currency: 'USD', selected: true },
-    { currency: 'JPY', selected: true },
+    { currency: 'USD', selected: false, automatic: 'manual' },
+    { currency: 'JPY', selected: false, automatic: 'manual' },
+    { currency: 'USD', selected: true, automatic: 'manual' },
+    { currency: 'JPY', selected: true, automatic: 'manual' },
+    { currency: 'USD', selected: true, automatic: 'enabled' },
+    { currency: 'USD', selected: true, automatic: 'paused' },
   ])(
-    'copies $currency winning lines and tax, commits the exact total, and uses selected alternates $selected',
-    async ({ currency, selected }) => {
-      const company = await createCompany(ctx);
+    'copies $currency winning lines and tax, commits the exact total, and uses selected alternates $selected with draft policy $automatic',
+    async ({ currency, selected, automatic }) => {
+      const company = await createCompany(ctx, { roles: ['estimator'] });
       const projectId = await project(company, 'Approved line purchase');
       const owner = company.owner;
       const root = projectRoute + '/' + projectId;
@@ -2306,10 +2309,26 @@ describe('Enterprise purchase awarded source lines', () => {
         rationale: 'Reviewed complete supply scope.', exceptionNote: null, clientRequestId: randomUUID(),
       }, 2);
       expect(review.statusCode, review.body).toBe(201);
+      const address = await post(root + '/purchase-delivery-addresses', {
+        label: 'North dock', address: '120 Fixture Road, Springfield, IL', clientRequestId: randomUUID(),
+      });
+      expect(address.statusCode, address.body).toBe(201);
+      const draftPolicyPath = '/v1/enterprise/bidding/automatic-purchase-drafts';
+      const configuredAddress = automatic === 'manual' ? undefined : address.json().id as string;
+      if (configuredAddress) {
+        const initial = await call(ctx, 'GET', draftPolicyPath, { as: owner });
+        expect(initial.json()).toEqual({ enabled: true, revision: 0, history: [] });
+        expect((await call(ctx, 'GET', draftPolicyPath, { as: company.as('estimator') })).statusCode).toBe(403);
+        const options = await call(ctx, 'GET', path + '/award-approvals?quoteId=' + quoteId, { as: owner });
+        expect(options.json().automaticDrafts).toMatchObject({ enabled: true, addresses: [
+          { id: configuredAddress, label: 'North dock' },
+        ] });
+      }
       const prepare = (codes = selected ? ['CREDIT', 'ALT'] : []) => post(path + '/award-approvals', {
         responseRevisionId: quoteId, costCodeId: configured.id,
         reason: 'Approved against the framing allowance.', clientRequestId: randomUUID(),
         ...(codes.length && { alternateCodes: codes }),
+        ...(configuredAddress && { autoDraftDeliveryAddressId: configuredAddress }),
       }, 3);
       if (selected) {
         for (const blocked of ['UNPRICED', 'INCLUDED', 'UNKNOWN'])
@@ -2353,6 +2372,20 @@ describe('Enterprise purchase awarded source lines', () => {
           sourceAmountMinor: selected ? '41625' : '37626', budgetAmountMinor: String(expectedTotal),
         });
       }
+      if (configuredAddress) expect(approval.json().autoDraftDeliveryAddressId).toBe(configuredAddress);
+      if (automatic === 'paused') {
+        const change = {
+          enabled: false, expectedRevision: 0, reason: 'Pause automatic creation during purchasing review.',
+          clientRequestId: randomUUID(),
+        };
+        const writePolicy = (body: object, as = owner) => call(ctx, 'PUT', draftPolicyPath, { as, body });
+        expect((await writePolicy(change, company.as('estimator'))).statusCode).toBe(403);
+        const saves = await Promise.all([writePolicy(change), writePolicy(change)]);
+        expect(saves.map(({ statusCode }) => statusCode).sort()).toEqual([200, 201]);
+        expect(saves[0]!.json()).toEqual(saves[1]!.json());
+        expect((await writePolicy({ ...change, enabled: true, clientRequestId: randomUUID() })).statusCode).toBe(412);
+        expect((await prepare()).statusCode).toBe(409);
+      }
       const decision = await post(path + '/decision', {
         quoteId, approvalId: approval.json().id, note: 'Selected the approved two-line supply quote.',
       }, 3);
@@ -2363,27 +2396,33 @@ describe('Enterprise purchase awarded source lines', () => {
         expect(award.fxConversion).toEqual(fx);
         await recordRate('0.007', 2);
       }
-      const address = await post(root + '/purchase-delivery-addresses', {
-        label: 'North dock', address: '120 Fixture Road, Springfield, IL', clientRequestId: randomUUID(),
-      });
-      expect(address.statusCode, address.body).toBe(201);
       const order = path + '/purchase-order';
       const input = {
         awardId: award.id, costCode: '06', deliveryAddressId: address.json().id,
         requestedDeliveryOn: '2099-08-04',
       };
-      const manualAddress = await post(order, {
-        awardId: award.id, costCode: '06', deliveryAddress: '120 Fixture Road, Springfield, IL',
-      }, 4);
-      expect(manualAddress.statusCode, manualAddress.body).toBe(400);
-      expect((await post(order, { ...input, awardId: randomUUID() }, 4)).statusCode).toBe(404);
-      if (currency === 'JPY' || selected)
-        expect((await post(order, { ...input, awardId: undefined }, 4)).statusCode).toBe(400);
-      expect((await post(order, { ...input, costCode: '07' }, 4)).statusCode).toBe(400);
+      const snapshot = await call(ctx, 'GET', order, { as: owner });
+      if (automatic === 'enabled') {
+        expect(snapshot.json().order).toMatchObject({
+          status: 'draft', amountMinor: expectedTotal, deliveryAddressId: configuredAddress,
+          awardSource: { awardId: award.id, quoteRevisionId: quoteId, totalMinor: String(expectedTotal) },
+        });
+      } else {
+        expect(snapshot.json().order).toBeNull();
+        const manualAddress = await post(order, {
+          awardId: award.id, costCode: '06', deliveryAddress: '120 Fixture Road, Springfield, IL',
+        }, 4);
+        expect(manualAddress.statusCode, manualAddress.body).toBe(400);
+        expect((await post(order, { ...input, awardId: randomUUID() }, 4)).statusCode).toBe(404);
+        if (currency === 'JPY' || selected)
+          expect((await post(order, { ...input, awardId: undefined }, 4)).statusCode).toBe(400);
+        expect((await post(order, { ...input, costCode: '07' }, 4)).statusCode).toBe(400);
+      }
       const converted = await Promise.all([post(order, input, 4), post(order, input, 4)]);
-      expect(converted.map(({ statusCode }) => statusCode).sort(), converted.map(({ body }) => body).join('\n')).toEqual([200, 201]);
+      expect(converted.map(({ statusCode }) => statusCode).sort(), converted.map(({ body }) => body).join('\n')).toEqual(automatic === 'enabled' ? [200, 200] : [200, 201]);
       const drafted = converted[0]!.json();
       expect(converted[1]!.json()).toEqual(drafted);
+      if (automatic === 'enabled') expect(drafted).toEqual(snapshot.json().order);
       if (currency === 'JPY') {
         expect(drafted).toMatchObject({ amountMinor: expectedTotal, awardSource: {
           awardId: award.id, quoteRevisionId: quoteId, approvalId: approval.json().id,

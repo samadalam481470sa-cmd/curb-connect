@@ -18,6 +18,7 @@ export const ApproveEnterpriseBidAward = z.strictObject({
   responseRevisionId: id,
   costCodeId: id,
   alternateCodes: alternateCodes.optional(),
+  autoDraftDeliveryAddressId: id.optional(),
   reason,
   clientRequestId: id,
 });
@@ -52,6 +53,10 @@ export const EnterpriseBidAwardOptions = z.object({
   costCodes: z.array(z.object({ id, code: z.string(), label: z.string() })),
   approvals: z.array(EnterpriseBidAwardApproval),
   alternates: z.array(BidComparisonAlternate).optional(),
+  automaticDrafts: z.object({
+    enabled: z.boolean(),
+    addresses: z.array(z.object({ id, label: z.string(), address: z.string() })),
+  }).optional(),
 });
 export const EnterpriseBidPackageDecision = z.strictObject({
   quoteId: id.nullable(),
@@ -70,4 +75,23 @@ export const EnterpriseBidAwardRecord = z.object({
   outcomes: z.array(
     z.object({ responseRevisionId: id, outcome: z.enum(['selected', 'declined']) }),
   ),
+});
+
+export const ChangeBidPurchasePolicy = z.strictObject({
+  enabled: z.boolean(),
+  reason: z.string().trim().min(3).max(700),
+  expectedRevision: z.number().int().nonnegative(),
+  clientRequestId: id,
+});
+export const BidPurchasePolicyRevision = z.object({
+  id,
+  revision: z.number().int().positive(),
+  enabled: z.boolean(),
+  reason: z.string(),
+  recordedAt: z.iso.datetime(),
+});
+export const BidPurchasePolicy = z.object({
+  revision: z.number().int().nonnegative(),
+  enabled: z.boolean(),
+  history: z.array(BidPurchasePolicyRevision),
 });

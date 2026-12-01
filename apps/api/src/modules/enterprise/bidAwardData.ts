@@ -62,6 +62,7 @@ export function awardApprovalDto(row: Approval): z.infer<typeof EnterpriseBidAwa
     reviewId: row.reviewId,
     checkedPackageRevision: row.checkedPackageRevision,
     amountMinor: String(row.amountMinor),
+    ...(row.autoDraftDeliveryAddressId && { autoDraftDeliveryAddressId: row.autoDraftDeliveryAddressId }),
     ...(row.fxConversion && { fxConversion: row.fxConversion }),
     ...(row.selectedAlternates.length && { selectedAlternates: row.selectedAlternates }),
     budget: row.budget,
@@ -315,5 +316,5 @@ export async function createApprovedBidAward(
     })
     .returning();
   if (!award) throw problem('internal');
-  return award;
+  return { award, autoDraftDeliveryAddressId: approval.autoDraftDeliveryAddressId };
 }

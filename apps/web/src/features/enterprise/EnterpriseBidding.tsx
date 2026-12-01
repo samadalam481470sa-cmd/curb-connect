@@ -18,6 +18,7 @@ import { orgKey, useApi, useSession } from '../../lib/session';
 import { AwardPurchaseOrder } from './EnterprisePurchasing';
 import { BidResponsiveness } from './BidResponsiveness';
 import { BidAwardAuthorization } from './BidAwardAuthorization';
+import { BidPurchasePolicy } from './BidPurchasePolicy';
 import { BidStructuredTerms, readBidComparisonDetails } from './BidStructuredTerms';
 import { EnterpriseBidComparison } from './EnterpriseBidComparison';
 import { estimatePrice } from './estimateDisplay';
@@ -94,6 +95,7 @@ export function EnterpriseBidding({ projectId }: { projectId: string }) {
           </button>
         )}
       </header>
+      {canManage && <BidPurchasePolicy />}
       {creating && (
         <BidPackageForm
           path={path}

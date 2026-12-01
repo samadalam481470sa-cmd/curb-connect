@@ -135,7 +135,7 @@ test('compares normalized bid quantities and keeps missing vendor terms unavaila
   ]);
 });
 
-const approveAndCopyBid = (currency: 'USD' | 'JPY', selectAlternates = false) => async ({ page, baseURL }: { page: Page; baseURL: string | undefined }) => {
+const approveAndCopyBid = (currency: 'USD' | 'JPY', selectAlternates = false, automatic = false) => async ({ page, baseURL }: { page: Page; baseURL: string | undefined }) => {
   test.skip(process.env.E2E_ENTERPRISE_DEV !== '1', 'Requires the seeded development company.');
   test.setTimeout(90_000);
   const origin = new URL(baseURL ?? 'http://localhost:3000').origin;
@@ -309,6 +309,28 @@ const approveAndCopyBid = (currency: 'USD' | 'JPY', selectAlternates = false) =>
     await page
       .getByRole('combobox', { name: 'Commercial project', exact: true })
       .selectOption(project.id);
+    let automaticAddressId: string | undefined;
+    if (automatic) {
+      const address = await api('POST', root + '/purchase-delivery-addresses', 201, {
+        label: 'Approved warehouse', address: '82 Fixture Road, Springfield, IL 62704',
+        clientRequestId: randomUUID(),
+      });
+      automaticAddressId = address.id;
+      await page.getByText('Automatic purchase drafts', { exact: true }).click();
+      const policy = page.getByRole('form', { name: 'Change automatic purchase draft policy' });
+      const state = policy.getByRole('checkbox');
+      await expect(state).toBeChecked();
+      await state.uncheck();
+      await policy.getByLabel('Reason').fill('Pause drafts during procurement review ' + token);
+      await policy.getByRole('button', { name: 'Save automatic draft policy' }).click();
+      await expect(page.getByRole('list', { name: 'Automatic purchase draft policy history' }))
+        .toContainText('Disabled · Pause drafts during procurement review ' + token);
+      await state.check();
+      await policy.getByLabel('Reason').fill('Resume separate draft preparation ' + token);
+      await policy.getByRole('button', { name: 'Save automatic draft policy' }).click();
+      await expect(page.getByRole('list', { name: 'Automatic purchase draft policy history' }))
+        .toContainText('Enabled · Resume separate draft preparation ' + token);
+    }
     await page.getByRole('button', { name: new RegExp(title) }).click();
     await page.getByRole('combobox', { name: 'Award decision' }).selectOption(first.id);
     const record = page.getByRole('button', { name: 'Record final decision' });
@@ -316,6 +338,9 @@ const approveAndCopyBid = (currency: 'USD' | 'JPY', selectAlternates = false) =>
     const approval = page.getByRole('region', { name: 'Bid award approval' });
     const form = approval.getByRole('form', { name: 'Record award approval' });
     await form.getByRole('combobox', { name: 'Budget cost code' }).selectOption(code.id);
+    if (automaticAddressId)
+      await form.getByLabel('Automatic purchase draft delivery address').selectOption(automaticAddressId);
+
     if (selectAlternates) {
       const scope = form.getByRole('group', { name: 'Alternate scope to award' });
       await expect(scope.getByRole('checkbox', { name: /UNPRICED/ })).toBeDisabled();
@@ -350,23 +375,30 @@ const approveAndCopyBid = (currency: 'USD' | 'JPY', selectAlternates = false) =>
     );
     await test.step('copies the winning quote to a purchase order with saved delivery', async () => {
       const order = page.getByRole('region', { name: 'Award purchase order' });
-      await order.getByRole('button', { name: 'Prepare purchase order' }).click();
-      const copyLines = order.getByRole('checkbox', { name: /Copy exact awarded line items/ });
-      await expect(copyLines).toBeDisabled();
-      await order.getByText('Save a project delivery address', { exact: true }).click();
-      const location = order.getByRole('form', { name: 'Save project delivery address' });
-      await location.getByLabel('Delivery location name').fill('Finish delivery gate');
-      await location
-        .getByLabel('Full delivery address')
-        .fill('82 Fixture Road, Springfield, IL 62704');
-      await location.getByRole('button', { name: 'Save delivery address' }).click();
-      const delivery = order.getByRole('combobox', { name: 'Saved project delivery address' });
-      await delivery.selectOption({ label: 'Finish delivery gate' });
-      const deliveryAddressId = await delivery.inputValue();
-      await order.getByRole('combobox', { name: 'Purchase cost code' }).selectOption('09');
-      if (currency === 'JPY') await expect(copyLines).toBeChecked();
-      else await copyLines.check();
-      await order.getByRole('button', { name: 'Create draft purchase order' }).click();
+      let deliveryAddressId = automaticAddressId ?? '';
+      if (automaticAddressId) {
+        await expect(order.getByText('Draft · ' + fundedDisplay, { exact: true })).toBeVisible();
+        await expect(order.getByRole('button', { name: 'Issue purchase order' })).toHaveCount(0);
+        expect((await api('GET', root + '/purchase-orders', 200)).committedTotalMinor).toBe('0');
+      } else {
+        await order.getByRole('button', { name: 'Prepare purchase order' }).click();
+        const copyLines = order.getByRole('checkbox', { name: /Copy exact awarded line items/ });
+        await expect(copyLines).toBeDisabled();
+        await order.getByText('Save a project delivery address', { exact: true }).click();
+        const location = order.getByRole('form', { name: 'Save project delivery address' });
+        await location.getByLabel('Delivery location name').fill('Finish delivery gate');
+        await location
+          .getByLabel('Full delivery address')
+          .fill('82 Fixture Road, Springfield, IL 62704');
+        await location.getByRole('button', { name: 'Save delivery address' }).click();
+        const delivery = order.getByRole('combobox', { name: 'Saved project delivery address' });
+        await delivery.selectOption({ label: 'Finish delivery gate' });
+        deliveryAddressId = await delivery.inputValue();
+        await order.getByRole('combobox', { name: 'Purchase cost code' }).selectOption('09');
+        if (currency === 'JPY') await expect(copyLines).toBeChecked();
+        else await copyLines.check();
+        await order.getByRole('button', { name: 'Create draft purchase order' }).click();
+      }
       const lines = order.getByRole('table', { name: 'Approved award line items' });
       await expect(
         lines.getByRole('rowheader', { name: 'FLR · Installed finish', exact: true }),
@@ -409,6 +441,8 @@ test('records the budget approval and exclusive outcome for a structured bid', a
 test('uses the approved foreign-currency rate to issue the exact purchase total', approveAndCopyBid('JPY'));
 
 test('awards separately priced alternates and preserves signed purchase adjustments', approveAndCopyBid('JPY', true));
+
+test('automatically prepares an approved purchase draft and requires separate issue', approveAndCopyBid('USD', false, true));
 
 test('selects and preserves a saved project delivery address on the awarded order', async ({
   page,

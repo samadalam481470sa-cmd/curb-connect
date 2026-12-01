@@ -20,7 +20,6 @@ import { requireOrg, tenantTx } from '../../http/context';
 import { beforeCursor, decodeCursor, msTrunc, pageResult } from '../../http/pagination';
 import { problem } from '../../http/problem';
 import { assertRevision, parseIfMatch, setEtag } from '../../http/revision';
-import { enqueue } from '../../jobs/outbox';
 import { audit, checkEnabled, checkProject } from './access';
 import { getPackage } from './bidding';
 import { queueDraftPurchaseAdvisory } from './financeVarianceAlerts';
@@ -33,7 +32,7 @@ import {
 import purchaseCommitments, { enqueuePurchaseCommitment } from './purchaseCommitments';
 import purchaseVariances from './purchaseVariances';
 import { assertPurchaseVarianceCleared } from './purchaseVarianceData';
-import { purchaseSourceLineSnapshot } from './purchaseSourceLineSnapshot';
+import { createPurchaseDraftFromAward } from './purchaseAwardDraft';
 import purchaseDeliveryAddresses, {
   resolvePurchaseDeliveryAddress,
 } from './purchaseDeliveryAddresses';
@@ -272,9 +271,9 @@ const enterprisePurchasingModule: FastifyPluginAsyncZod = async (app) => {
           );
         if (!quote) throw problem('conflict', 'The awarded quote is unavailable.');
         const awardId = request.body.awardId;
-        let awardSource;
+        let approved: typeof approvedAwards.$inferSelect | undefined;
         if (awardId || quote.comparisonDetails) {
-          const [approved] = await tx
+          [approved] = await tx
             .select()
             .from(approvedAwards)
             .where(
@@ -291,67 +290,11 @@ const enterprisePurchasingModule: FastifyPluginAsyncZod = async (app) => {
           if (!awardId && (currency !== 'USD' || approved?.selectedAlternates.length)) {
             throw problem('validation_failed', 'Choose the approved award for the exact lines and adjustments.');
           }
-          if (awardId) {
-            if (!approved) throw problem('not_found');
-            if (approved.budget.costCode !== request.body.costCode)
-              throw problem('validation_failed', 'Use the cost code approved for the awarded scope.');
-            awardSource = purchaseSourceLineSnapshot(quote, {
-              id: approved.id,
-              approvalId: approved.approvalId,
-              costCode: approved.budget.costCode,
-              fxConversion: approved.fxConversion,
-              selectedAlternates: approved.selectedAlternates,
-            });
-          }
+          if (awardId && !approved) throw problem('not_found');
         }
-        const address = await resolvePurchaseDeliveryAddress(
-          tx,
-          { orgId, projectId },
-          request.body,
+        const row = await createPurchaseDraftFromAward(
+          tx, pack, quote, awardId ? approved : undefined, userId, request.body, request.id,
         );
-        const [row] = await tx
-          .insert(orders)
-          .values({
-            costCode: request.body.costCode,
-            requestedDeliveryOn: request.body.requestedDeliveryOn,
-            ...address,
-            orgId,
-            projectId,
-            bidPackageId: packageId,
-            quoteId: quote.id,
-            awardRevision: pack.revision,
-            awardSource,
-            title: pack.title,
-            scope: pack.scope,
-            vendorName: quote.vendorName,
-            amountMinor: awardSource ? Number(awardSource.totalMinor) : quote.amountMinor,
-            quoteValidThrough: quote.validThrough,
-            createdByUserId: userId,
-          })
-          .returning();
-        if (!row) throw new Error('Purchase order insertion failed.');
-        await audit(
-          tx,
-          orgId,
-          userId,
-          'purchase_order',
-          row.id,
-          'purchase_order.drafted',
-          null,
-          row,
-        );
-        await queueDraftPurchaseAdvisory(tx, row, request.id);
-        if (row.deliveryAddressId) {
-          await enqueue(tx, {
-            orgId,
-            task: 'purchase.delivery_linked',
-            aggregateType: 'purchase_order',
-            aggregateId: row.id,
-            payload: { projectId, orderId: row.id, deliveryAddressId: row.deliveryAddressId },
-            correlationId: request.id,
-            jobKey: 'purchase.delivery_linked:' + row.id,
-          });
-        }
         return { row, created: true };
       });
       setEtag(reply, result.row.revision);

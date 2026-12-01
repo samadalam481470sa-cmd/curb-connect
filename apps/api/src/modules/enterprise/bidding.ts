@@ -37,6 +37,9 @@ import { enqueue } from '../../jobs/outbox';
 import { audit, checkEnabled, checkProject } from './access';
 import { compareBidResponses } from './bidComparison';
 import { loadBidFxRates } from './bidFxData';
+import { automaticDraftOptions, enabledAutoPurchaseDrafts, lockBidPurchasePolicy } from './bidPurchasePolicy';
+import { createPurchaseDraftFromAward } from './purchaseAwardDraft';
+import { resolvePurchaseDeliveryAddress } from './purchaseDeliveryAddresses';
 import { assertReviewedVendorQuoteCurrent } from './rfqReviewSources';
 import { freezeVendorRfqOutcomes } from './rfqOutcomes';
 import { requireBudgetProject } from './budgetAccess';
@@ -516,6 +519,9 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
           costCodes,
           approvals: rows.map(awardApprovalDto),
           alternates: quote.comparisonDetails?.alternates ?? [],
+          ...(quote.comparisonDetails && {
+            automaticDrafts: await automaticDraftOptions(tx, org.orgId, projectId),
+          }),
         };
       });
       return reply.header('cache-control', 'private, no-store').send(result);
@@ -537,7 +543,7 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
       const { projectId, packageId } = request.params;
       const expected = parseIfMatch(request);
       const { alternateCodes = [], ...original } = request.body;
-      const { responseRevisionId, costCodeId, reason, clientRequestId } = original;
+      const { responseRevisionId, costCodeId, reason, clientRequestId, autoDraftDeliveryAddressId } = original;
       const hash = createHash('sha256')
         .update(JSON.stringify([expected, {
           ...original,
@@ -565,6 +571,16 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
         checkCollecting(pack);
         const { effectiveOn } = await companyPricing(tx, org.orgId);
         const { quote, review } = await qualifiedBid(tx, scope, responseRevisionId, effectiveOn);
+        if (autoDraftDeliveryAddressId) {
+          await lockBidPurchasePolicy(tx, org.orgId, true);
+          if (!(await enabledAutoPurchaseDrafts(tx, org.orgId)))
+            throw problem('conflict', 'Enable automatic purchase drafts before selecting a draft delivery address.');
+          if (!quote.comparisonDetails || quote.comparisonDetails.taxMinor === null ||
+              quote.comparisonDetails.baseLines.some(({ quantity, unitPriceMinor }) =>
+                quantity === null || unitPriceMinor === null))
+            throw problem('conflict', 'Record complete winning lines and tax before requesting an automatic draft.');
+          await resolvePurchaseDeliveryAddress(tx, scope, { deliveryAddressId: autoDraftDeliveryAddressId });
+        }
         const selectedAlternates = selectAwardAlternates(quote, alternateCodes);
         const funding = await awardQuoteFunding(tx, org.orgId, quote, effectiveOn, selectedAlternates);
         const budget = await bidAwardBudget(tx, scope, costCodeId, effectiveOn, funding.amountMinor);
@@ -579,6 +595,7 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
             amountMinor: funding.amountMinor,
             fxConversion: funding.fxConversion,
             selectedAlternates,
+            autoDraftDeliveryAddressId,
             budget,
             reason,
             approvedByUserId: org.userId,
@@ -639,6 +656,7 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
         assertRevision(pack.revision, revision);
         checkCollecting(pack);
         let award;
+        let automatic: { quote: Quote; deliveryAddressId: string } | undefined;
         if (!quoteId && approvalId)
           throw problem('validation_failed', 'Choose the approved quote before making an award.');
         if (quoteId) {
@@ -672,7 +690,7 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
             const { org } = await requireBudgetProject(request, tx, projectId, true);
             if (!org.permissions.has('enterprise_budget:approve')) throw problem('forbidden');
             const { effectiveOn } = await companyPricing(tx, orgId);
-            award = await createApprovedBidAward(
+            const result = await createApprovedBidAward(
               tx,
               { orgId, projectId, packageId },
               {
@@ -684,6 +702,12 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
                 companyDay: effectiveOn,
               },
             );
+            award = result.award;
+            if (result.autoDraftDeliveryAddressId) {
+              await lockBidPurchasePolicy(tx, orgId, true);
+              if (await enabledAutoPurchaseDrafts(tx, orgId))
+                automatic = { quote, deliveryAddressId: result.autoDraftDeliveryAddressId };
+            }
             await freezeVendorRfqOutcomes(tx, { orgId, projectId, packageId }, quoteId, award.id, request.id);
           }
         }
@@ -708,6 +732,11 @@ const enterpriseBiddingModule: FastifyPluginAsyncZod = async (app) => {
           pack,
           award ? { ...updated, award: approvedAwardDto(award) } : updated,
         );
+        if (award && automatic) {
+          await createPurchaseDraftFromAward(tx, updated, automatic.quote, award, userId, {
+            costCode: award.budget.costCode, deliveryAddressId: automatic.deliveryAddressId,
+          }, request.id);
+        }
         if (award) {
           await enqueue(tx, {
             orgId,

@@ -94,6 +94,7 @@ import { ReviewedRfqEvent, notifyReviewedRfq } from '../modules/enterprise/revie
 import { RfqInvitationEvent, notifyRfqInvitationReceipt } from '../modules/enterprise/rfqInvitationNotifications';
 import { RfqDeliveryEvent, deliverReviewedRfq } from '../modules/enterprise/rfqDeliveryWorker';
 import { RfqOutcomeEvent, deliverRfqAwardOutcome } from '../modules/enterprise/rfqOutcomeWorker';
+import { BidPurchasePolicyEvent, notifyBidPurchasePolicy } from '../modules/enterprise/bidPurchasePolicy';
 import { RfqReminderEvent, deliverRfqReminder } from '../modules/enterprise/rfqReminderWorker';
 import { RfqReminderPolicyEvent, notifyRfqReminderPolicy } from '../modules/enterprise/rfqReminders';
 import { RfqSiteVisitEvent, notifyRfqSiteVisitWaiver } from '../modules/enterprise/rfqSiteVisitWaivers';
@@ -1268,6 +1269,10 @@ const HANDLERS: Record<JobTask, Handler> = {
   'estimating.assembly_applied': notifyEstimateAssembly('applied'),
   'bid.award_approved': notifyVendorBidAward('approved'),
   'bid.award_awarded': notifyVendorBidAward('awarded'),
+  'bid.auto_purchase_policy_changed': async (payload, deps) => {
+    const event = BidPurchasePolicyEvent.parse(payload);
+    await inOrg(deps, payload.orgId, (tx) => notifyBidPurchasePolicy(tx, payload.orgId, payload.eventId, event));
+  },
   'purchase.delivery_linked': async (payload, deps) => {
     const event = PurchaseDeliveryLinkEvent.parse(payload);
     await inOrg(deps, payload.orgId, (tx) =>
