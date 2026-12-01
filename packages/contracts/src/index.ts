@@ -63,6 +63,7 @@ export * from './drywall';
 export * from './assignments';
 export * from './fieldToday';
 export * from './scheduleVisits';
+export * from './constructability';
 export * from './assistant';
 export * from './aiSearch';
 export * from './enterpriseBlueprint';

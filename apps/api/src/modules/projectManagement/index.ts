@@ -31,6 +31,7 @@ import {
   type FleetStatus, type PunchStatus, type RfiStatus, type SubmittalStatus, type TaskStatus,
 } from './workflow';
 import { buildCrewBoard } from './crewBoard';
+import { registerConstructabilityRoutes } from './constructabilityRoutes';
 import { registerCriticalPathRoutes } from './criticalPathRoutes';
 import { registerVisitRoutes } from './visitRoutes';
 import {
@@ -126,6 +127,7 @@ const fleetDto = (r: typeof fleetAssets.$inferSelect, lastCheckIn?: typeof fleet
 });
 
 const projectManagementModule: FastifyPluginAsyncZod = async (app) => {
+  registerConstructabilityRoutes(app);
   registerCriticalPathRoutes(app);
   registerVisitRoutes(app);
   // ------------------------------------------------------------ RFIs (20)

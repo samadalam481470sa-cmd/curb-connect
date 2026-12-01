@@ -92,6 +92,7 @@ describe('navigation (PLT-011)', () => {
       'liveOperations',
       'drywall',
       'team',
+      'constructability',
       'supplierOrders',
       'settings',
       'integrations',

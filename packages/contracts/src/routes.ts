@@ -861,6 +861,19 @@ export const PRIMARY_ROUTES = [
     icon: 'layers',
     requirementIds: ['OPS-081'],
   },
+  {
+    id: 'constructability',
+    path: '/constructability',
+    label: 'Schedule Quality',
+    permission: 'constructability:read',
+    analyticsEvent: 'constructability_viewed',
+    nav: 'primary',
+    navOrder: 91,
+    section: 'operations',
+    subsection: 'scheduling',
+    icon: 'shield',
+    requirementIds: ['OPS-082'],
+  },
 ] as const satisfies readonly RouteDefinition[];
 
 /** Deep-linkable detail and flow routes. `:param` segments are filled by routePath(). */

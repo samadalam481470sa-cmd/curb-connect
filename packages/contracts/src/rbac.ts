@@ -200,6 +200,11 @@ export const POLICY = {
   'crew:manage': ['owner', 'admin', 'crew_manager'],
   'schedule:read': ALL,
   'schedule:write': ['owner', 'admin', 'crew_manager'],
+  // Schedule Quality Report (constructability check): the report is
+  // read-only annotation, so reads follow the schedule; entering or
+  // changing company SOP sequence rules follows the schedule writers.
+  'constructability:read': ALL,
+  'constructability:write': ['owner', 'admin', 'crew_manager'],
   /** Gated by readiness: permits, utility locates, safety plan, signed contract (OPS-067). */
   'dispatch:release': ['owner', 'admin', 'crew_manager'],
 

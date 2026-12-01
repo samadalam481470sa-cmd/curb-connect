@@ -201,6 +201,12 @@ import {
   DrywallScheduleTaskOptionListSchema,
   UpdateDrywallDeliveryRequestSchema,
   UpdateDrywallEstimateRequestSchema,
+  CreateSopRuleRequestSchema,
+  ScheduleQualityJobOptionListSchema,
+  ScheduleQualityReportSchema,
+  ScheduleSopRuleSchema,
+  SopRuleListSchema,
+  UpdateSopRuleRequestSchema,
   CreateAdCampaignDraftSchema,
   GovOpportunitiesResponseSchema,
   GovRefreshResponseSchema,
@@ -388,6 +394,11 @@ export const API_PATHS = {
   drywallDeliveries: (id: string) =>
     `/v1/drywall/estimates/${encodeURIComponent(id)}/deliveries`,
   drywallDelivery: (id: string) => `/v1/drywall/deliveries/${encodeURIComponent(id)}`,
+  scheduleQualityJobs: '/v1/pm/schedule/quality-jobs',
+  scheduleQualityReport: (jobId: string) =>
+    `/v1/pm/jobs/${encodeURIComponent(jobId)}/schedule/quality-report`,
+  sopRules: '/v1/pm/schedule/sop-rules',
+  sopRule: (id: string) => `/v1/pm/schedule/sop-rules/${encodeURIComponent(id)}`,
   mediaUploads: '/v1/media/uploads',
 
   // cross-company network (workstreams 06-09)
@@ -1219,6 +1230,32 @@ export function createEndpoints(api: ApiClient) {
         schema: DrywallDeliverySchema,
         signal,
       }),
+
+    scheduleQualityJobs: (signal?: AbortSignal) =>
+      api.get(API_PATHS.scheduleQualityJobs, {
+        schema: ScheduleQualityJobOptionListSchema,
+        signal,
+      }),
+    scheduleQualityReport: (jobId: string, signal?: AbortSignal) =>
+      api.get(API_PATHS.scheduleQualityReport(jobId), {
+        schema: ScheduleQualityReportSchema,
+        signal,
+      }),
+    sopRules: (signal?: AbortSignal) =>
+      api.get(API_PATHS.sopRules, { schema: SopRuleListSchema, signal }),
+    sopRuleCreate: (input: unknown, signal?: AbortSignal) =>
+      api.post(API_PATHS.sopRules, CreateSopRuleRequestSchema.parse(input), {
+        schema: ScheduleSopRuleSchema,
+        signal,
+      }),
+    sopRuleUpdate: (id: string, revision: number, input: unknown, signal?: AbortSignal) =>
+      api.patch(API_PATHS.sopRule(id), UpdateSopRuleRequestSchema.parse(input), {
+        schema: ScheduleSopRuleSchema,
+        signal,
+        ifMatch: revision,
+      }),
+    sopRuleDelete: (id: string, signal?: AbortSignal) =>
+      api.delete(API_PATHS.sopRule(id), { schema: ScheduleSopRuleSchema, signal }),
 
     notificationPreferences: () =>
       api.get(API_PATHS.meNotificationPreferences, {
