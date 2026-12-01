@@ -73,6 +73,19 @@ export function RfqResponseHistory({
           </p>
           {row.inclusions.length > 0 && <p>Inclusions · {row.inclusions.join(' · ')}</p>}
           {row.exclusions.length > 0 && <p>Exclusions · {row.exclusions.join(' · ')}</p>}
+          {row.alternates.length > 0 && (
+            <ul aria-label="Quoted alternates">
+              {row.alternates.map((alternate) => (
+                <li key={alternate.scopeCode}>
+                  {alternate.scopeCode} · {alternate.label} ·{' '}
+                  {alternate.amountMinor === null
+                    ? 'Price unquoted'
+                    : estimatePrice(alternate.amountMinor, row.currency)}
+                  {alternate.leadDays !== null && ' · ' + alternate.leadDays + ' days'}
+                </li>
+              ))}
+            </ul>
+          )}
           {row.attachments.length > 0 && (
             <ul aria-label="Verified quote attachments">
               {row.attachments.map(({ id, filename }) => (

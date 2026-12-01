@@ -30,6 +30,10 @@ export const enterpriseRfqResponses = suite.table('bid_rfq_responses', {
   revision: integer('revision').notNull(),
   currency: varchar('currency', { length: 3 }).notNull(),
   lines: jsonb('lines').$type<z.infer<typeof RfqResponse>['lines']>().notNull(),
+  alternates: jsonb('alternates')
+    .$type<z.infer<typeof RfqResponse>['alternates']>()
+    .notNull()
+    .default([]),
   subtotalMinor: minor('subtotal_minor'),
   taxMinor: minor('tax_minor'),
   totalMinor: minor('total_minor'),

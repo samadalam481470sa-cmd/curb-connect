@@ -36,7 +36,7 @@ export const BidComparisonLine = z.strictObject({
   unit: BidComparisonUnit,
   unitPriceMinor: minor.nullable(),
 });
-const Alternate = z.strictObject({
+export const BidComparisonAlternate = z.strictObject({
   scopeCode,
   label,
   amountMinor: z.number().int().min(-1_000_000_000_000).max(1_000_000_000_000).nullable(),
@@ -54,7 +54,7 @@ export const BidComparisonDetails = z.strictObject({
     .refine(uniqueCodes, 'Use a distinct scope code for each line.'),
   taxMinor: minor.nullable(),
   alternates: z
-    .array(Alternate)
+    .array(BidComparisonAlternate)
     .max(30)
     .refine(uniqueCodes, 'Use a distinct alternate code for each entry.'),
   exclusions: z.array(z.string().trim().min(1).max(400)).max(30),
@@ -108,7 +108,7 @@ const comparisonRow = z.object({
   validThrough: z.iso.date(),
   qualifications: z.string(),
   lines: z.array(normalizedLine),
-  alternates: z.array(Alternate),
+  alternates: z.array(BidComparisonAlternate),
   exclusions: z.array(z.string()),
   risks: z.array(Risk),
 });

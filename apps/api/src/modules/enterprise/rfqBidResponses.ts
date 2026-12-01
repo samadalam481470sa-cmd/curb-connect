@@ -147,7 +147,7 @@ const rfqBidResponses: FastifyPluginAsyncZod = async (app) => {
               sourceBaseMinor: row.subtotalMinor,
               baseLines: row.lines,
               taxMinor: row.taxMinor,
-              alternates: [],
+              alternates: row.alternates,
               exclusions: row.exclusions,
             },
           };

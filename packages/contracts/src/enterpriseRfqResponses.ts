@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { CurrencyCodeSchema } from './common';
-import { BidComparisonLine } from './enterpriseBidComparison';
+import { BidComparisonAlternate, BidComparisonLine } from './enterpriseBidComparison';
 
 export const RFQ_ATTACHMENT_MAX_BYTES = 2 * 1024 * 1024;
 export const RFQ_ATTACHMENT_LIMIT = 3;
@@ -10,6 +10,13 @@ const responseLine = BidComparisonLine.extend({
   quantity: BidComparisonLine.shape.quantity.unwrap(),
   unitPriceMinor: price,
 });
+const alternates = z
+  .array(BidComparisonAlternate)
+  .max(30)
+  .refine(
+    (items) => new Set(items.map(({ scopeCode }) => scopeCode)).size === items.length,
+    'Use a distinct alternate code for each entry.',
+  );
 const textItems = z.array(z.string().trim().min(1).max(400)).max(30);
 const AttachmentInput = z.strictObject({
   filename: z
@@ -42,6 +49,7 @@ export const SubmitRfqResponse = z.strictObject({
   validUntil: z.iso.date(),
   inclusions: textItems,
   exclusions: textItems,
+  alternates: alternates.optional(),
   attachments: z.array(AttachmentInput).max(RFQ_ATTACHMENT_LIMIT),
 });
 
@@ -62,6 +70,7 @@ export const RfqResponse = SubmitRfqResponse.omit({
   revision: z.number().int().positive(),
   receivedAt: z.iso.datetime(),
   subtotalMinor: price,
+  alternates: alternates.default([]),
   totalMinor: price,
   attachments: z.array(RfqResponseAttachment),
 });

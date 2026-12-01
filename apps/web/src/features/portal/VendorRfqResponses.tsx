@@ -19,6 +19,7 @@ import { estimatePrice, estimatePriceInput } from '../enterprise/estimateDisplay
 
 type Quote = z.infer<typeof RfqResponse>;
 type Line = Quote['lines'][number];
+type Alternate = Quote['alternates'][number];
 const includedItems = (value: FormDataEntryValue | null) =>
   String(value ?? '')
     .split(/\r?\n/)
@@ -30,6 +31,12 @@ function money(value: FormDataEntryValue | undefined | null, currency: string) {
   if (!result.ok || result.minor === null || result.minor < 0n)
     throw new Error('Enter a non-negative price for each line and tax amount.');
   return Number(result.minor);
+}
+
+function alternateAmount(value: FormDataEntryValue | undefined, currency: string) {
+  const parsed = parseMoneyInput(String(value ?? ''), currency, 'en-US', { allowNegative: true });
+  if (!parsed.ok) throw new Error('Enter an alternate price adjustment or leave it unquoted.');
+  return parsed.minor === null ? null : Number(parsed.minor);
 }
 
 function readFile(file: File) {
@@ -165,6 +172,19 @@ export function VendorRfqResponses({
           </ul>
           {quote.inclusions.length > 0 && <p>Inclusions · {quote.inclusions.join(' · ')}</p>}
           {quote.exclusions.length > 0 && <p>Exclusions · {quote.exclusions.join(' · ')}</p>}
+          {quote.alternates.length > 0 && (
+            <ul aria-label="Quoted alternates">
+              {quote.alternates.map((alternate) => (
+                <li key={alternate.scopeCode}>
+                  {alternate.scopeCode} · {alternate.label} ·{' '}
+                  {alternate.amountMinor === null
+                    ? 'Price unquoted'
+                    : estimatePrice(alternate.amountMinor, quote.currency)}
+                  {alternate.leadDays !== null && ' · ' + alternate.leadDays + ' days'}
+                </li>
+              ))}
+            </ul>
+          )}
           {quote.attachments.map((file) => (
             <button
               type="button"
@@ -207,6 +227,10 @@ function VendorQuoteForm({
   const [lines, setLines] = useState<{ id: string; prior?: Line }[]>(
     () => base?.lines.map((line) => ({ id: line.scopeCode, prior: line })) ?? [{ id: 'first' }],
   );
+  const [alternates, setAlternates] = useState<{ id: string; prior?: Alternate }[]>(
+    () =>
+      base?.alternates.map((alternate) => ({ id: alternate.scopeCode, prior: alternate })) ?? [],
+  );
   const [error, setError] = useState('');
   const [preparing, setPreparing] = useState(false);
   const reading = useRef(false);
@@ -241,6 +265,15 @@ function VendorQuoteForm({
         unit: units[index],
         unitPriceMinor: money(prices[index], currency),
       }));
+      const alternateLabels = data.getAll('alternateLabel');
+      const alternatePrices = data.getAll('alternatePrice');
+      const alternateLeadDays = data.getAll('alternateLeadDays');
+      const alternateRows = data.getAll('alternateCode').map((code, index) => ({
+        scopeCode: String(code).trim().toUpperCase(),
+        label: alternateLabels[index],
+        amountMinor: alternateAmount(alternatePrices[index], currency),
+        leadDays: alternateLeadDays[index] ? Number(alternateLeadDays[index]) : null,
+      }));
       const files = data
         .getAll('attachments')
         .filter((file): file is File => file instanceof File && !!file.name);
@@ -256,6 +289,7 @@ function VendorQuoteForm({
         expectedRevision: expected,
         currency,
         lines: rows,
+        ...(alternateRows.length && { alternates: alternateRows }),
         taxMinor: money(data.get('tax') ?? '0', currency),
         leadTimeDays: Number(data.get('leadDays')),
         validUntil: data.get('validUntil'),
@@ -347,6 +381,54 @@ function VendorQuoteForm({
         onClick={() => setLines([...lines, { id: crypto.randomUUID() }])}
       >
         Add quote line
+      </button>
+      {alternates.map(({ id, prior }, index) => (
+        <fieldset key={id} disabled={busy}>
+          <legend>Alternate {index + 1}</legend>
+          <label>
+            Alternate scope code
+            <input name="alternateCode" defaultValue={prior?.scopeCode} required maxLength={48} />
+          </label>
+          <label>
+            Alternate description
+            <input name="alternateLabel" defaultValue={prior?.label} required maxLength={240} />
+          </label>
+          <label>
+            Alternate price adjustment
+            <input
+              name="alternatePrice"
+              inputMode="decimal"
+              defaultValue={
+                prior?.amountMinor != null && base
+                  ? estimatePriceInput(prior.amountMinor, base.currency)
+                  : undefined
+              }
+            />
+          </label>
+          <label>
+            Alternate lead time in days
+            <input
+              name="alternateLeadDays"
+              type="number"
+              min={0}
+              max={3650}
+              defaultValue={prior?.leadDays ?? undefined}
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => setAlternates((previous) => previous.filter((item) => item.id !== id))}
+          >
+            Remove alternate {index + 1}
+          </button>
+        </fieldset>
+      ))}
+      <button
+        type="button"
+        disabled={busy || alternates.length >= 30}
+        onClick={() => setAlternates((previous) => [...previous, { id: crypto.randomUUID() }])}
+      >
+        Add alternate
       </button>
       <label>
         Tax amount{' '}

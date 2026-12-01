@@ -522,7 +522,7 @@ describe('Qualified Enterprise RFQ invitations', () => {
 });
 
 describe('Vendor-specific Enterprise RFQ delivery', () => {
-  it('compares approved currency rates and preserves private vendor questions, receipts, and extensions', async () => {
+  it('preserves private bid terms and compares quoted and unpriced alternate options', async () => {
     const company = await createCompany(context, { roles: ['reviewer'] });
     const outsider = await createCompany(context);
     const owner = company.owner;
@@ -830,18 +830,31 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
     expect(
       (await guestQuote(quotePath, { ...quote, clientRequestId: randomUUID() })).statusCode,
     ).toBe(412);
+    expect((await guestQuote(quotePath, { ...quote, alternates: [] })).json()).toEqual(original);
+    expect(original.alternates).toEqual([]);
+    const alternateEntries = [
+      { scopeCode: 'STAGING', label: 'Reuse staging panels', amountMinor: -3500, leadDays: 2 },
+      { scopeCode: 'OPTIONAL', label: 'Optional site cover', amountMinor: null, leadDays: null },
+    ];
+    const missingAlternate = { code: 'alternate_price_missing', scopeCode: 'OPTIONAL' };
     const edited = await guestQuote(quotePath, {
       ...quote,
       expectedRevision: 1,
       clientRequestId: randomUUID(),
       lines: [{ ...quote.lines[0], quantity: '2' }],
+      alternates: alternateEntries,
       leadTimeDays: 10,
       taxMinor: 1000,
       attachments: [],
     });
     expect(edited.statusCode, edited.body).toBe(201);
     const revision = edited.json();
-    expect(revision).toMatchObject({ revision: 2, totalMinor: 26002, attachments: [] });
+    expect(revision).toMatchObject({
+      revision: 2,
+      totalMinor: 26002,
+      attachments: [],
+      alternates: alternateEntries,
+    });
     expect(revision.id).not.toBe(original.id);
     expect(new Date(revision.receivedAt).getTime()).toBeGreaterThanOrEqual(
       new Date(original.receivedAt).getTime(),
@@ -1133,7 +1146,8 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
           comparableBaseMinor: 25002,
           taxMinor: 1000,
           quoteTotalWithTaxMinor: 26002,
-          risks: [],
+          alternates: alternateEntries,
+          risks: [missingAlternate],
           lines: [{ normalizedQuantity: '2', normalizedUnit: 'sq_ft' }],
         },
         {
@@ -1159,7 +1173,7 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
     expect(noRate.responses[0]).toMatchObject({
       sourceAmountMinor: 25002,
       comparableBaseMinor: null,
-      risks: [{ code: 'currency_unavailable' }],
+      risks: [{ code: 'currency_unavailable' }, missingAlternate],
     });
     const ratePath = '/v1/enterprise/bidding/exchange-rates';
     const rateInput = {
@@ -1175,7 +1189,7 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
     const preRate = await ok('POST', comparisons, 200, { ...comparison, normalizeCurrency: 'JPY' });
     expect(preRate.responses[0]).toMatchObject({
       comparableBaseMinor: null,
-      risks: [{ code: 'currency_unavailable' }],
+      risks: [{ code: 'currency_unavailable' }, missingAlternate],
     });
     expect((await api('POST', ratePath, rateInput, undefined, reviewer)).statusCode).toBe(403);
     expect((await api('POST', ratePath, { ...rateInput, targetCurrency: 'USD' })).statusCode).toBe(
@@ -1227,7 +1241,7 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
         taxMinor: 1000,
         quoteTotalWithTaxMinor: 39653,
         conversion: { id: updatedRate.id, rate: '152.5', revision: 2, effectiveOn: '2020-01-01' },
-        risks: [],
+        risks: [missingAlternate],
       },
       {
         sourceAmountMinor: 28800,

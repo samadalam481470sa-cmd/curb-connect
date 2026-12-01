@@ -61,6 +61,7 @@ export function rfqResponseDto(row: ResponseRow, files: RfqResponseDocument[]) {
     receivedAt,
     currency,
     lines,
+    alternates,
     subtotalMinor,
     taxMinor,
     totalMinor,
@@ -74,6 +75,7 @@ export function rfqResponseDto(row: ResponseRow, files: RfqResponseDocument[]) {
     revision,
     currency,
     lines,
+    alternates,
     subtotalMinor,
     taxMinor,
     totalMinor,
@@ -207,6 +209,7 @@ const vendorRfqResponses: FastifyPluginAsyncZod = async (app) => {
         clientRequestId,
         expectedRevision,
         attachments: uploaded,
+        alternates = [],
         ...quote
       } = request.body;
       const { deliveryId } = request.params;
@@ -216,7 +219,7 @@ const vendorRfqResponses: FastifyPluginAsyncZod = async (app) => {
         .update(
           JSON.stringify([
             expectedRevision,
-            quote,
+            { ...quote, ...(alternates.length && { alternates }) },
             files.map(({ filename, sha256Hex }) => [filename, sha256Hex]),
           ]),
         )
@@ -287,6 +290,7 @@ const vendorRfqResponses: FastifyPluginAsyncZod = async (app) => {
           .values({
             ...scope,
             ...quote,
+            alternates,
             ...amounts,
             deliveryId: delivery.id,
             clientRequestId,

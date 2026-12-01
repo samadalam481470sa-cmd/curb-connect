@@ -895,7 +895,7 @@ test('sends an approved vendor link and opens the exact plan in a guest browser'
   }
 });
 
-test('compares private vendor quote revisions at an approved currency rate', async ({
+test('preserves quoted and unpriced alternates in the vendor receipt and buyer comparison', async ({
   page,
   browser,
   baseURL,
@@ -1073,9 +1073,25 @@ test('compares private vendor quote revisions at an approved currency rate', asy
     await answers.getByRole('button', { name: 'Revise latest quote' }).click();
     await expect(quote.getByLabel('Quantity')).toHaveValue('2');
     await quote.getByLabel('Quantity').fill('3');
+    await quote.getByRole('button', { name: 'Add alternate' }).click();
+    const firstAlternate = quote.getByRole('group', { name: 'Alternate 1', exact: true });
+    await firstAlternate.getByLabel('Alternate scope code').fill('STAGING');
+    await firstAlternate.getByLabel('Alternate description').fill('Reuse staging panels');
+    await firstAlternate.getByLabel('Alternate price adjustment').fill('-35.00');
+    await firstAlternate.getByLabel('Alternate lead time in days').fill('2');
+    await quote.getByRole('button', { name: 'Add alternate' }).click();
+    const secondAlternate = quote.getByRole('group', { name: 'Alternate 2', exact: true });
+    await secondAlternate.getByLabel('Alternate scope code').fill('OPTIONAL');
+    await secondAlternate.getByLabel('Alternate description').fill('Optional site cover');
+
     await quote.getByRole('button', { name: 'Submit quote revision' }).click();
     await expect(answers.getByText('Revision 2 · USD 39.50', { exact: true })).toBeVisible();
     await expect(originalReceipt).toHaveText(received!);
+    await answers.getByText('Revision 2 · USD 39.50', { exact: true }).click();
+    const ownAlternates = answers.getByRole('list', { name: 'Quoted alternates' });
+    await expect(ownAlternates).toContainText('Reuse staging panels');
+    await expect(ownAlternates).toContainText('Price unquoted');
+
     await visitor.reload();
     await expect(answers.getByText('Revision 2 · USD 39.50', { exact: true })).toBeVisible();
     await expect(original).toBeVisible();
@@ -1123,6 +1139,10 @@ test('compares private vendor quote revisions at an approved currency rate', asy
     await expect(comparison.getByRole('row', { name: /^Quoted source base/ })).toContainText(
       '37.50',
     );
+    const pricedAlternates = comparison.getByRole('row', { name: /^Alternates/ });
+    await expect(pricedAlternates).toContainText('Reuse staging panels');
+    await expect(pricedAlternates).toContainText('Optional site cover');
+    await expect(comparison.getByText(/OPTIONAL · Alternate price unquoted/)).toBeVisible();
 
     const unauthenticated = new URL(link);
     unauthenticated.hash = '';
