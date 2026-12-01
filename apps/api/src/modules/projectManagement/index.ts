@@ -4,7 +4,7 @@
 // registry with manual check-ins. Everything is tenant-scoped and permission-checked.
 // Honesty rules: weather is manual-entry only (no feed connected), fleet locations are manual
 // check-ins only (no GPS/telematics in this repo), checklist starters make no compliance claim.
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import {
@@ -374,7 +374,7 @@ const projectManagementModule: FastifyPluginAsyncZod = async (app) => {
             ? sql`lower(${scheduleTasks.trade}) = ${normalizeTrade(request.query.trade)}`
             : undefined,
           since
-            ? sql`${scheduleTasks.updatedAt} > ${since}`
+            ? gt(scheduleTasks.updatedAt, since)
             : sql`${scheduleTasks.status} <> 'complete'`,
         ))
         .orderBy(asc(scheduleTasks.endsOn), asc(scheduleTasks.startsOn))

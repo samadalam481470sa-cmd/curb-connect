@@ -82,7 +82,7 @@ describe('field tasks feed', () => {
       `/v1/pm/field-tasks?updatedSince=${encodeURIComponent(watermark)}`,
       { as: company.owner },
     );
-    expect(delta.statusCode).toBe(200);
+    expect(delta.statusCode, delta.body).toBe(200);
     const items = (delta.json() as { items: { id: string; status: string }[] }).items;
     const changed = items.find((i) => i.id === openId);
     expect(changed?.status).toBe('complete');
