@@ -1,6 +1,7 @@
 import { createHash, createHmac } from 'node:crypto';
 import { RfqDeliveryReceipt } from '@fieldline/contracts';
 import { and, eq } from 'drizzle-orm';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import type { Tx } from '../../db/runtime';
 import { enterpriseSettings } from '../../db/schema/enterprise';
 import { enterpriseBidPackages as packages } from '../../db/schema/enterpriseBidding';
@@ -20,8 +21,14 @@ export type Invitation = typeof invitations.$inferSelect;
 export type DeliveryScope = Pick<Delivery, 'orgId' | 'projectId' | 'packageId'>;
 export type TokenScope = DeliveryScope & Pick<Delivery, 'id' | 'issueId' | 'invitationId'>;
 
+type ScopedRfqTable = {
+  orgId: AnyPgColumn<{ data: string }>;
+  projectId: AnyPgColumn<{ data: string }>;
+  packageId: AnyPgColumn<{ data: string }>;
+};
+
 export function scopeWhere(
-  table: typeof deliveries | typeof drafts | typeof invitations | typeof issues | typeof packages,
+  table: ScopedRfqTable | typeof packages,
   scope: DeliveryScope,
 ) {
   return and(

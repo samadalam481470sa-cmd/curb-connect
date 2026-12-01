@@ -22,7 +22,7 @@ export async function freezeVendorRfqOutcomes(tx: Tx, scope: DeliveryScope, quot
     .orderBy(responses.invitationId, desc(responses.revision));
   if (!submitted.length) return;
   await tx.insert(outcomes).values(
-    submitted.map((response) => ({
+    submitted.map((response): typeof outcomes.$inferInsert => ({
       ...scope,
       ...response,
       outcome: winner?.responseId === response.responseId ? 'selected' : 'declined',
