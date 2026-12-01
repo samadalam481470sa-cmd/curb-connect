@@ -22,6 +22,7 @@ import { problem } from '../../http/problem';
 import { pickPortalContractId, planSpecSummary } from './homeLink';
 import { JOB_STAGES, customerStageLabel, jobStatusTokenHash } from './jobStatus';
 import homeownerGallery from './jobsiteHomeownerGallery';
+import vendorRfqClarifications from './vendorRfqClarifications';
 import vendorRfqResponses from './vendorRfqResponses';
 import vendorReviewedRfqs from './vendorReviewedRfqs';
 import homeownerFinancePortal from './homeownerFinancePortal';
@@ -290,6 +291,7 @@ async function loadMilestonesAndDesign(tx: Tx, orgId: string, jobId: string) {
 
 const portalModule: FastifyPluginAsyncZod = async (app) => {
   await app.register(homeownerGallery);
+  await app.register(vendorRfqClarifications);
   await app.register(vendorRfqResponses);
   await app.register(vendorReviewedRfqs);
   await app.register(homeownerFinancePortal);

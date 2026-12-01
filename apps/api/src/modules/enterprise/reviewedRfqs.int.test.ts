@@ -30,6 +30,8 @@ afterEach(async () => {
   await context.owner.client.begin(async (sql) => {
     await sql`set local session_replication_role = replica`;
     for (const table of [
+      'bid_rfq_clarification_replies',
+      'bid_rfq_clarifications',
       'bid_rfq_response_attachments',
       'bid_rfq_responses',
       'bid_rfq_delivery_requests',
@@ -518,7 +520,7 @@ describe('Qualified Enterprise RFQ invitations', () => {
 });
 
 describe('Vendor-specific Enterprise RFQ delivery', () => {
-  it('sends private vendor links and preserves the exact original quote and receipt after revision', async () => {
+  it('preserves revised vendor receipts and keeps private and shared clarifications scoped', async () => {
     const company = await createCompany(context, { roles: ['reviewer'] });
     const outsider = await createCompany(context);
     const owner = company.owner;
@@ -891,6 +893,142 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
       { title: 'Vendor RFQ response received' },
     ]);
 
+    const clarifications = target + '/clarifications';
+    const firstInvitation = invitationList.items.find(
+      (item: { recipientEmail: string }) => item.recipientEmail === recipientA,
+    );
+    const secondInvitation = invitationList.items.find(
+      (item: { recipientEmail: string }) => item.recipientEmail === recipientB,
+    );
+    const privateInput = {
+      visibility: 'private',
+      invitationId: firstInvitation.id,
+      responseId: original.id,
+      question: 'Can the crew enter from the north access gate?',
+      clientRequestId: randomUUID(),
+    };
+    expect(
+      (await api('POST', clarifications, { ...privateInput, invitationId: secondInvitation.id }))
+        .statusCode,
+    ).toBe(404);
+    expect((await api('POST', clarifications, privateInput, undefined, reviewer)).statusCode).toBe(
+      403,
+    );
+    expect(
+      (await api('POST', clarifications, privateInput, undefined, outsider.owner)).statusCode,
+    ).toBe(404);
+    const question = await ok('POST', clarifications, 201, privateInput);
+    expect(await ok('POST', clarifications, 200, privateInput)).toEqual(question);
+    const publicInput = {
+      visibility: 'all',
+      question: 'Allow for unloading at the marked staging area.',
+      reviewReason: 'Reviewed the publication for named vendors and prices.',
+      confirmedVendorNeutral: true,
+      clientRequestId: randomUUID(),
+    };
+    expect(
+      (
+        await api('POST', clarifications, {
+          ...publicInput,
+          question: 'Private vendor 0 submitted $125.01.',
+        })
+      ).statusCode,
+    ).toBe(400);
+    const shared = await ok('POST', clarifications, 201, publicInput);
+    const firstThreads = await guest(first.path + '/clarifications', first.token);
+    expect(firstThreads.statusCode, firstThreads.body).toBe(200);
+    expect(firstThreads.json().items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: question.id,
+          question: privateInput.question,
+          visibility: 'private',
+        }),
+        expect.objectContaining({
+          id: shared.id,
+          question: publicInput.question,
+          visibility: 'all',
+        }),
+      ]),
+    );
+    expect(firstThreads.body).not.toMatch(
+      /responseId|invitationId|Private vendor|reviewReason|example.test|12501/,
+    );
+    const secondThreads = await guest(second.path + '/clarifications', second.token);
+    expect(secondThreads.statusCode, secondThreads.body).toBe(200);
+    expect(secondThreads.json().items).toEqual([
+      expect.objectContaining({ id: shared.id, question: publicInput.question }),
+    ]);
+    expect(secondThreads.body).not.toContain(privateInput.question);
+    const replyRoute = '/clarifications/' + question.id + '/replies';
+    const vendorReply = {
+      token: first.token,
+      message: 'Our supervisor will confirm the marked gate.',
+      expectedRevision: 1,
+      clientRequestId: randomUUID(),
+    };
+    expect(
+      (await guestQuote(second.path + replyRoute, { ...vendorReply, token: second.token }))
+        .statusCode,
+    ).toBe(404);
+    expect(
+      (await guestQuote(first.path + '/clarifications/' + shared.id + '/replies', vendorReply))
+        .statusCode,
+    ).toBe(404);
+    const submittedReplies = await Promise.all([
+      guestQuote(first.path + replyRoute, vendorReply),
+      guestQuote(first.path + replyRoute, vendorReply),
+    ]);
+    expect(
+      submittedReplies.map(({ statusCode }) => statusCode).sort(),
+      submittedReplies.map(({ body }) => body).join('\n'),
+    ).toEqual([200, 201]);
+    expect(submittedReplies[0]!.json()).toEqual(submittedReplies[1]!.json());
+    expect(submittedReplies[0]!.json()).toMatchObject({
+      revision: 2,
+      replies: [{ revision: 2, author: 'vendor', message: vendorReply.message }],
+    });
+    const buyerAnswer = {
+      message: 'The north gate is confirmed for the crew.',
+      expectedRevision: 2,
+      clientRequestId: randomUUID(),
+    };
+    expect(
+      (await api('POST', target + replyRoute, { ...buyerAnswer, expectedRevision: 1 })).statusCode,
+    ).toBe(412);
+    expect(await ok('POST', target + replyRoute, 201, buyerAnswer)).toMatchObject({
+      revision: 3,
+      replies: [
+        { revision: 2, author: 'vendor', message: vendorReply.message },
+        { revision: 3, author: 'buyer', message: buyerAnswer.message },
+      ],
+    });
+    const buyerThreads = await ok('GET', clarifications, 200);
+    expect(
+      buyerThreads.items.find((item: { id: string }) => item.id === question.id),
+    ).toMatchObject({
+      revision: 3,
+      responseId: original.id,
+      vendorName: 'Private vendor 0',
+    });
+    expect((await guest(second.path + '/clarifications', second.token)).json().items).toHaveLength(
+      1,
+    );
+    await runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      noHandleSignals: true,
+      concurrency: 1,
+      taskList: { 'bid.rfq_clarification_changed': tasks['bid.rfq_clarification_changed']! },
+      logger: new Logger(() => () => {}),
+    });
+    const clarificationEvents = await context.owner.client`
+      select payload from public.domain_events where org_id = ${company.orgId}
+        and event_type = 'bid.rfq_clarification_changed' and status = 'dispatched'
+    `;
+    expect(clarificationEvents).toHaveLength(4);
+    expect(JSON.stringify(clarificationEvents)).not.toMatch(
+      /gate|marked|token|example.test|Private vendor/i,
+    );
     const recorded = await context.owner.client`
       select payload from public.domain_events where org_id = ${company.orgId} and event_type = 'bid.rfq_delivery_queued'
     `;

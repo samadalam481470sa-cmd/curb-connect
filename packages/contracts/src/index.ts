@@ -74,6 +74,7 @@ export * from './enterpriseField';
 export * from './enterpriseSchedule';
 export * from './enterpriseDocuments';
 export * from './enterpriseRfqInvitations';
+export * from './enterpriseRfqClarifications';
 export * from './enterpriseRfqResponses';
 export * from './enterpriseRfqDelivery';
 export * from './enterpriseReviewedRfq';

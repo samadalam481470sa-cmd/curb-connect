@@ -15,6 +15,7 @@ import { errorHint } from '../../lib/api';
 import { useApi, useSession } from '../../lib/session';
 import { RfqVendorInvitations, RfqVendorQualification } from './RfqVendorInvitations';
 import { RfqResponseHistory } from './RfqResponseHistory';
+import { RfqClarifications } from './RfqClarifications';
 
 type Draft = z.infer<typeof ReviewedRfqDraft>;
 type Template = z.infer<typeof PublishedRfqScopeTemplate>;
@@ -129,6 +130,12 @@ export function ReviewedRfqWorkspace({
           {canReview && row.issue && (
             <RfqResponseHistory
               path={path + '/' + row.packageId + '/responses'}
+              queryKey={[...key, row.packageId]}
+            />
+          )}
+          {canReview && row.issue && (
+            <RfqClarifications
+              path={path + '/' + row.packageId}
               queryKey={[...key, row.packageId]}
             />
           )}

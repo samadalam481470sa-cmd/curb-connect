@@ -93,6 +93,7 @@ import { processTakeoffImageSource, TakeoffRasterEvent } from '../modules/enterp
 import { ReviewedRfqEvent, notifyReviewedRfq } from '../modules/enterprise/reviewedRfqNotifications';
 import { RfqInvitationEvent, notifyRfqInvitationReceipt } from '../modules/enterprise/rfqInvitationNotifications';
 import { RfqDeliveryEvent, deliverReviewedRfq } from '../modules/enterprise/rfqDeliveryWorker';
+import { RfqClarificationEvent, notifyRfqClarification } from '../modules/enterprise/rfqClarificationNotifications';
 import { RfqResponseEvent, notifyRfqResponse } from '../modules/enterprise/rfqResponseNotifications';
 import { JOB_TASKS, type JobTask } from './outbox';
 import { outreachTasks } from './outreach';
@@ -1286,6 +1287,10 @@ const HANDLERS: Record<JobTask, Handler> = {
   },
   'takeoff.image_source_process': processTakeoffPlanSource,
   'takeoff.cad_source_process': processTakeoffPlanSource,
+  'bid.rfq_clarification_changed': async (payload, deps) => {
+    const event = RfqClarificationEvent.parse(payload);
+    await inOrg(deps, payload.orgId, (tx) => notifyRfqClarification(tx, payload.orgId, payload.eventId, event));
+  },
   'bid.vendor_response_received': async (payload, deps) => {
     const event = RfqResponseEvent.parse(payload);
     await inOrg(deps, payload.orgId, (tx) => notifyRfqResponse(tx, payload.orgId, payload.eventId, event));
