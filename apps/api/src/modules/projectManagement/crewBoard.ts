@@ -61,6 +61,26 @@ export interface CrewBoardConflict {
   overlapEndsAt: string;
 }
 
+/** One split visit (phased schedule task) shown on the board. */
+export interface CrewBoardVisit {
+  id: string;
+  jobId: string;
+  crewId: string | null;
+  title: string;
+  trade: string | null;
+  visitType: string | null;
+  visitSequence: number | null;
+  status: string;
+  startsOn: string; // YYYY-MM-DD
+  endsOn: string; // YYYY-MM-DD
+  readinessStatus: string;
+  notReadyReason: string | null;
+  blockedByVisitLabel: string | null;
+  latePhase: boolean;
+}
+
+export type CrewBoardVisitRow = CrewBoardVisit & { job: CrewBoardJob | null; crewName: string | null };
+
 export interface CrewBoard {
   crews: CrewBoardRow[];
   /** Bookings with no crew assigned yet — work waiting for a crew, not hidden. */
@@ -69,6 +89,10 @@ export interface CrewBoard {
   dispatches: (CrewBoardDispatch & { job: CrewBoardJob | null })[];
   /** Jobs with no booking at all — scheduled work still needs a crew slot. */
   unscheduledJobIds: string[];
+  /** Open split visits across every job, soonest end date first. */
+  visits: CrewBoardVisitRow[];
+  /** Visits past their planned window and still incomplete. */
+  latePhaseWarnings: CrewBoardVisitRow[];
 }
 
 function toBooking(b: CrewBoardBooking): CrewBooking {
@@ -86,6 +110,7 @@ export function buildCrewBoard(input: {
   jobs: readonly CrewBoardJob[];
   schedules: readonly CrewBoardBooking[];
   dispatches: readonly CrewBoardDispatch[];
+  visits?: readonly CrewBoardVisit[];
 }): CrewBoard {
   const jobsById = new Map(input.jobs.map((j) => [j.id, j]));
   const withJob = (
@@ -138,11 +163,21 @@ export function buildCrewBoard(input: {
 
   const unassigned = input.schedules.filter((s) => s.crewId === null).map(withJob);
   const bookedJobIds = new Set(input.schedules.map((s) => s.jobId));
+  const crewNameById = new Map(input.crews.map((c) => [c.id, c.name]));
+  const visits: CrewBoardVisitRow[] = [...(input.visits ?? [])]
+    .map((v) => ({
+      ...v,
+      job: jobsById.get(v.jobId) ?? null,
+      crewName: v.crewId ? (crewNameById.get(v.crewId) ?? null) : null,
+    }))
+    .sort((a, b) => a.endsOn.localeCompare(b.endsOn) || a.startsOn.localeCompare(b.startsOn));
   return {
     crews,
     unassigned,
     conflicts,
     dispatches: input.dispatches.map((d) => ({ ...d, job: jobsById.get(d.jobId) ?? null })),
     unscheduledJobIds: input.jobs.filter((j) => !bookedJobIds.has(j.id)).map((j) => j.id),
+    visits,
+    latePhaseWarnings: visits.filter((v) => v.latePhase),
   };
 }

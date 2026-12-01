@@ -60,6 +60,7 @@ export * from './steelFraming';
 export * from './vendorPayments';
 export * from './assignments';
 export * from './fieldToday';
+export * from './scheduleVisits';
 export * from './assistant';
 export * from './aiSearch';
 export * from './enterpriseBlueprint';

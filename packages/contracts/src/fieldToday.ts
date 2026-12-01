@@ -29,6 +29,16 @@ export const FieldTaskSchema = z.object({
   notes: z.string().nullable(),
   revision: z.number().int(),
   updatedAt: z.string(),
+  // Split-visit fields (see scheduleVisits.ts). Optional so task copies saved
+  // on a device before this shipped still parse; the server always sends them.
+  trade: z.string().nullable().optional(),
+  visitType: z.string().nullable().optional(),
+  visitSequence: z.number().int().min(1).nullable().optional(),
+  readinessStatus: z.enum(['ready', 'not_ready']).optional(),
+  notReadyReason: z.string().nullable().optional(),
+  blockedByVisitId: UuidSchema.nullable().optional(),
+  blockedByVisitLabel: z.string().nullable().optional(),
+  latePhase: z.boolean().optional(),
 });
 export type FieldTask = z.infer<typeof FieldTaskSchema>;
 

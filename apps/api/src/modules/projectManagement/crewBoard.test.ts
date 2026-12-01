@@ -2,7 +2,7 @@
 // jobs, schedules and dispatches pin the join, the conflict detection (reused from
 // workflow.ts), and the unassigned/unscheduled surfacing.
 import { describe, expect, it } from 'vitest';
-import { buildCrewBoard, type CrewBoardBooking, type CrewBoardCrew, type CrewBoardDispatch, type CrewBoardJob } from './crewBoard';
+import { buildCrewBoard, type CrewBoardBooking, type CrewBoardCrew, type CrewBoardDispatch, type CrewBoardJob, type CrewBoardVisit } from './crewBoard';
 
 const CREW_A: CrewBoardCrew = { id: 'crew-a', name: 'Roof Crew A', trade: 'roofing', active: true, capacityPerDay: 2 };
 const CREW_B: CrewBoardCrew = { id: 'crew-b', name: 'Curb Crew', trade: 'curb_cutting', active: true, capacityPerDay: 1 };
@@ -27,6 +27,16 @@ function booking(id: string, jobId: string, crewId: string | null, startsAt: str
 
 function dispatch(id: string, jobId: string, scheduleId: string | null, crewId: string, status: string): CrewBoardDispatch {
   return { id, jobId, scheduleId, crewId, status, blockedReasons: [] };
+}
+
+function visit(id: string, overrides: Partial<CrewBoardVisit> = {}): CrewBoardVisit {
+  return {
+    id, jobId: 'j1', crewId: 'crew-a', title: `Visit ${id}`, trade: 'hvac',
+    visitType: 'Rough-in', visitSequence: 1, status: 'not_started',
+    startsOn: '2026-12-01', endsOn: '2026-12-05', readinessStatus: 'ready',
+    notReadyReason: null, blockedByVisitLabel: null, latePhase: false,
+    ...overrides,
+  };
 }
 
 describe('buildCrewBoard', () => {
@@ -108,5 +118,44 @@ describe('buildCrewBoard', () => {
       dispatches: [],
     });
     expect(board.crews[0]!.bookings.map((b) => b.job?.origin)).toEqual(['manual', 'estimate']);
+  });
+
+  it('joins split visits to their job and crew, soonest end first', () => {
+    const board = buildCrewBoard({
+      crews: [CREW_A],
+      jobs: [job('j1')],
+      schedules: [],
+      dispatches: [],
+      visits: [
+        visit('v2', { visitType: 'Start-up', visitSequence: 2, endsOn: '2026-12-10', blockedByVisitLabel: 'Rough-in' }),
+        visit('v1', { endsOn: '2026-12-05' }),
+      ],
+    });
+    expect(board.visits.map((v) => v.id)).toEqual(['v1', 'v2']);
+    expect(board.visits[0]!.job?.title).toBe('Job j1');
+    expect(board.visits[0]!.crewName).toBe('Roof Crew A');
+    expect(board.visits[1]!.blockedByVisitLabel).toBe('Rough-in');
+    expect(board.latePhaseWarnings).toEqual([]);
+  });
+
+  it('surfaces late phases and not-ready visits as warnings with reasons', () => {
+    const board = buildCrewBoard({
+      crews: [CREW_A],
+      jobs: [job('j1')],
+      schedules: [],
+      dispatches: [],
+      visits: [
+        visit('late', { latePhase: true, endsOn: '2026-11-20' }),
+        visit('nr', { readinessStatus: 'not_ready', notReadyReason: 'Drywall not hung yet' }),
+      ],
+    });
+    expect(board.latePhaseWarnings.map((v) => v.id)).toEqual(['late']);
+    expect(board.visits.find((v) => v.id === 'nr')?.notReadyReason).toBe('Drywall not hung yet');
+  });
+
+  it('defaults visits to empty when none are passed', () => {
+    const board = buildCrewBoard({ crews: [], jobs: [], schedules: [], dispatches: [] });
+    expect(board.visits).toEqual([]);
+    expect(board.latePhaseWarnings).toEqual([]);
   });
 });

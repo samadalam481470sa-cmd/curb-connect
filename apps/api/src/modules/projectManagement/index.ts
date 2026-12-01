@@ -4,10 +4,15 @@
 // registry with manual check-ins. Everything is tenant-scoped and permission-checked.
 // Honesty rules: weather is manual-entry only (no feed connected), fleet locations are manual
 // check-ins only (no GPS/telematics in this repo), checklist starters make no compliance claim.
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { chicagoDateString, FIELD_TIMEZONE, FieldTasksResponseSchema } from '@fieldline/contracts';
+import {
+  chicagoDateString,
+  FIELD_TIMEZONE,
+  FieldTasksResponseSchema,
+  normalizeTrade,
+} from '@fieldline/contracts';
 import {
   checklistRuns, checklistTemplates, crewMembers, crews, customers, dailyLogs, dispatches,
   drawingMarkups, drawingVersions, drawings, fleetAssets, fleetCheckIns, jobs, pmRfis,
@@ -27,6 +32,13 @@ import {
 } from './workflow';
 import { buildCrewBoard } from './crewBoard';
 import { registerCriticalPathRoutes } from './criticalPathRoutes';
+import { registerVisitRoutes } from './visitRoutes';
+import {
+  computeVisitFields,
+  sequencingRefusal,
+  toVisitLike,
+  type ScheduleTaskRow,
+} from './visitSequencing';
 
 const UUID = z.uuid();
 const JobParams = z.object({ jobId: UUID });
@@ -54,8 +66,48 @@ const submittalDto = (r: typeof pmSubmittals.$inferSelect) => ({
 });
 const taskDto = (r: typeof scheduleTasks.$inferSelect) => ({
   ...r, createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString(),
+  notReadyAt: r.notReadyAt?.toISOString() ?? null,
+  rescheduledAt: r.rescheduledAt?.toISOString() ?? null,
   overdue: isOverdue(r.endsOn, r.status === 'complete', today()),
 });
+/** Task DTO plus split-visit fields (blocking phase + late flag from siblings). */
+const taskVisitDto = (r: ScheduleTaskRow, siblings: readonly ScheduleTaskRow[]) => ({
+  ...taskDto(r),
+  ...computeVisitFields(r, siblings, chicagoDateString(new Date())),
+});
+async function loadJobTasks(tx: Tx, orgId: string, jobId: string): Promise<ScheduleTaskRow[]> {
+  return tx.select().from(scheduleTasks)
+    .where(and(eq(scheduleTasks.orgId, orgId), eq(scheduleTasks.jobId, jobId))).limit(500);
+}
+/** One sequence number per trade per job — two "phase 2" visits would be ambiguous. */
+function assertUniqueVisitSequence(
+  siblings: readonly ScheduleTaskRow[],
+  candidate: { trade: string | null; visitSequence: number | null },
+  excludeId?: string,
+) {
+  if (candidate.visitSequence == null) return;
+  const trade = normalizeTrade(candidate.trade);
+  const clash = siblings.find(
+    (s) =>
+      s.id !== excludeId &&
+      s.visitSequence === candidate.visitSequence &&
+      normalizeTrade(s.trade) === trade,
+  );
+  if (clash) {
+    throw problem(
+      'validation_failed',
+      `Phase ${candidate.visitSequence} already exists for this trade on this job ("${clash.title}"). Use a different phase number.`,
+    );
+  }
+}
+function validateVisitFields(input: { trade?: string | null; visitType?: string | null; visitSequence?: number | null }) {
+  if (input.visitSequence != null && !(input.visitType ?? '').trim()) {
+    throw problem('validation_failed', 'Give the visit a phase name (visit type) before numbering its phase.');
+  }
+  if (input.visitSequence != null && !normalizeTrade(input.trade)) {
+    throw problem('validation_failed', 'Give the visit a trade before numbering its phase.');
+  }
+}
 const logDto = (r: typeof dailyLogs.$inferSelect) => ({
   ...r, createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString(),
 });
@@ -75,6 +127,7 @@ const fleetDto = (r: typeof fleetAssets.$inferSelect, lastCheckIn?: typeof fleet
 
 const projectManagementModule: FastifyPluginAsyncZod = async (app) => {
   registerCriticalPathRoutes(app);
+  registerVisitRoutes(app);
   // ------------------------------------------------------------ RFIs (20)
   app.get('/pm/jobs/:jobId/rfis', {
     config: { permission: 'job:read' },
@@ -251,26 +304,34 @@ const projectManagementModule: FastifyPluginAsyncZod = async (app) => {
   // ------------------------------------------------------------ Schedule tasks + Gantt (21)
   app.get('/pm/jobs/:jobId/schedule', {
     config: { permission: 'schedule:read' },
-    schema: { tags: ['project-management'], params: JobParams, summary: 'Schedule tasks with Gantt layout for a job; ?updatedSince=<ISO> returns only changed tasks (no Gantt) for offline delta sync',
-      querystring: z.object({ updatedSince: z.string().datetime().optional() }) },
+    schema: { tags: ['project-management'], params: JobParams, summary: 'Schedule tasks with Gantt layout for a job; ?updatedSince=<ISO> returns only changed tasks (no Gantt) for offline delta sync; ?visitType= and ?trade= filter split visits',
+      querystring: z.object({
+        updatedSince: z.string().datetime().optional(),
+        visitType: z.string().trim().min(1).max(60).optional(),
+        trade: z.string().trim().min(1).max(40).optional(),
+      }) },
   }, async (request) => {
     const { orgId } = requireOrg(request);
     const since = request.query.updatedSince ? new Date(request.query.updatedSince) : null;
-    const rows = await tenantTx(request, async (tx) => {
+    const allRows = await tenantTx(request, async (tx) => {
       await requireJob(tx, orgId, request.params.jobId);
       return tx.select().from(scheduleTasks)
-        .where(and(eq(scheduleTasks.orgId, orgId), eq(scheduleTasks.jobId, request.params.jobId),
-          since ? sql`${scheduleTasks.updatedAt} > ${since}` : undefined))
+        .where(and(eq(scheduleTasks.orgId, orgId), eq(scheduleTasks.jobId, request.params.jobId)))
         .orderBy(asc(scheduleTasks.sortOrder), asc(scheduleTasks.startsOn)).limit(500);
     });
+    const matchesVisitFilter = (r: ScheduleTaskRow) =>
+      (!request.query.visitType || (r.visitType ?? '').trim() === request.query.visitType) &&
+      (!request.query.trade || normalizeTrade(r.trade) === normalizeTrade(request.query.trade));
     if (since) {
-      return { items: rows.map(taskDto), gantt: [], deletedIds: [], serverTime: new Date().toISOString() };
+      const changed = allRows.filter((r) => r.updatedAt > since && matchesVisitFilter(r));
+      return { items: changed.map((r) => taskVisitDto(r, allRows)), gantt: [], deletedIds: [], serverTime: new Date().toISOString() };
     }
+    const rows = allRows.filter(matchesVisitFilter);
     const gantt = buildGantt(rows.map((r) => ({
       id: r.id, title: r.title, startsOn: r.startsOn, endsOn: r.endsOn,
       progressPercent: r.progressPercent, predecessorTaskId: r.predecessorTaskId,
     })));
-    return { items: rows.map(taskDto), gantt, deletedIds: [], serverTime: new Date().toISOString() };
+    return { items: rows.map((r) => taskVisitDto(r, allRows)), gantt, deletedIds: [], serverTime: new Date().toISOString() };
   });
 
   // Field home feed: open schedule tasks across every job for the "Things to Do
@@ -286,14 +347,17 @@ const projectManagementModule: FastifyPluginAsyncZod = async (app) => {
       querystring: z.object({
         updatedSince: z.string().datetime().optional(),
         jobId: UUID.optional(),
+        crewId: UUID.optional(),
+        visitType: z.string().trim().min(1).max(60).optional(),
+        trade: z.string().trim().min(1).max(40).optional(),
       }),
       response: { 200: FieldTasksResponseSchema },
     },
   }, async (request) => {
     const { orgId } = requireOrg(request);
     const since = request.query.updatedSince ? new Date(request.query.updatedSince) : null;
-    const rows = await tenantTx(request, (tx) =>
-      tx.select({
+    const { rows, siblingsByJob } = await tenantTx(request, async (tx) => {
+      const joined = await tx.select({
         task: scheduleTasks,
         jobNumber: jobs.number,
         jobTitle: jobs.title,
@@ -304,12 +368,34 @@ const projectManagementModule: FastifyPluginAsyncZod = async (app) => {
         .where(and(
           eq(scheduleTasks.orgId, orgId),
           request.query.jobId ? eq(scheduleTasks.jobId, request.query.jobId) : undefined,
+          request.query.crewId ? eq(scheduleTasks.crewId, request.query.crewId) : undefined,
+          request.query.visitType ? eq(scheduleTasks.visitType, request.query.visitType) : undefined,
+          request.query.trade
+            ? sql`lower(${scheduleTasks.trade}) = ${normalizeTrade(request.query.trade)}`
+            : undefined,
           since
             ? sql`${scheduleTasks.updatedAt} > ${since}`
             : sql`${scheduleTasks.status} <> 'complete'`,
         ))
         .orderBy(asc(scheduleTasks.endsOn), asc(scheduleTasks.startsOn))
-        .limit(500));
+        .limit(500);
+      // Blocking phases are computed from every task on the involved jobs,
+      // including completed ones the open-task feed itself leaves out.
+      const jobIds = [...new Set(joined.map((r) => r.task.jobId))];
+      const siblings = jobIds.length
+        ? await tx.select().from(scheduleTasks)
+            .where(and(eq(scheduleTasks.orgId, orgId), inArray(scheduleTasks.jobId, jobIds)))
+            .limit(2000)
+        : [];
+      const byJob = new Map<string, ScheduleTaskRow[]>();
+      for (const s of siblings) {
+        const list = byJob.get(s.jobId) ?? [];
+        list.push(s);
+        byJob.set(s.jobId, list);
+      }
+      return { rows: joined, siblingsByJob: byJob };
+    });
+    const todayChicago = chicagoDateString(new Date());
     return {
       items: rows.map(({ task: r, jobNumber, jobTitle, crewName }) => ({
         id: r.id,
@@ -328,10 +414,16 @@ const projectManagementModule: FastifyPluginAsyncZod = async (app) => {
         notes: r.notes,
         revision: r.revision,
         updatedAt: r.updatedAt.toISOString(),
+        trade: r.trade,
+        visitType: r.visitType,
+        visitSequence: r.visitSequence,
+        readinessStatus: r.readinessStatus as 'ready' | 'not_ready',
+        notReadyReason: r.notReadyReason,
+        ...computeVisitFields(r, siblingsByJob.get(r.jobId) ?? [r], todayChicago),
       })),
       deletedIds: [],
       serverTime: new Date().toISOString(),
-      todayDate: chicagoDateString(new Date()),
+      todayDate: todayChicago,
       timezone: FIELD_TIMEZONE,
     };
   });
@@ -346,6 +438,10 @@ const projectManagementModule: FastifyPluginAsyncZod = async (app) => {
         progressPercent: z.number().int().min(0).max(100).default(0),
         predecessorTaskId: UUID.nullable().optional(),
         crewId: UUID.nullable().optional(),
+        /** Split-visit labels (contractor-entered; null = plain task). */
+        trade: z.string().trim().min(1).max(40).nullable().optional(),
+        visitType: z.string().trim().min(1).max(60).nullable().optional(),
+        visitSequence: z.number().int().min(1).max(1000).nullable().optional(),
         /** Cost code this task's spend rolls up under (builder-entered). */
         costCode: z.string().trim().min(1).max(60).nullable().optional(),
         sortOrder: z.number().int().min(0).max(100000).default(0),
@@ -356,9 +452,30 @@ const projectManagementModule: FastifyPluginAsyncZod = async (app) => {
     const { orgId } = requireOrg(request);
     const dateError = validateTaskDates(request.body.startsOn, request.body.endsOn);
     if (dateError) throw problem('validation_failed', dateError);
+    validateVisitFields(request.body);
     const normalized = normalizeTaskProgress('not_started', request.body.progressPercent);
-    const row = await tenantTx(request, async (tx) => {
+    const result = await tenantTx(request, async (tx) => {
       await requireJob(tx, orgId, request.params.jobId);
+      const siblings = await loadJobTasks(tx, orgId, request.params.jobId);
+      assertUniqueVisitSequence(siblings, {
+        trade: request.body.trade ?? null,
+        visitSequence: request.body.visitSequence ?? null,
+      });
+      // Planning a future phase is allowed; creating it already started is not.
+      const refusal = sequencingRefusal(
+        siblings,
+        {
+          id: '', jobId: request.params.jobId, title: request.body.title,
+          status: normalized.status, startsOn: request.body.startsOn, endsOn: request.body.endsOn,
+          predecessorTaskId: request.body.predecessorTaskId ?? null,
+          trade: request.body.trade ?? null, visitType: request.body.visitType ?? null,
+          visitSequence: request.body.visitSequence ?? null,
+          readinessStatus: 'ready', crewId: request.body.crewId ?? null,
+        },
+        normalized.status,
+        normalized.progressPercent,
+      );
+      if (refusal) throw problem('conflict', refusal);
       if (request.body.predecessorTaskId) {
         const [pred] = await tx.select().from(scheduleTasks).where(and(
           eq(scheduleTasks.orgId, orgId), eq(scheduleTasks.id, request.body.predecessorTaskId),
@@ -376,14 +493,17 @@ const projectManagementModule: FastifyPluginAsyncZod = async (app) => {
         progressPercent: normalized.progressPercent, status: normalized.status,
         predecessorTaskId: request.body.predecessorTaskId ?? null,
         crewId: request.body.crewId ?? null, sortOrder: request.body.sortOrder,
+        trade: request.body.trade ?? null,
+        visitType: request.body.visitType ?? null,
+        visitSequence: request.body.visitSequence ?? null,
         costCode: request.body.costCode ?? null,
         notes: request.body.notes ?? null,
       }).returning();
       if (!created) throw problem('internal');
-      await auditRequest(request, tx, { orgId, action: 'pm.task_created', resourceType: 'schedule_task', resourceId: created.id, after: { title: created.title } });
-      return created;
+      await auditRequest(request, tx, { orgId, action: 'pm.task_created', resourceType: 'schedule_task', resourceId: created.id, after: { title: created.title, trade: created.trade, visitType: created.visitType, visitSequence: created.visitSequence } });
+      return { created, siblings: [...siblings, created] };
     });
-    return reply.code(201).send(taskDto(row));
+    return reply.code(201).send(taskVisitDto(result.created, result.siblings));
   });
 
   app.patch('/pm/schedule/tasks/:id', {
@@ -396,12 +516,15 @@ const projectManagementModule: FastifyPluginAsyncZod = async (app) => {
         startsOn: z.iso.date().optional(), endsOn: z.iso.date().optional(),
         title: z.string().trim().min(2).max(300).optional(),
         costCode: z.string().trim().min(1).max(60).nullable().optional(),
+        trade: z.string().trim().min(1).max(40).nullable().optional(),
+        visitType: z.string().trim().min(1).max(60).nullable().optional(),
+        visitSequence: z.number().int().min(1).max(1000).nullable().optional(),
       }),
     },
   }, async (request) => {
     const { orgId } = requireOrg(request);
     const revision = parseIfMatch(request);
-    const row = await tenantTx(request, async (tx) => {
+    const result = await tenantTx(request, async (tx) => {
       const [current] = await tx.select().from(scheduleTasks)
         .where(and(eq(scheduleTasks.orgId, orgId), eq(scheduleTasks.id, request.params.id))).for('update');
       if (!current) throw problem('not_found');
@@ -415,17 +538,33 @@ const projectManagementModule: FastifyPluginAsyncZod = async (app) => {
         throw problem('conflict', 'That task status change is not allowed.');
       }
       const normalized = normalizeTaskProgress(nextStatus, request.body.progressPercent ?? current.progressPercent);
+      const trade = request.body.trade !== undefined ? request.body.trade : current.trade;
+      const visitType = request.body.visitType !== undefined ? request.body.visitType : current.visitType;
+      const visitSequence = request.body.visitSequence !== undefined ? request.body.visitSequence : current.visitSequence;
+      validateVisitFields({ trade, visitType, visitSequence });
+      const siblings = await loadJobTasks(tx, orgId, current.jobId);
+      assertUniqueVisitSequence(siblings, { trade, visitSequence }, current.id);
+      // Phase sequencing: a later phase cannot start until the earlier phase
+      // on this job is marked complete (plain refusal naming the blocker).
+      const refusal = sequencingRefusal(
+        siblings,
+        { ...toVisitLike(current), status: normalized.status, startsOn, endsOn, trade, visitType, visitSequence },
+        normalized.status,
+        normalized.progressPercent,
+      );
+      if (refusal) throw problem('conflict', refusal);
       const [updated] = await tx.update(scheduleTasks).set({
         title: request.body.title ?? current.title, startsOn, endsOn,
         status: normalized.status, progressPercent: normalized.progressPercent,
         costCode: request.body.costCode !== undefined ? request.body.costCode : current.costCode,
+        trade, visitType, visitSequence,
         revision: current.revision + 1, updatedAt: new Date(),
       }).where(eq(scheduleTasks.id, current.id)).returning();
       if (!updated) throw problem('internal');
       await auditRequest(request, tx, { orgId, action: 'pm.task_updated', resourceType: 'schedule_task', resourceId: current.id, before: { status: current.status, progressPercent: current.progressPercent }, after: { status: updated.status, progressPercent: updated.progressPercent } });
-      return updated;
+      return { updated, siblings: siblings.map((s) => (s.id === updated.id ? updated : s)) };
     });
-    return taskDto(row);
+    return taskVisitDto(result.updated, result.siblings);
   });
 
   // Per-trade assignment: hand one schedule task to a connected contracting company.
@@ -1002,6 +1141,28 @@ const projectManagementModule: FastifyPluginAsyncZod = async (app) => {
         .orderBy(asc(schedules.startsAt)).limit(500);
       const dispatchRows = await tx.select().from(dispatches).where(eq(dispatches.orgId, orgId))
         .orderBy(desc(dispatches.createdAt)).limit(200);
+      // Open split visits across every job, with blocking/late state read
+      // from each job's real task list.
+      const visitRows = await tx.select().from(scheduleTasks)
+        .where(and(
+          eq(scheduleTasks.orgId, orgId),
+          sql`${scheduleTasks.visitType} IS NOT NULL`,
+          sql`${scheduleTasks.status} <> 'complete'`,
+        ))
+        .orderBy(asc(scheduleTasks.endsOn), asc(scheduleTasks.startsOn)).limit(500);
+      const visitJobIds = [...new Set(visitRows.map((r) => r.jobId))];
+      const visitSiblings = visitJobIds.length
+        ? await tx.select().from(scheduleTasks)
+            .where(and(eq(scheduleTasks.orgId, orgId), inArray(scheduleTasks.jobId, visitJobIds)))
+            .limit(2000)
+        : [];
+      const siblingsByJob = new Map<string, ScheduleTaskRow[]>();
+      for (const s of visitSiblings) {
+        const list = siblingsByJob.get(s.jobId) ?? [];
+        list.push(s);
+        siblingsByJob.set(s.jobId, list);
+      }
+      const todayChicago = chicagoDateString(new Date());
       return buildCrewBoard({
         crews: crewRows.map((c) => ({
           id: c.id, name: c.name, trade: c.trade, active: c.active, capacityPerDay: c.capacityPerDay,
@@ -1018,6 +1179,16 @@ const projectManagementModule: FastifyPluginAsyncZod = async (app) => {
           id: d.id, jobId: d.jobId, scheduleId: d.scheduleId, crewId: d.crewId,
           status: d.status, blockedReasons: d.blockedReasons,
         })),
+        visits: visitRows.map((r) => {
+          const computed = computeVisitFields(r, siblingsByJob.get(r.jobId) ?? [r], todayChicago);
+          return {
+            id: r.id, jobId: r.jobId, crewId: r.crewId, title: r.title,
+            trade: r.trade, visitType: r.visitType, visitSequence: r.visitSequence,
+            status: r.status, startsOn: r.startsOn, endsOn: r.endsOn,
+            readinessStatus: r.readinessStatus, notReadyReason: r.notReadyReason,
+            blockedByVisitLabel: computed.blockedByVisitLabel, latePhase: computed.latePhase,
+          };
+        }),
       });
     });
     return board;

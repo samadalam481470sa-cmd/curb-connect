@@ -70,6 +70,21 @@ export const scheduleTasks = tenantTable(
     /** Finish-to-start predecessor task on the same job (nullable). */
     predecessorTaskId: uuid('predecessor_task_id'),
     crewId: uuid('crew_id'),
+    /** Split-visit trade label (contractor-entered, e.g. "hvac"; null = plain task). */
+    trade: text('trade'),
+    /** Split-visit phase label the contractor defined (e.g. "Rough-in", "Start-up"). */
+    visitType: text('visit_type'),
+    /** Phase order within the trade on this job (1 = first; null = unsequenced). */
+    visitSequence: integer('visit_sequence'),
+    /** Crew readiness for this visit: 'ready' or 'not_ready' (reason required). */
+    readinessStatus: text('readiness_status').notNull().default('ready'),
+    notReadyReason: text('not_ready_reason'),
+    notReadyAt: tsColumn('not_ready_at'),
+    notReadyByUserId: uuid('not_ready_by_user_id'),
+    /** Dates before the last entered reschedule, so before/after stays visible. */
+    rescheduledFromStartsOn: date('rescheduled_from_starts_on'),
+    rescheduledFromEndsOn: date('rescheduled_from_ends_on'),
+    rescheduledAt: tsColumn('rescheduled_at'),
     /** Cost code this task's spend rolls up under (builder-entered; null = unassigned). */
     costCode: text('cost_code'),
     /** Connected contracting company this trade scope is assigned to (cross-company id,
@@ -86,6 +101,8 @@ export const scheduleTasks = tenantTable(
     h.fk('crewId', () => crews),
     h.idx('orgId', 'jobId', 'startsOn'),
     h.idx('orgId', 'assigneeOrgId'),
+    h.idx('orgId', 'jobId', 'trade', 'visitSequence'),
+    h.idx('orgId', 'readinessStatus'),
   ],
 );
 

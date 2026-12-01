@@ -36,7 +36,22 @@ const Task = z.object({
   costCode: z.string().nullable().optional(),
   assigneeOrgId: z.string().nullable().optional(),
   assigneeDisplayName: z.string().nullable().optional(),
+  trade: z.string().nullable().optional(),
+  visitType: z.string().nullable().optional(),
+  visitSequence: z.number().nullable().optional(),
+  readinessStatus: z.string().optional(),
+  notReadyReason: z.string().nullable().optional(),
+  blockedByVisitId: z.string().nullable().optional(),
+  blockedByVisitLabel: z.string().nullable().optional(),
+  latePhase: z.boolean().optional(),
+  rescheduledFromStartsOn: z.string().nullable().optional(),
+  rescheduledFromEndsOn: z.string().nullable().optional(),
 });
+const TaskNotReadyResult = Task.extend({
+  suggestedNext: z.array(z.object({
+    id: z.string(), jobNumber: z.string(), title: z.string(), endsOn: z.string(),
+  })).default([]),
+}).passthrough();
 const Connection = z.object({
   partnerOrgId: z.string(),
   partnerDisplayName: z.string(),
@@ -186,6 +201,11 @@ function PmContent() {
   const [taskTitle, setTaskTitle] = useState('');
   const [taskStart, setTaskStart] = useState('');
   const [taskEnd, setTaskEnd] = useState('');
+  const [taskTrade, setTaskTrade] = useState('');
+  const [taskVisitType, setTaskVisitType] = useState('');
+  const [taskVisitSequence, setTaskVisitSequence] = useState('');
+  const [visitForms, setVisitForms] = useState<Record<string, { open: boolean; reason: string; start: string; end: string }>>({});
+  const [visitNote, setVisitNote] = useState('');
   const [logDate, setLogDate] = useState('');
   const [logWork, setLogWork] = useState('');
   const [logWeather, setLogWeather] = useState('');
@@ -227,8 +247,35 @@ function PmContent() {
   });
   const createTask = useMutation({
     mutationFn: () => api.post(`/v1/pm/jobs/${jobId}/schedule/tasks`,
-      { title: taskTitle.trim(), startsOn: taskStart, endsOn: taskEnd }, { schema: Task }),
-    onSuccess: () => { setTaskTitle(''); setError(''); refresh('schedule'); }, onError,
+      {
+        title: taskTitle.trim(), startsOn: taskStart, endsOn: taskEnd,
+        trade: taskTrade.trim() || null,
+        visitType: taskVisitType.trim() || null,
+        visitSequence: taskVisitSequence.trim() ? Number(taskVisitSequence) : null,
+      }, { schema: Task }),
+    onSuccess: () => { setTaskTitle(''); setTaskVisitType(''); setTaskVisitSequence(''); setError(''); refresh('schedule'); }, onError,
+  });
+  const markTaskNotReady = useMutation({
+    mutationFn: (v: { row: TaskT; reason: string; newStartsOn?: string; newEndsOn?: string }) =>
+      api.post(`/v1/pm/schedule/tasks/${v.row.id}/not-ready`,
+        { reason: v.reason, ...(v.newStartsOn && v.newEndsOn ? { newStartsOn: v.newStartsOn, newEndsOn: v.newEndsOn } : {}) },
+        { schema: TaskNotReadyResult, ifMatch: v.row.revision }),
+    onSuccess: (data) => {
+      setError('');
+      const next = data.suggestedNext[0];
+      setVisitNote(next ? `Next ready job: ${next.jobNumber} · ${next.title} · due ${next.endsOn}` : '');
+      refresh('schedule');
+    }, onError,
+  });
+  const markTaskReady = useMutation({
+    mutationFn: (row: TaskT) => api.post(`/v1/pm/schedule/tasks/${row.id}/ready`, {}, { schema: Task, ifMatch: row.revision }),
+    onSuccess: () => { setError(''); refresh('schedule'); }, onError,
+  });
+  const rescheduleTask = useMutation({
+    mutationFn: (v: { row: TaskT; startsOn: string; endsOn: string }) =>
+      api.post(`/v1/pm/schedule/tasks/${v.row.id}/reschedule`,
+        { startsOn: v.startsOn, endsOn: v.endsOn }, { schema: Task, ifMatch: v.row.revision }),
+    onSuccess: () => { setError(''); refresh('schedule'); }, onError,
   });
   const setTaskProgress = useMutation({
     mutationFn: (v: { row: TaskT; progressPercent: number }) => api.patch(`/v1/pm/schedule/tasks/${v.row.id}`,
@@ -437,14 +484,80 @@ function PmContent() {
                 </div>
               ))}
             </div>
+            {visitNote ? <p role="status">{visitNote}</p> : null}
             <ul>
               {(schedule.data?.items ?? []).map((t) => (
                 <li key={t.id}>
                   {t.title} {t.startsOn} → {t.endsOn} — {statusLabel(t.status)}{t.overdue ? ' (overdue)' : ''}{schedule.data?.gantt.bars.find((b) => b.id === t.id)?.dependencyConflict ? ' — scheduling conflict' : ''}
                   {t.costCode ? ` · ${t.costCode}` : ''}
                   {t.assigneeDisplayName ? ` · Assigned to ${t.assigneeDisplayName}` : ''}
+                  {t.visitType ? ` · Visit: ${t.visitType}${t.trade ? ` (${t.trade})` : ''}${t.visitSequence ? ` · Phase ${t.visitSequence}` : ''}` : ''}
+                  {t.latePhase ? ' · Late phase' : ''}
+                  {t.readinessStatus === 'not_ready' ? ` · Not ready${t.notReadyReason ? `: ${t.notReadyReason}` : ''}` : ''}
+                  {t.blockedByVisitLabel ? ` · Waiting on ${t.blockedByVisitLabel}` : ''}
+                  {t.rescheduledFromStartsOn ? ` · Rescheduled from ${t.rescheduledFromStartsOn} → ${t.rescheduledFromEndsOn}` : ''}
                   {canSchedule ? (
-                    <button type="button" className="cc-btn cc-btn--sm" onClick={() => setTaskProgress.mutate({ row: t, progressPercent: 100 })}>Mark complete</button>
+                    <button type="button" className="cc-btn cc-btn--sm" disabled={Boolean(t.blockedByVisitId)} onClick={() => setTaskProgress.mutate({ row: t, progressPercent: 100 })}>Mark complete</button>
+                  ) : null}
+                  {canSchedule && t.status !== 'complete' ? (
+                    t.readinessStatus === 'not_ready' ? (
+                      <button type="button" className="cc-btn cc-btn--sm" onClick={() => markTaskReady.mutate(t)}>Mark ready</button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="cc-btn cc-btn--sm"
+                        aria-expanded={Boolean(visitForms[t.id]?.open)}
+                        onClick={() => setVisitForms((prev) => ({ ...prev, [t.id]: { open: !prev[t.id]?.open, reason: prev[t.id]?.reason ?? '', start: prev[t.id]?.start ?? '', end: prev[t.id]?.end ?? '' } }))}
+                      >
+                        Mark not ready / reschedule
+                      </button>
+                    )
+                  ) : null}
+                  {canSchedule && visitForms[t.id]?.open && t.readinessStatus !== 'not_ready' ? (
+                    <span className="cc-grid">
+                      <input
+                        aria-label={`Why is ${t.title} not ready?`}
+                        placeholder="Why is it not ready?"
+                        value={visitForms[t.id]?.reason ?? ''}
+                        onChange={(e) => setVisitForms((prev) => ({ ...prev, [t.id]: { ...prev[t.id]!, open: true, reason: e.target.value } }))}
+                      />
+                      <input
+                        type="date"
+                        aria-label="New start date"
+                        value={visitForms[t.id]?.start ?? ''}
+                        onChange={(e) => setVisitForms((prev) => ({ ...prev, [t.id]: { ...prev[t.id]!, open: true, start: e.target.value } }))}
+                      />
+                      <input
+                        type="date"
+                        aria-label="New end date"
+                        value={visitForms[t.id]?.end ?? ''}
+                        onChange={(e) => setVisitForms((prev) => ({ ...prev, [t.id]: { ...prev[t.id]!, open: true, end: e.target.value } }))}
+                      />
+                      <button
+                        type="button"
+                        className="cc-btn cc-btn--sm"
+                        disabled={(visitForms[t.id]?.reason ?? '').trim().length < 3 || Boolean(visitForms[t.id]?.start) !== Boolean(visitForms[t.id]?.end)}
+                        onClick={() => {
+                          const f = visitForms[t.id]!;
+                          markTaskNotReady.mutate({ row: t, reason: f.reason.trim(), ...(f.start && f.end ? { newStartsOn: f.start, newEndsOn: f.end } : {}) });
+                          setVisitForms((prev) => ({ ...prev, [t.id]: { open: false, reason: '', start: '', end: '' } }));
+                        }}
+                      >
+                        Mark not ready
+                      </button>
+                      <button
+                        type="button"
+                        className="cc-btn cc-btn--sm"
+                        disabled={!visitForms[t.id]?.start || !visitForms[t.id]?.end}
+                        onClick={() => {
+                          const f = visitForms[t.id]!;
+                          rescheduleTask.mutate({ row: t, startsOn: f.start, endsOn: f.end });
+                          setVisitForms((prev) => ({ ...prev, [t.id]: { open: false, reason: '', start: '', end: '' } }));
+                        }}
+                      >
+                        Reschedule only
+                      </button>
+                    </span>
                   ) : null}
                   {canSchedule && canAssign ? (
                     <span>
@@ -477,7 +590,15 @@ function PmContent() {
                 <input aria-label="Task title" placeholder="Task title" value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} />
                 <input type="date" aria-label="Task start date" value={taskStart} onChange={(e) => setTaskStart(e.target.value)} />
                 <input type="date" aria-label="Task end date" value={taskEnd} onChange={(e) => setTaskEnd(e.target.value)} />
+                <input aria-label="Trade (for split visits)" placeholder="Trade, e.g. hvac (optional)" value={taskTrade} onChange={(e) => setTaskTrade(e.target.value)} />
+                <input aria-label="Visit type (phase name)" placeholder="Visit type, e.g. Rough-in (optional)" value={taskVisitType} onChange={(e) => setTaskVisitType(e.target.value)} />
+                <input aria-label="Phase number" placeholder="Phase # (1 = first)" inputMode="numeric" value={taskVisitSequence} onChange={(e) => setTaskVisitSequence(e.target.value.replace(/[^0-9]/g, ''))} />
                 <button type="button" className="cc-btn" disabled={!taskTitle.trim() || !taskStart || !taskEnd} onClick={() => createTask.mutate()}>Add task</button>
+                <p className="web-muted web-small">
+                  Split visits: give phases of one trade the same trade label, a visit type each
+                  (Rough-in, Start-up), and phase numbers in order. A later phase cannot start
+                  until the earlier phase is marked complete.
+                </p>
               </div>
             ) : null}
           </section>

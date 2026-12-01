@@ -4,6 +4,7 @@
 // issued — with crew bookings, conflicts, and dispatch status. Booking itself still
 // happens per job in Project Management; this board aggregates it so a dispatcher sees
 // every job competing for the same crew in one place.
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { z } from 'zod';
 import Link from 'next/link';
@@ -40,12 +41,23 @@ const BoardRow = z.object({
   bookings: z.array(BoardBooking),
   conflictBookingIds: z.array(z.string()),
 });
+const BoardVisit = z.object({
+  id: z.string(), jobId: z.string(), crewId: z.string().nullable(),
+  title: z.string(), trade: z.string().nullable(), visitType: z.string().nullable(),
+  visitSequence: z.number().nullable(), status: z.string(),
+  startsOn: z.string(), endsOn: z.string(),
+  readinessStatus: z.string(), notReadyReason: z.string().nullable(),
+  blockedByVisitLabel: z.string().nullable(), latePhase: z.boolean(),
+  job: BoardJob.nullable(), crewName: z.string().nullable(),
+});
 const Board = z.object({
   crews: z.array(BoardRow),
   unassigned: z.array(BoardBooking),
   conflicts: z.array(BoardConflict),
   dispatches: z.array(BoardDispatch),
   unscheduledJobIds: z.array(z.string()),
+  visits: z.array(BoardVisit).default([]),
+  latePhaseWarnings: z.array(BoardVisit).default([]),
 });
 
 const ORIGIN_LABELS: Record<string, string> = {
@@ -80,10 +92,21 @@ export function CrewBoardView() {
 function CrewBoardContent() {
   const session = useSession();
   const { api } = useApi();
+  const [visitFilter, setVisitFilter] = useState('');
   const board = useQuery({
     queryKey: orgKey(session.orgId, 'crew-board'),
     queryFn: () => api.get('/v1/pm/crew-board', { schema: Board }),
   });
+  const visitOptions = useMemo(() => {
+    const seen = new Set<string>();
+    for (const v of board.data?.visits ?? []) {
+      if (v.visitType) seen.add(v.visitType);
+    }
+    return [...seen];
+  }, [board.data]);
+  const visibleVisits = (board.data?.visits ?? []).filter(
+    (v) => !visitFilter || v.visitType === visitFilter,
+  );
 
   return (
     <main className="cc-work-board">
@@ -160,6 +183,62 @@ function CrewBoardContent() {
               <span className="web-muted"> · {formatWhen(b.startsAt)} – {formatWhen(b.endsAt)} · {b.status}</span>
             </p>
           ))}
+        </section>
+      )}
+      {board.data && board.data.latePhaseWarnings.length > 0 && (
+        <section className="web-card" aria-labelledby="crew-late-phase-title">
+          <h2 id="crew-late-phase-title">Late phases ({board.data.latePhaseWarnings.length})</h2>
+          {board.data.latePhaseWarnings.map((v) => (
+            <p key={v.id} className="web-error" role="alert">
+              {v.visitType ?? v.title} on {v.job?.title ?? 'Unknown job'} was due {v.endsOn} and is
+              not complete. Later phases stay blocked until it is marked complete.
+            </p>
+          ))}
+        </section>
+      )}
+      {board.data && board.data.visits.length > 0 && (
+        <section className="web-section" aria-labelledby="crew-visits-title">
+          <h2 id="crew-visits-title">Split visits ({visibleVisits.length})</h2>
+          {visitOptions.length > 0 && (
+            <label>
+              Visit type{' '}
+              <select
+                aria-label="Filter visits by type"
+                value={visitFilter}
+                onChange={(e) => setVisitFilter(e.target.value)}
+              >
+                <option value="">All visit types</option>
+                {visitOptions.map((v) => (
+                  <option key={v} value={v}>{v}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          {visibleVisits.map((v) => (
+            <p key={v.id} className="web-card">
+              <strong>{v.title}</strong>
+              <span className="web-muted">
+                {' '}· {v.job?.title ?? 'Unknown job'}
+                {v.visitType ? ` · ${v.visitType}` : ''}
+                {v.trade ? ` · ${v.trade}` : ''}
+                {v.visitSequence ? ` · Phase ${v.visitSequence}` : ''}
+                {' '}· {v.startsOn} – {v.endsOn} · {v.status}
+                {v.crewName ? ` · ${v.crewName}` : ' · No crew yet'}
+              </span>
+              {v.latePhase ? <span className="web-error"> · Late phase</span> : null}
+              {v.readinessStatus === 'not_ready' ? (
+                <span className="web-error">
+                  {' '}· Not ready{v.notReadyReason ? `: ${v.notReadyReason}` : ''}
+                </span>
+              ) : null}
+              {v.blockedByVisitLabel ? (
+                <span className="web-muted"> · Waiting on {v.blockedByVisitLabel}</span>
+              ) : null}
+            </p>
+          ))}
+          {visibleVisits.length === 0 && (
+            <p className="web-muted">No visits of this type right now.</p>
+          )}
         </section>
       )}
       {board.data && board.data.unscheduledJobIds.length > 0 && (
