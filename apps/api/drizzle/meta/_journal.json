@@ -1177,6 +1177,13 @@
       "when": 1796601600136,
       "tag": "0167_enterprise_vendor_credential_renewals",
       "breakpoints": true
+    },
+    {
+      "idx": 168,
+      "version": "7",
+      "when": 1796601600137,
+      "tag": "0168_permit_funnel_rls",
+      "breakpoints": true
     }
   ]
 }
