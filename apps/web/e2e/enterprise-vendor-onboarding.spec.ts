@@ -625,3 +625,60 @@ test('shows insufficient history for a vendor without closed RFQs', async ({ pag
   await expect(filters.getByLabel('Start date')).toHaveValue('2021-01-01');
   await expect(response).toContainText('Insufficient RFQ history for this date range.');
 });
+
+test('shares only the selected vendor fields and withdraws partner access', async ({
+  page,
+  browser,
+}, testInfo) => {
+  test.skip(
+    process.env.E2E_VENDOR_PARTNER_SHARING !== '1',
+    'Requires synthetic connected companies.',
+  );
+  test.setTimeout(100_000);
+  const mobile = testInfo.project.name.includes('mobile');
+  const vendor = mobile ? 'demo-roof-owner' : 'demo-curb-owner';
+  const recipient = mobile ? 'demo-curb-owner' : 'demo-roof-owner';
+  await page.goto('/v1/auth/login/dev?returnTo=%2Fportal%2Fvendor%2Fprofile');
+  await chooseDevIdentity(page, vendor);
+  await page.waitForURL('**/portal/vendor/profile');
+  const picker = page.getByRole('combobox', { name: 'Vendor profile' });
+  await expect(picker.locator('option').nth(1)).toBeAttached();
+  await picker.selectOption({ index: 1 });
+  await page.getByText('Share selected profile fields', { exact: true }).click();
+  const sharing = page.getByRole('form', { name: /Sharing with/ });
+  await expect(sharing).toContainText('Profile sharing is off.');
+  await sharing.getByRole('checkbox', { name: 'Trades', exact: true }).check();
+  await sharing.getByLabel('Sharing reason').fill('Share only trades with this synthetic builder.');
+  await sharing.getByRole('button', { name: 'Save sharing decision' }).click();
+  await expect(sharing).toContainText('Shared fields: Trades');
+
+  const receiving = await browser.newContext();
+  try {
+    const target = await receiving.newPage();
+    const origin = new URL(page.url()).origin;
+    await target.goto(origin + '/v1/auth/login/dev?returnTo=%2Fenterprise%2Fvendors%2Fpartners');
+    await chooseDevIdentity(target, recipient);
+    await target.waitForURL('**/enterprise/vendors/partners');
+    const records = target.getByRole('list', { name: 'Shared vendor profiles' });
+    await expect(records.getByRole('heading', { name: 'Shared profile' })).toBeVisible();
+    await expect(records).toContainText('Survey trade');
+    await expect(records).not.toContainText('Profile workflow vendor');
+    await expect(records).not.toContainText('Service regions');
+
+    await sharing.getByRole('checkbox', { name: 'Trades', exact: true }).uncheck();
+    await sharing
+      .getByLabel('Sharing reason')
+      .fill('Withdraw this synthetic builder sharing decision.');
+    await sharing.getByRole('button', { name: 'Save sharing decision' }).click();
+    await expect(sharing).toContainText('Profile sharing is off.');
+    await expect(sharing.getByRole('list', { name: 'Sharing decision history' })).toContainText(
+      'Withdraw this synthetic builder sharing decision.',
+    );
+    await target.reload();
+    await expect(
+      target.getByText('No connected vendors have opted', { exact: false }),
+    ).toBeVisible();
+  } finally {
+    await receiving.close();
+  }
+});
