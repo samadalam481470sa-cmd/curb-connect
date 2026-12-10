@@ -857,3 +857,44 @@ test('records independent approval for an exact work-order revision', async ({ b
     await spender.close();
   }
 });
+
+test('issues an approved work order to the verified contractor', async ({ page }) => {
+  const projectId = process.env.E2E_DISPATCH_ISSUE_PROJECT_ID;
+  test.skip(
+    !projectId,
+    'Requires an approved synthetic work order and an active contractor connection.',
+  );
+  test.setTimeout(100_000);
+  const dispatch = '/enterprise/projects/' + projectId + '/dispatch';
+  await page.goto('/v1/auth/login/dev?returnTo=' + encodeURIComponent(dispatch));
+  await chooseDevIdentity(page, 'demo-roof-owner');
+  await page.waitForURL('**' + dispatch);
+  const draft = page
+    .getByRole('list', { name: 'Work-order drafts' })
+    .getByRole('button', { name: /Open Utility Design Fixture/ });
+  await draft.click();
+  await page.getByRole('button', { name: 'Review job for sending' }).click();
+
+  const confirmation = page.getByRole('region', { name: 'Send job confirmation' });
+  await expect(confirmation).toContainText('Isolated synthetic delivery site');
+  await expect(confirmation).toContainText('verified-plan.pdf');
+  const form = confirmation.getByRole('form', { name: 'Confirm work-order send' });
+  const recipient = form.getByLabel('Verified contractor recipient');
+  await expect(
+    recipient.getByRole('option', { name: /Contractor dispatch fixture/ }),
+  ).toContainText('q•••@example.test');
+  await expect(recipient).not.toContainText('qualified-vendor@example.test');
+  await confirmation.getByRole('button', { name: 'Back to work-order preview' }).click();
+  await expect(confirmation).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Review job for sending' }).click();
+  await recipient.selectOption({ label: 'Contractor dispatch fixture · q•••@example.test' });
+  await form.getByRole('button', { name: 'Send job', exact: true }).click();
+  await expect(confirmation.getByRole('status')).toContainText('Work order issued');
+  await expect(confirmation.getByRole('status')).toContainText('Contractor dispatch fixture');
+  await page.reload();
+  await draft.click();
+  await page.getByRole('button', { name: 'Review job for sending' }).click();
+  await expect(confirmation.getByRole('status')).toContainText('Work order issued');
+  await expect(form).toHaveCount(0);
+});

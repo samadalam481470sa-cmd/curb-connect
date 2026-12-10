@@ -14,6 +14,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { z } from 'zod';
 import { errorHint } from '../../lib/api';
 import { useApi, useSession } from '../../lib/session';
+import { DispatchIssueControls } from './DispatchIssueControls';
 
 const policyPath = '/v1/enterprise/dispatch-approval-policy';
 const approvalResponse = z.object({ approval: DispatchApproval.nullable() });
@@ -151,6 +152,9 @@ export function DispatchApprovalControls({
               <a href={path + '/artifact.pdf'} target="_blank" rel="noopener noreferrer">
                 Open the PDF saved for approval
               </a>
+              {review.status === 'approved' && (
+                <DispatchIssueControls path={path.replace(/\/approval$/, '/issue')} />
+              )}
               {review.decisions.length > 0 && (
                 <ul aria-label="Approval history">
                   {review.decisions.map(({ step, outcome, reason }) => (

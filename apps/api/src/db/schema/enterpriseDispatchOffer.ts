@@ -1,0 +1,47 @@
+import { integer, pgSchema, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
+
+const suite = pgSchema('enterprise_suite');
+const scope = () => ({ orgId: uuid('org_id').notNull(), projectId: uuid('project_id').notNull() });
+const time = (column: string) => timestamp(column, { withTimezone: true }).notNull();
+
+export const dispatchOfferBatches = suite.table('dispatch_offer_batches', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ...scope(),
+  draftId: uuid('draft_id').notNull(),
+  draftRevision: integer('draft_revision').notNull(),
+  purchaseOrderId: uuid('purchase_order_id').notNull(),
+  connectionId: uuid('connection_id').notNull(),
+  templateRevision: integer('template_revision').notNull(),
+  issuedByUserId: uuid('issued_by_user_id').notNull(),
+  issuedAt: time('issued_at').defaultNow(),
+  expiresAt: time('expires_at'),
+  requestKey: varchar('request_key', { length: 128 }).notNull(),
+  requestHash: varchar('request_hash', { length: 64 }).notNull(),
+});
+
+export const dispatchOfferGrants = suite.table('dispatch_offer_grants', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ...scope(),
+  batchId: uuid('batch_id').notNull(),
+  vendorId: uuid('vendor_id').notNull(),
+  recipientOrgId: uuid('recipient_org_id').notNull(),
+  recipientUserId: uuid('recipient_user_id').notNull(),
+  recipientEmail: text('recipient_email').notNull(),
+  recipientCompanyName: text('recipient_company_name').notNull(),
+  purpose: text('purpose', { enum: ['work_order'] }).notNull(),
+});
+
+export const dispatchOfferDeliveries = suite.table('dispatch_offer_deliveries', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ...scope(),
+  grantId: uuid('grant_id').notNull(),
+  attempt: integer('attempt').notNull(),
+  status: text('status', {
+    enum: ['queued', 'processing', 'confirmed', 'failed', 'unknown', 'not_connected'],
+  }).notNull(),
+  queuedByUserId: uuid('queued_by_user_id').notNull(),
+  requestKey: varchar('request_key', { length: 128 }).notNull(),
+  reason: text('reason'),
+  queuedAt: time('queued_at').defaultNow(),
+  updatedAt: time('updated_at').defaultNow(),
+});

@@ -205,17 +205,6 @@ export async function currentDispatchApprovalBasis(
   const { orgId, projectId, snapshot } = row;
   const scope = { orgId, projectId };
   const { assignment, purchaseOrder, lot, plans, recipientEmail } = snapshot;
-  await tx
-    .select({ id: orders.id })
-    .from(orders)
-    .where(
-      and(
-        eq(orders.orgId, orgId),
-        eq(orders.projectId, projectId),
-        eq(orders.id, purchaseOrder.id),
-      ),
-    )
-    .for('share');
   const [order] = await issuedOrders(tx, scope, purchaseOrder.id);
   if (
     !order ||

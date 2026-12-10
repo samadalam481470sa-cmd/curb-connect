@@ -111,6 +111,11 @@ export const PLATFORM_OPERATIONS = [
   'portal.vendor_profile_summary',
   'portal.vendor_profile_sharing_read',
   'portal.vendor_profile_sharing_write',
+  // Require the buyer's project authority and the verified contractor owner on both
+  // active project-scoped company connections before reading or issuing an offer.
+  'enterprise.dispatch_issue',
+  // Read one exact offer after authenticating its named contractor recipient and organization.
+  'portal.dispatch_offer',
   'enterprise.vendor_partner_profiles_read',
   'portal.homeowner_finance',
   'portal.homeowner_estimate_proposal',

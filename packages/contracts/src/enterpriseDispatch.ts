@@ -167,3 +167,63 @@ export const DispatchApproval = z.object({
     }),
   ),
 });
+
+const dispatchRecipient = z.strictObject({
+  connectionId: id,
+  companyName: z.string(),
+  maskedEmail: z.string(),
+});
+
+const deliveryStatus = z.enum([
+  'queued',
+  'processing',
+  'confirmed',
+  'failed',
+  'unknown',
+  'not_connected',
+]);
+
+export const DispatchIssueReceipt = z.object({
+  batchId: id,
+  draftId: id,
+  draftRevision: revision,
+  purchaseOrderId: id,
+  issuedAt: z.iso.datetime(),
+  expiresAt: z.iso.datetime(),
+  delivery: deliveryStatus,
+  attempt: revision,
+  recipient: dispatchRecipient,
+});
+
+export const DispatchIssuePreview = z.object({
+  draftId: id,
+  draftRevision: revision,
+  templateRevision: revision,
+  purchaseOrderId: id,
+  projectName: z.string(),
+  vendorName: z.string(),
+  address: z.string(),
+  requestedStartAt: z.iso.datetime(),
+  requestedEndAt: z.iso.datetime(),
+  files: z.array(z.string()),
+  recipients: z.array(dispatchRecipient),
+  receipt: DispatchIssueReceipt.nullable(),
+});
+
+export const IssueDispatchWorkOrder = z.strictObject({
+  connectionId: id,
+  templateRevision: revision,
+});
+
+export const DispatchOfferDetail = DispatchWorkOrderPreview.omit({
+  recipientEmail: true,
+  subject: true,
+  body: true,
+}).extend({
+  offerId: id,
+  expiresAt: z.iso.datetime(),
+});
+
+export const ResendDispatchWorkOrder = z.strictObject({
+  reason: z.string().trim().min(5).max(500),
+});

@@ -160,6 +160,38 @@ function dto(actor: Actor, draft: Draft, frozen: Frozen, history: Decision[]) {
   });
 }
 
+export async function lockDispatchForIssue(tx: Tx, actor: Actor, scope: Scope) {
+  await authorizedDispatchProject(tx, actor, scope.projectId);
+  await lockForReview(tx, scope, await readDraft(tx, scope));
+}
+
+export async function readIssuedDispatchPacket(tx: Tx, actor: Actor, scope: Scope) {
+  await authorizedDispatchProject(tx, actor, scope.projectId);
+  const draft = await readDraft(tx, scope);
+  const frozen = await readFrozen(tx, scope);
+  if (!frozen) throw problem('not_found');
+  return { draft, frozen };
+}
+
+export async function readIssuableDispatch(tx: Tx, actor: Actor, scope: Scope) {
+  const { policy } = await authorizedDispatchProject(tx, actor, scope.projectId);
+  const draft = await readDraft(tx, scope);
+  const frozen = await readFrozen(tx, scope);
+  if (!frozen || state(frozen, await readDecisions(tx, scope)) !== 'approved')
+    throw problem('conflict', 'Approve the exact work-order revision before issuing it.');
+  await assertHead(tx, scope);
+  const [rule] = await policyHistory(tx, actor.orgId).limit(1);
+  const budget = await currentDispatchApprovalBasis(tx, draft, policy.marketRegion);
+  if (
+    rule?.revision !== frozen.policyRevision ||
+    budget.version !== frozen.budgetSnapshot.version ||
+    budget.committedMinor !== frozen.budgetSnapshot.committedMinor ||
+    budget.allocationMinor !== frozen.budgetSnapshot.allocationMinor
+  )
+    throw problem('conflict', 'Work-order or budget authority changed. Return to approval.');
+  return { draft, frozen };
+}
+
 const dispatchApprovals: FastifyPluginAsyncZod = async (app) => {
   app.get(
     policyPath,

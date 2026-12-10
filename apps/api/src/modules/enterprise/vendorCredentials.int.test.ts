@@ -39,6 +39,9 @@ afterEach(async () => {
     await sql`set local session_replication_role = replica`;
     for (const table of [
       'bid_rfq_reminders',
+      'dispatch_offer_deliveries',
+      'dispatch_offer_grants',
+      'dispatch_offer_batches',
       'dispatch_approval_decisions',
       'dispatch_approval_requests',
       'dispatch_approval_policies',
@@ -1293,6 +1296,165 @@ it('freezes current qualification evidence and retains it when an expired creden
   expect(artifact.headers['x-content-sha256']).toBe(requestReceipt.pdfSha256);
   expect(artifact.rawPayload.subarray(0, 4).toString()).toBe('%PDF');
 
+  const issuePath = approvalPath(2).replace(/\/approval$/, '/issue');
+  expect((await call(context, 'GET', issuePath, { as: foreign.owner })).statusCode).toBe(404);
+  const emptySend = await buyerRun('GET', issuePath, 200);
+  expect(emptySend).toMatchObject({ draftRevision: 2, recipients: [], receipt: null });
+  const dispatchCompany = await createOrg(context, {
+    ownerUserId: applicant.userId,
+    displayName: 'Contractor dispatch fixture',
+  });
+  const dispatchRecipient = await signIn(context, applicant.userId, dispatchCompany.orgId);
+  const projectConnection = randomUUID();
+  const mirrorConnection = randomUUID();
+  const deliveryPair = randomUUID();
+  await context.owner.client`
+    insert into public.company_connections
+      (id, org_id, partner_org_id, pair_key, partner_display_name, partner_slug, direction, status, scopes)
+    values
+      (${projectConnection}, ${buyer.orgId}, ${dispatchCompany.orgId}, ${deliveryPair}, ${dispatchCompany.displayName},
+        ${'test-' + dispatchCompany.orgId}, 'outgoing', 'active', '{projects}'),
+      (${mirrorConnection}, ${dispatchCompany.orgId}, ${buyer.orgId}, ${deliveryPair}, ${buyer.displayName},
+        ${'test-' + buyer.orgId}, 'incoming', 'active', '{projects}')
+  `;
+  const sendPreview = await buyerRun('GET', issuePath, 200);
+  expect(sendPreview).toMatchObject({
+    purchaseOrderId: historicalOrderId,
+    address: 'Isolated synthetic delivery site',
+    files: ['verified-plan.pdf · Revision 1'],
+    recipients: [{ connectionId: projectConnection, maskedEmail: 'q•••@example.test' }],
+  });
+  expect(JSON.stringify(sendPreview)).not.toContain(email);
+  const sendBody = {
+    connectionId: projectConnection,
+    templateRevision: sendPreview.templateRevision,
+  };
+  const idempotencyKey = randomUUID();
+  const sendJob = (key: string, body = sendBody) =>
+    call(context, 'POST', issuePath, {
+      as: review,
+      body,
+      headers: { 'idempotency-key': key },
+    });
+  expect(
+    (await sendJob(randomUUID(), { ...sendBody, connectionId: randomUUID() })).statusCode,
+  ).toBe(409);
+  const issuedDispatch = await Promise.all([sendJob(idempotencyKey), sendJob(idempotencyKey)]);
+  expect(
+    issuedDispatch.map(({ statusCode }) => statusCode).sort(),
+    issuedDispatch.map(({ body }) => body).join(' '),
+  ).toEqual([200, 201]);
+  const issuedItem = issuedDispatch[0]!.json();
+  expect(issuedItem).toEqual(issuedDispatch[1]!.json());
+  expect(issuedItem).toMatchObject({
+    draftRevision: 2,
+    delivery: 'queued',
+    purchaseOrderId: historicalOrderId,
+    attempt: 1,
+  });
+  expect((await sendJob(randomUUID())).statusCode).toBe(409);
+  expect((await sendJob(idempotencyKey, { ...sendBody, templateRevision: 2 })).statusCode).toBe(
+    409,
+  );
+  const [offer] = await context.owner.client`
+    select id from enterprise_suite.dispatch_offer_grants where org_id = ${buyer.orgId}
+      and project_id = ${projectId} and batch_id = ${issuedItem.batchId}
+  `;
+  const dispatchPortal = '/v1/portal/vendor/dispatch/' + offer!.id;
+  const openedOffer = await call(context, 'GET', dispatchPortal, { as: dispatchRecipient });
+  expect(openedOffer.statusCode, openedOffer.body).toBe(200);
+  expect(openedOffer.json()).toMatchObject({
+    draftId: savedDraft.draftId,
+    revision: 2,
+    compensation: null,
+  });
+  expect(openedOffer.body).not.toContain(email);
+  expect((await call(context, 'GET', dispatchPortal, { as: foreign.owner })).statusCode).toBe(404);
+  expect(
+    (await call(context, 'GET', dispatchPortal, { as: unrelatedContractorSession })).statusCode,
+  ).toBe(403);
+  expect((await call(context, 'GET', dispatchPortal)).statusCode).toBe(401);
+  const currentOfferPdf = await call(context, 'GET', dispatchPortal + '/work-order.pdf', {
+    as: dispatchRecipient,
+  });
+  expect(currentOfferPdf.statusCode).toBe(200);
+  expect(currentOfferPdf.rawPayload).toEqual(artifact.rawPayload);
+  const issueEvents = await context.owner.client`
+    select event_type, payload from public.domain_events where org_id = ${buyer.orgId}
+      and aggregate_id = ${issuedItem.batchId}
+  `;
+  expect(issueEvents).toHaveLength(1);
+  expect(issueEvents[0]!.event_type).toBe('dispatch.offer_queued');
+  expect(JSON.stringify(issueEvents)).not.toMatch(/example.test|Isolated synthetic delivery site/);
+  const dispatchWorker = buildTaskList({
+    platformDb: context.platformDb.db,
+    mail: context.mail,
+    mailer: createMailerClient(null),
+    config: {
+      ...context.config,
+      mailer: null,
+      mail: {
+        ...context.config.mail,
+        smtpUrl: 'smtp://invalid.example.test:2525',
+        from: 'dispatch@example.test',
+      },
+    },
+  });
+  const deliveryTask = 'dispatch.offer_queued';
+  const processDispatch = () =>
+    runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      taskList: { [deliveryTask]: dispatchWorker[deliveryTask]! },
+      noHandleSignals: true,
+      logger: new Logger(() => () => {}),
+      concurrency: 1,
+    });
+  await processDispatch();
+  await processDispatch();
+  const delivered = await buyerRun('GET', issuePath, 200);
+  expect(delivered.receipt).toMatchObject({ delivery: 'confirmed', attempt: 1 });
+  const messages = () =>
+    context.mail.sent.filter(({ subject }) => subject.startsWith('Work order '));
+  expect(messages()).toHaveLength(1);
+  expect(messages()[0]).toMatchObject({
+    to: email,
+    text: expect.stringContaining(dispatchPortal.replace('/v1', '')),
+  });
+  expect(messages()[0]!.text).not.toContain('Isolated synthetic delivery site');
+  const resendKey = randomUUID();
+  const resendDispatch = () =>
+    call(context, 'POST', issuePath + '/delivery-attempts', {
+      as: review,
+      body: { reason: 'The verified contractor requested another delivery.' },
+      headers: { 'idempotency-key': resendKey },
+    });
+  const resent = await Promise.all([resendDispatch(), resendDispatch()]);
+  expect(
+    resent.map(({ statusCode }) => statusCode).sort(),
+    resent.map(({ body }) => body).join(' '),
+  ).toEqual([200, 201]);
+  expect(resent[0]!.json()).toMatchObject({
+    batchId: issuedItem.batchId,
+    purchaseOrderId: historicalOrderId,
+    attempt: 2,
+  });
+  await processDispatch();
+  expect(messages()).toHaveLength(2);
+  expect(messages()[0]!.idempotencyKey).not.toBe(messages()[1]!.idempotencyKey);
+  const deliveryRows = await context.owner.client`
+    select attempt from enterprise_suite.dispatch_offer_deliveries
+    where org_id = ${buyer.orgId} and project_id = ${projectId} and grant_id = ${offer!.id}
+    order by attempt
+  `;
+  expect(deliveryRows).toEqual([{ attempt: 1 }, { attempt: 2 }]);
+
+  await context.owner.client`
+    update public.company_connections set status = 'revoked'
+    where id = ${mirrorConnection} and org_id = ${dispatchCompany.orgId}
+  `;
+  expect((await call(context, 'GET', dispatchPortal, { as: dispatchRecipient })).statusCode).toBe(
+    404,
+  );
   const nextDraft = await editDraft(2, { ...draftRevision, clientRequestId: randomUUID() });
   expect(nextDraft.statusCode, nextDraft.body).toBe(201);
   expect((await requester(3)).statusCode).toBe(409);

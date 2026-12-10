@@ -5,6 +5,7 @@
 // which point the failure also surfaces in the tenant's operational queue.
 // Tasks run as fieldline_platform (BYPASSRLS), so EVERY query filters by the payload's orgId.
 import { BRAND, EnterpriseWipReportInput } from '@fieldline/contracts';
+import { deliverDispatchOffer, DispatchOfferEvent } from '../modules/enterprise/dispatchOfferWorker';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { JobHelpers, Task, TaskList } from 'graphile-worker';
 import { z } from 'zod';
@@ -1328,6 +1329,9 @@ const HANDLERS: Record<JobTask, Handler> = {
   'bid.vendor_response_received': async (payload, deps) => {
     const event = RfqResponseEvent.parse(payload);
     await inOrg(deps, payload.orgId, (tx) => notifyRfqResponse(tx, payload.orgId, payload.eventId, event));
+  },
+  'dispatch.offer_queued': async (payload, deps) => {
+    await deliverDispatchOffer(deps, payload.orgId, DispatchOfferEvent.parse(payload));
   },
   'bid.rfq_delivery_queued': async (payload, deps) => {
     await deliverReviewedRfq(deps, payload.orgId, RfqDeliveryEvent.parse(payload));
