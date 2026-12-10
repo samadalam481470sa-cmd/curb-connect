@@ -1249,9 +1249,9 @@ it('freezes current qualification evidence and retains it when an expired creden
   };
   expect((await share(revoke, 0)).statusCode).toBe(412);
   expect((await share(revoke, 1)).statusCode).toBe(201);
-  const history = await call(context, 'GET', sharePath, { as });
-  expect(history.statusCode, history.body).toBe(200);
-  expect(history.json().items[0]).toMatchObject({
+  const sharingHistory = await call(context, 'GET', sharePath, { as });
+  expect(sharingHistory.statusCode, sharingHistory.body).toBe(200);
+  expect(sharingHistory.json().items[0]).toMatchObject({
     effectiveFields: [],
     history: [
       { revision: 2, fields: [] },
