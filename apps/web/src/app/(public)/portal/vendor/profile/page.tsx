@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
 import { EstablishedVendorProfiles } from '../../../../../features/portal/EstablishedVendorProfiles';
 
 export const metadata: Metadata = {
@@ -8,5 +9,15 @@ export const metadata: Metadata = {
 };
 
 export default function Page() {
-  return <EstablishedVendorProfiles />;
+  return (
+    <Suspense
+      fallback={
+        <main className="js-public" aria-busy="true">
+          <p role="status">Loading vendor profiles…</p>
+        </main>
+      }
+    >
+      <EstablishedVendorProfiles />
+    </Suspense>
+  );
 }

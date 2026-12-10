@@ -1,17 +1,29 @@
 'use client';
 
-import { EstablishedVendorDirectory } from '@fieldline/contracts';
+import { EstablishedVendorDirectory, EstablishedVendorProfileSummary } from '@fieldline/contracts';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useState } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { createApiClient, errorHint, isApiError } from '../../lib/api';
 import { VendorCredentialForm } from './VendorCredentialForm';
 import { VendorGrantedProjects } from './VendorGrantedProjects';
 
 const api = createApiClient();
+const statuses = {
+  pending: 'Pending review',
+  approved: 'Approved',
+  rejected: 'Not approved',
+  review_due: 'Review due',
+  suspended: 'Suspended',
+};
 
 export function EstablishedVendorProfiles() {
-  const [selected, setSelected] = useState('');
+  const route = usePathname();
+  const router = useRouter();
+  const selected = useSearchParams().get('vendor') ?? '';
+  function select(vendorId: string) {
+    router.push(vendorId ? route + '?vendor=' + encodeURIComponent(vendorId) : route);
+  }
   const directory = useQuery({
     queryKey: ['portal', 'established-vendor-profiles'],
     queryFn: () => api.get('/v1/portal/vendor/profiles', { schema: EstablishedVendorDirectory }),
@@ -19,7 +31,21 @@ export function EstablishedVendorProfiles() {
     gcTime: 0,
     staleTime: 0,
   });
-  const profile = directory.data?.items.find(({ id }) => id === selected);
+  const admitted = directory.isSuccess && directory.data.items.some(({ id }) => id === selected);
+  const summary = useQuery({
+    queryKey: ['portal', 'established-vendor-summary', selected],
+    queryFn: () =>
+      api.get('/v1/portal/vendor/profiles/' + selected, {
+        schema: EstablishedVendorProfileSummary,
+      }),
+    enabled: admitted,
+    retry: false,
+    gcTime: 0,
+    staleTime: 0,
+  });
+  const profile = summary.data;
+  const accessDenied =
+    summary.isError && isApiError(summary.error) && [401, 403, 404].includes(summary.error.status);
   return (
     <main id="fl-main" className="js-public" tabIndex={-1}>
       <section className="js-public__card">
@@ -47,7 +73,10 @@ export function EstablishedVendorProfiles() {
         {Boolean(directory.data?.items.length) && (
           <label>
             Vendor profile
-            <select value={selected} onChange={(event) => setSelected(event.target.value)}>
+            <select
+              value={admitted ? selected : ''}
+              onChange={(event) => select(event.target.value)}
+            >
               <option value="">Choose a profile</option>
               {directory.data?.items.map(({ id, legalName, company }) => (
                 <option key={id} value={id}>
@@ -57,12 +86,57 @@ export function EstablishedVendorProfiles() {
             </select>
           </label>
         )}
-        {profile && (
+        {selected && directory.isSuccess && !admitted && (
+          <p role="alert">This vendor profile is unavailable for your account.</p>
+        )}
+        {admitted && summary.isPending && (
+          <p role="status" aria-busy="true">
+            Loading vendor record…
+          </p>
+        )}
+        {admitted &&
+          summary.isError &&
+          (accessDenied ? (
+            <p role="alert">This vendor profile is unavailable for your account.</p>
+          ) : (
+            <div>
+              <p role="alert">{errorHint(summary.error)}</p>
+              {isApiError(summary.error) && <p>Request ID {summary.error.correlationId}</p>}
+              <button type="button" onClick={() => void summary.refetch()}>
+                Retry vendor record
+              </button>
+            </div>
+          ))}
+        {selected && <Link href={route}>Back to vendor profiles</Link>}
+        {admitted && !summary.isError && profile && (
           <section aria-label={profile.legalName + ' vendor profile'}>
             <h2>{profile.legalName}</h2>
-            <p>{profile.company}</p>
-            <VendorCredentialForm key={profile.id} invitationId={profile.id} token={null} />
-            <VendorGrantedProjects key={profile.id + ':projects'} vendorId={profile.id} />
+            <p>
+              {profile.company} · {statuses[profile.status]}
+            </p>
+            <p>
+              Record {profile.vendorId} · Profile revision {profile.revision}
+            </p>
+            {profile.nextReviewOn && (
+              <p>
+                Review date <time dateTime={profile.nextReviewOn}>{profile.nextReviewOn}</time>
+              </p>
+            )}
+            <dl>
+              <dt>Trades</dt>
+              <dd>{profile.trades.map(({ name }) => name).join(', ')}</dd>
+              <dt>Service regions</dt>
+              <dd>{profile.regions.map(({ name }) => name).join(', ')}</dd>
+            </dl>
+            <VendorCredentialForm
+              key={profile.vendorId}
+              invitationId={profile.vendorId}
+              token={null}
+            />
+            <VendorGrantedProjects
+              key={profile.vendorId + ':projects'}
+              vendorId={profile.vendorId}
+            />
           </section>
         )}
       </section>

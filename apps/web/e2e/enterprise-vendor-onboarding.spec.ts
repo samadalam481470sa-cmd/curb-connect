@@ -552,3 +552,76 @@ test('filters credential expirations and opens the scoped vendor record', async 
   await page.goBack();
   await expect(range).toHaveValue('all');
 });
+
+test('restores an owned vendor record and denies the same link in another account', async ({
+  page,
+  browser,
+}, testInfo) => {
+  test.skip(
+    process.env.E2E_VENDOR_PROFILE_SUMMARY !== '1',
+    'Requires a suspended synthetic vendor profile.',
+  );
+  test.setTimeout(90_000);
+  const mobile = testInfo.project.name.includes('mobile');
+  const owner = mobile ? 'demo-roof-owner' : 'demo-curb-owner';
+  const other = mobile ? 'demo-curb-owner' : 'demo-roof-owner';
+  const returnTo = '/v1/auth/login/dev?returnTo=%2Fportal%2Fvendor%2Fprofile';
+  await page.goto(returnTo);
+  await chooseDevIdentity(page, owner);
+  await page.waitForURL('**/portal/vendor/profile');
+  const picker = page.getByRole('combobox', { name: 'Vendor profile' });
+  await expect(picker.locator('option').nth(1)).toBeAttached();
+  const vendorId = await picker.locator('option').nth(1).getAttribute('value');
+  expect(vendorId).toBeTruthy();
+  await picker.selectOption(vendorId!);
+  await expect(page).toHaveURL(/\?vendor=/);
+  const ownLink = page.url();
+  const record = page.getByRole('region', { name: /vendor profile$/ });
+  await expect(record).toContainText('Suspended');
+  await expect(record).toContainText('Profile revision 1');
+  await expect(record).toContainText('Service regions');
+  await page.reload();
+  await expect(record).toContainText('Suspended');
+  await page.getByRole('link', { name: 'Back to vendor profiles' }).click();
+  await expect(picker).toHaveValue('');
+  await expect(record).toHaveCount(0);
+
+  const outsider = await browser.newContext();
+  try {
+    const stranger = await outsider.newPage();
+    await stranger.goto(new URL(returnTo, ownLink).href);
+    await chooseDevIdentity(stranger, other);
+    await stranger.waitForURL('**/portal/vendor/profile');
+    await stranger.goto(ownLink);
+    await expect(stranger.getByRole('main').getByRole('alert')).toContainText(
+      'This vendor profile is unavailable for your account.',
+    );
+    await expect(stranger.getByRole('region', { name: /vendor profile$/ })).toHaveCount(0);
+  } finally {
+    await outsider.close();
+  }
+});
+
+test('shows insufficient history for a vendor without closed RFQs', async ({ page }, testInfo) => {
+  test.skip(process.env.E2E_VENDOR_PERFORMANCE !== '1', 'Requires a vendor without a closed RFQ.');
+  test.setTimeout(90_000);
+  const buyer = testInfo.project.name.includes('mobile') ? 'demo-curb-owner' : 'demo-roof-owner';
+  await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise%2Fvendors');
+  await chooseDevIdentity(page, buyer);
+  await page.waitForURL('**/enterprise/vendors');
+  const directory = page.getByRole('list', { name: 'Vendor directory', exact: true });
+  await directory
+    .getByRole('link', { name: /Profile workflow vendor/ })
+    .first()
+    .click();
+  await page.getByText('Vendor performance', { exact: true }).click();
+  const response = page.getByRole('region', { name: 'RFQ response performance' });
+  await expect(response).toContainText('Insufficient RFQ history for this date range.');
+  await expect(response).not.toContainText('0%');
+  const filters = page.getByRole('form', { name: 'Performance dates' });
+  await filters.getByLabel('Start date').fill('2021-01-01');
+  await filters.getByLabel('End date').fill('2021-01-02');
+  await filters.getByRole('button', { name: 'Apply performance dates' }).click();
+  await expect(filters.getByLabel('Start date')).toHaveValue('2021-01-01');
+  await expect(response).toContainText('Insufficient RFQ history for this date range.');
+});

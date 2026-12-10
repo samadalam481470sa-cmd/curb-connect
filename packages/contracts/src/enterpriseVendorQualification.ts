@@ -60,6 +60,18 @@ export const VendorQualificationWorkspace = z.object({
   history: z.array(VendorQualificationReceipt),
 });
 
+export const EstablishedVendorProfileSummary = z.object({
+  vendorId: id,
+  company: z.string(),
+  legalName: z.string(),
+  revision: z.number().int().positive(),
+  status: VendorQualificationWorkspace.shape.status,
+  trades: z.array(z.object({ id, name: z.string() })),
+  regions: z.array(z.object({ id, name: z.string(), code: z.string() })),
+  submittedAt: z.iso.datetime(),
+  nextReviewOn: z.iso.date().nullable(),
+});
+
 export const VendorQualificationDirectory = z.object({
   items: z.array(z.object({ id, legalName: z.string() })),
 });

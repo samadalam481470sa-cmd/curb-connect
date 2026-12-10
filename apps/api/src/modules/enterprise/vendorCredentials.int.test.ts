@@ -762,6 +762,23 @@ it('freezes current qualification evidence and retains it when an expired creden
   expect(directory.json()).toEqual({
     items: [{ id: vendorId, legalName: 'Utility Design Fixture', company: buyer.displayName }],
   });
+  const ownProfilePath = '/v1/portal/vendor/profiles/' + vendorId;
+  const ownProfile = await call(context, 'GET', ownProfilePath, { as });
+  expect(ownProfile.statusCode, ownProfile.body).toBe(200);
+  expect(ownProfile.json()).toMatchObject({
+    vendorId,
+    legalName: 'Utility Design Fixture',
+    company: buyer.displayName,
+    status: 'review_due',
+    nextReviewOn: '2000-01-01',
+    trades: approvedTrades.toSorted().map((id) => expect.objectContaining({ id })),
+    regions: [expect.objectContaining({ code: 'US-TX' })],
+  });
+  expect(ownProfile.body).not.toMatch(
+    /contactEmail|insuranceReviewReference|verificationReference|risk|contacts|requestHash|remediation/i,
+  );
+  expect((await call(context, 'GET', ownProfilePath, { as: foreign.owner })).statusCode).toBe(404);
+  expect((await call(context, 'GET', ownProfilePath)).statusCode).toBe(401);
   const strangers = await call(context, 'GET', '/v1/portal/vendor/profiles', { as: foreign.owner });
   expect(strangers.json()).toEqual({ items: [] });
   expect(
@@ -1055,6 +1072,10 @@ it('freezes current qualification evidence and retains it when an expired creden
   );
   expect(remainingExpirations.statusCode, remainingExpirations.body).toBe(200);
   expect(remainingExpirations.json().items).toEqual([expirations.json().items[1]]);
+  const suspendedProfile = await call(context, 'GET', ownProfilePath, { as });
+  expect(suspendedProfile.statusCode, suspendedProfile.body).toBe(200);
+  expect(suspendedProfile.json()).toMatchObject({ vendorId, status: 'suspended' });
+  expect(suspendedProfile.body).not.toContain(suspensionInput.note);
   const suspensionState = await call(context, 'GET', qualified, { as: review });
   expect(suspensionState.json()).toMatchObject({
     status: 'suspended',

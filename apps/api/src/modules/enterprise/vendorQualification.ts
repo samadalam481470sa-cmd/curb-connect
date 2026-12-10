@@ -30,13 +30,13 @@ import { currentVendorCredentials, readVendorCredential } from './vendorCredenti
 import { lockVendorOnboardingRecord, onboardingTokenHash } from './vendorOnboardingData';
 import { suspendedVendor, suspensionDto } from './vendorSuspensionData';
 import { scheduleVendorExpiryWarnings } from './vendorExpiryWarningData';
+import { vendorQualificationStatus } from './vendorQualificationStatus';
 
 const root = '/enterprise/vendors/onboarding/:vendorId/qualification';
 const config = { permission: 'vendor_compliance:review' } as const;
 const params = z.object({ vendorId: z.uuid() });
 const cache = 'private, no-store';
 const tags = ['enterprise'];
-type Workspace = z.infer<typeof VendorQualificationWorkspace>;
 
 function receipt(row: typeof decisions.$inferSelect) {
   return VendorQualificationReceipt.parse({
@@ -75,19 +75,6 @@ async function qualificationData(tx: Tx, orgId: string, vendorId: string) {
   }));
   const suspension = await suspendedVendor(tx, orgId, vendorId);
   return { invite, profile, history, current, credentials, effectiveOn, suspension };
-}
-
-function state(data: Awaited<ReturnType<typeof qualificationData>>): Workspace['status'] {
-  if (data.suspension) return 'suspended';
-  const [current] = data.history;
-  if (!current || current.qualificationRevisionId !== data.profile?.id) return 'pending';
-  if (
-    current.decision === 'approved' &&
-    current.nextReviewOn &&
-    current.nextReviewOn < data.effectiveOn
-  )
-    return 'review_due';
-  return current.decision;
 }
 
 function nextReviewDate(effectiveOn: string, expirations: string[]) {
@@ -254,7 +241,10 @@ const vendorQualification: FastifyPluginAsyncZod = async (app) => {
       const revision = data.history[0]?.revision ?? 0;
       setEtag(reply, revision);
       return reply.header('cache-control', cache).send({
-        status: state(data),
+        status: vendorQualificationStatus({
+          current: data.history[0], profileId: data.profile?.id, effectiveOn: data.effectiveOn,
+          suspended: Boolean(data.suspension),
+        }),
         suspension: data.suspension ? suspensionDto(data.suspension) : null,
         revision,
         effectiveOn: data.effectiveOn,

@@ -28,6 +28,7 @@ import vendorReviewedRfqs from './vendorReviewedRfqs';
 import vendorOnboarding from './vendorOnboarding';
 import vendorOnboardingCredentials from './vendorOnboardingCredentials';
 import vendorGrantedProjects from './vendorGrantedProjects';
+import vendorProfileDetails from './vendorProfileDetails';
 import homeownerFinancePortal from './homeownerFinancePortal';
 import homeownerEstimateQuestionnaires from './homeownerEstimateQuestionnaires';
 import homeownerEstimateProposals from './homeownerEstimateProposals';
@@ -300,6 +301,7 @@ const portalModule: FastifyPluginAsyncZod = async (app) => {
   await app.register(vendorOnboarding);
   await app.register(vendorOnboardingCredentials);
   await app.register(vendorGrantedProjects);
+  await app.register(vendorProfileDetails);
   await app.register(homeownerFinancePortal);
   await app.register(homeownerEstimateQuestionnaires);
   await app.register(homeownerEstimateProposals);
