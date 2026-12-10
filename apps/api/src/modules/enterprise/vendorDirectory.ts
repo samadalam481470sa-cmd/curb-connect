@@ -11,6 +11,7 @@ import {
   enterpriseVendorOnboardingProfileRevisions as profiles,
 } from '../../db/schema/enterpriseVendorOnboarding';
 import { enterpriseVendorQualificationDecisions as decisions } from '../../db/schema/enterpriseVendorQualification';
+import { vendorArchives as archives } from '../../db/schema/enterpriseVendorArchive';
 import { vendorSuspensions as suspensions } from '../../db/schema/enterpriseVendorLifecycle';
 import { requireOrg, tenantTx } from '../../http/context';
 import { problem } from '../../http/problem';
@@ -56,7 +57,7 @@ const vendorDirectory: FastifyPluginAsyncZod = async (app) => {
           .orderBy(decisions.vendorId, desc(decisions.revision))
           .as('directory_current_decision');
         const vendorName = sql<string>`coalesce(${currentProfile.legalName}, ${invites.legalName})`;
-        const qualificationStatus = sql<Status>`case when ${suspensions.id} is not null then 'suspended' when ${currentDecision.qualificationRevisionId} is distinct from ${currentProfile.id} or ${currentDecision.id} is null then 'pending'
+        const qualificationStatus = sql<Status>`case when ${archives.id} is not null then 'archived' when ${suspensions.id} is not null then 'suspended' when ${currentDecision.qualificationRevisionId} is distinct from ${currentProfile.id} or ${currentDecision.id} is null then 'pending'
         when ${currentDecision.decision} = 'approved' and ${currentDecision.nextReviewOn} < ${effectiveOn}::date then 'review_due'
         else ${currentDecision.decision} end`;
         const list = await tx
@@ -82,6 +83,7 @@ const vendorDirectory: FastifyPluginAsyncZod = async (app) => {
             suspensions,
             and(eq(suspensions.orgId, orgId), eq(suspensions.vendorId, invites.id)),
           )
+          .leftJoin(archives, and(eq(archives.orgId, orgId), eq(archives.vendorId, invites.id)))
           .where(
             and(
               eq(invites.orgId, orgId),

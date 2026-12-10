@@ -31,6 +31,7 @@ const eligibility: Record<z.infer<typeof RfqVendorEligibilityReason>, string> = 
   insurance_expires_before_due: 'Insurance expires before the response deadline',
   consent_missing: 'Invitation consent missing or withdrawn',
   vendor_suspended: 'Vendor compliance suspension',
+  vendor_archived: 'Vendor archived',
   invitations_disabled: 'Company bidding invitations paused',
   deadline_passed: 'Response deadline passed',
   package_closed: 'Package has a final decision',

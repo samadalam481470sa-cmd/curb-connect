@@ -161,3 +161,4 @@ export * from './enterpriseVendorExpirations';
 export * from './enterpriseVendorPerformance';
 export * from './enterpriseVendorSharing';
 export * from './enterpriseVendorFinance';
+export * from './enterpriseVendorArchive';

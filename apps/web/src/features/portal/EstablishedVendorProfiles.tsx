@@ -16,6 +16,7 @@ const statuses = {
   rejected: 'Not approved',
   review_due: 'Review due',
   suspended: 'Suspended',
+  archived: 'Archived',
 };
 
 export function EstablishedVendorProfiles() {
@@ -133,12 +134,15 @@ export function EstablishedVendorProfiles() {
               key={profile.vendorId}
               invitationId={profile.vendorId}
               token={null}
+              readOnly={profile.status === 'archived'}
             />
             <VendorGrantedProjects
               key={profile.vendorId + ':projects'}
               vendorId={profile.vendorId}
             />
-            <VendorPartnerSharing key={profile.vendorId + ':sharing'} vendorId={profile.vendorId} />
+            {profile.status !== 'archived' && (
+              <VendorPartnerSharing key={profile.vendorId + ':sharing'} vendorId={profile.vendorId} />
+            )}
           </section>
         )}
       </section>

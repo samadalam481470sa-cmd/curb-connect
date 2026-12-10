@@ -31,6 +31,7 @@ import {
 import { activeRfqReminderPolicy, queueReviewedRfqReminders } from './rfqReminders';
 import { lockRfqVendors } from './rfqVendors';
 import { biddingInvitationsEnabled } from './vendorBiddingPolicyData';
+import { archivedRfqRecipients } from './vendorArchiveData';
 import { suspendedRfqRecipients } from './vendorSuspensionData';
 
 const path = '/enterprise/projects/:projectId/reviewed-rfqs/:packageId/deliveries';
@@ -142,10 +143,11 @@ const rfqDelivery: FastifyPluginAsyncZod = async (app) => {
           now: Date.now(),
         };
         const suspended = await suspendedRfqRecipients(tx, orgId);
+        const archived = await archivedRfqRecipients(tx, orgId);
         const qualified = await Promise.all(
           selected.map(async (invitation) => ({
             invitation,
-            current: suspended.has(invitation.recipientEmail.toLowerCase()) ? null :
+            current: suspended.has(invitation.recipientEmail.toLowerCase()) || archived.has(invitation.recipientEmail.toLowerCase()) ? null :
               await currentRfqGrant(tx, grantScope, invitation),
           })),
         );

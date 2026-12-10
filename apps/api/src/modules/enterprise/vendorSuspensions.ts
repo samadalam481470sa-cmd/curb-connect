@@ -18,6 +18,7 @@ import { enqueue } from '../../jobs/outbox';
 import { notify } from '../../services/notifications';
 import { audit, checkEnabled } from './access';
 import { lockRfqVendors } from './rfqVendors';
+import { archivedVendor } from './vendorArchiveData';
 import { lockVendorOnboardingRecord, onboardingTokenHash } from './vendorOnboardingData';
 import { suspendedVendor, suspensionDto } from './vendorSuspensionData';
 
@@ -63,6 +64,8 @@ const vendorSuspensions: FastifyPluginAsyncZod = async (app) => {
             return { row: prior, created: false };
           throw problem('conflict', 'This vendor already has a suspension.');
         }
+        if (await archivedVendor(tx, orgId, vendorId))
+          throw problem('conflict', 'This vendor has been archived.');
         assertRevision(qualification.revision, revision);
         const [latestProfile] = await tx
           .select({ id: profiles.id })

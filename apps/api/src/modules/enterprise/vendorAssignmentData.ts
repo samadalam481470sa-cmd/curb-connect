@@ -11,6 +11,7 @@ import {
 } from '../../db/schema/enterpriseVendorAssignments';
 import { enterpriseVendorOnboardingProfileRevisions as profiles } from '../../db/schema/enterpriseVendorOnboarding';
 import { enterpriseVendorQualificationDecisions as qualifications } from '../../db/schema/enterpriseVendorQualification';
+import { noVendorArchive } from './vendorArchiveData';
 import { noVendorSuspension } from './vendorSuspensionData';
 
 export function assignmentPolicyDto(row: typeof policies.$inferSelect) {
@@ -88,6 +89,7 @@ export async function eligibleVendorAssignments(
         eq(currentQualification.decision, 'approved'),
         gte(currentQualification.nextReviewOn, effectiveOn),
         noVendorSuspension(tx, orgId, currentProfile.vendorId),
+        noVendorArchive(tx, orgId, currentProfile.vendorId),
       ),
     )
     .orderBy(asc(currentProfile.legalName), asc(currentProfile.vendorId));

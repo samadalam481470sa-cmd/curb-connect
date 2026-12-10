@@ -29,6 +29,7 @@ const states = {
   rejected: 'Rejected',
   review_due: 'Review due',
   suspended: 'Suspended',
+  archived: 'Archived',
 };
 type Workspace = z.infer<typeof VendorQualificationWorkspace>;
 
@@ -130,7 +131,7 @@ export function VendorDecision({ orgId, vendorId }: { orgId: string; vendorId: s
         <p>The vendor needs to submit a profile.</p>
       )}
       <VendorCredentialReview orgId={orgId} vendorId={vendorId} />
-      {record.profile &&
+      {record.profile && record.status !== 'archived' &&
         (editing ? (
           <DecisionForm
             vendorId={vendorId}

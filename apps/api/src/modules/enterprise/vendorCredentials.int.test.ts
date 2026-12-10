@@ -60,6 +60,7 @@ afterEach(async () => {
       'vendor_expiry_warning_policies',
       'vendor_profile_sharing_revisions',
       'vendor_invoice_references',
+      'vendor_archives',
       'vendor_suspensions',
       'vendor_project_assignments',
       'vendor_project_assignment_policies',
@@ -1361,4 +1362,86 @@ it('freezes current qualification evidence and retains it when an expired creden
     { title: 'A vendor on your project was suspended' },
     { title: 'A vendor on your project was suspended' },
   ]);
+
+  // Leave this synthetic RFQ collecting to isolate archive from normal closed-packet access.
+  await context.owner.client`
+    update enterprise_suite.bid_packages set status = 'collecting'
+    where org_id = ${buyer.orgId} and id = ${rfq.packageId}
+  `;
+  const archivePath = '/v1/enterprise/vendors/' + vendorId + '/archive';
+  const archivePreview = await call(context, 'GET', archivePath, { as: buyer.owner });
+  expect(archivePreview.statusCode, archivePreview.body).toBe(200);
+  const archiveContext = archivePreview.json();
+  expect(archiveContext.reviewRecords).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ kind: 'assignment' }),
+      expect.objectContaining({
+        kind: 'ap_invoice',
+        id: approvedInvoice.json().id,
+        state: 'approved',
+      }),
+      expect.objectContaining({ kind: 'purchase_order', id: historicalOrderId, state: 'issued' }),
+    ]),
+  );
+  const requestArchive = (body: object, actor = buyer.owner) =>
+    call(context, 'POST', archivePath, { as: actor, body });
+  const archiveInput = {
+    vendorId,
+    reviewKey: archiveContext.reviewKey,
+    reviewedOpenWork: true,
+    reason: 'The open utility purchase and invoice obligations have been reviewed.',
+    clientRequestId: randomUUID(),
+  };
+  expect((await requestArchive(archiveInput, review)).statusCode).toBe(403);
+  expect((await requestArchive({ ...archiveInput, reviewedOpenWork: false })).statusCode).toBe(400);
+  expect((await requestArchive({ ...archiveInput, reviewKey: '0'.repeat(64) })).statusCode).toBe(
+    412,
+  );
+  const archives = await Promise.all([requestArchive(archiveInput), requestArchive(archiveInput)]);
+  expect(
+    archives.map(({ statusCode }) => statusCode).sort(),
+    archives.map(({ body }) => body).join(' '),
+  ).toEqual([200, 201]);
+  expect(archives[0]!.json()).toEqual(archives[1]!.json());
+  expect(archives[0]!.json().reviewedRecords).toEqual(archiveContext.reviewRecords);
+  expect((await call(context, 'GET', ownProfilePath, { as })).json()).toMatchObject({
+    vendorId,
+    status: 'archived',
+  });
+  expect((await call(context, 'GET', portalProjectPath, { as })).json()).toEqual(granted.json());
+  expect((await call(context, 'GET', financialHistoryPath, { as: buyer.owner })).json()).toEqual(
+    linkedInvoiceHistory.json(),
+  );
+  const archivedDirectory = await call(
+    context,
+    'GET',
+    '/v1/enterprise/vendors/directory?status=archived',
+    { as: review },
+  );
+  expect(archivedDirectory.statusCode, archivedDirectory.body).toBe(200);
+  expect(archivedDirectory.json().items).toEqual([
+    expect.objectContaining({ id: vendorId, status: 'archived' }),
+  ]);
+  expect((await renew({ ...renewal, clientRequestId: randomUUID() })).statusCode).toBe(403);
+  expect(
+    (
+      await assign(hiddenId, {
+        ...currentAssignment,
+        projectId: hiddenId,
+        qualificationDecisionId: newestDecision.id,
+        clientRequestId: randomUUID(),
+      })
+    ).statusCode,
+  ).toBe(400);
+  const archivedQuote = await call(context, 'POST', quotePath + '/history', {
+    body: { token: privateToken },
+  });
+  expect(archivedQuote.statusCode, archivedQuote.body).toBe(200);
+  expect(archivedQuote.json().items).toEqual([postedQuote.json()]);
+  const archivedCandidates = await buyerRun('GET', rfqPath + '/invitations', 200);
+  expect(
+    archivedCandidates.candidates.find(
+      (candidate: { vendorId: string }) => candidate.vendorId === vendorId,
+    ).eligibilityReasons,
+  ).toContain('vendor_archived');
 }, 180_000);

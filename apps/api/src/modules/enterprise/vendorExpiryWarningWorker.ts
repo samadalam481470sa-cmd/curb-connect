@@ -8,6 +8,7 @@ import { memberships, permissionOverrides } from '../../db/schema/team';
 import type { WorkerDeps } from '../../jobs/tasks';
 import { notify } from '../../services/notifications';
 import { companyPricing } from './salesEstimateSources';
+import { archivedVendor } from './vendorArchiveData';
 import { activeOnboardingOrganization } from './vendorOnboardingData';
 import {
   currentVendorDecision,
@@ -72,8 +73,8 @@ export async function deliverVendorExpiryWarning(
     throw new Error('The compliance warning is scheduled for a later time.');
   const enabled = await vendorExpiryWarningsEnabled(tx, orgId);
   const company = await activeOnboardingOrganization(tx, orgId);
-  const [decision] =
-    enabled && company ? await currentVendorDecision(tx, orgId, warning.vendorId) : [];
+  const active = enabled && company && !(await archivedVendor(tx, orgId, warning.vendorId));
+  const [decision] = active ? await currentVendorDecision(tx, orgId, warning.vendorId) : [];
   const [profile] = decision
     ? await tx
         .select({ id: profiles.id })

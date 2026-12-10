@@ -54,6 +54,7 @@ import vendorBiddingPolicy from './vendorBiddingPolicy';
 import vendorExpirations from './vendorExpirations';
 import vendorPerformance from './vendorPerformance';
 import vendorFinancialHistory from './vendorFinancialHistory';
+import vendorArchives from './vendorArchives';
 import rfqInvitations from './rfqInvitations';
 import rfqDeadlines from './rfqDeadlines';
 import rfqClarifications from './rfqClarifications';
@@ -920,6 +921,7 @@ const enterpriseModule: FastifyPluginAsyncZod = async (app) => {
   await app.register(vendorExpirations);
   await app.register(vendorPerformance);
   await app.register(vendorFinancialHistory);
+  await app.register(vendorArchives);
   await app.register(rfqInvitations);
   await app.register(rfqDeadlines);
   await app.register(rfqClarifications);

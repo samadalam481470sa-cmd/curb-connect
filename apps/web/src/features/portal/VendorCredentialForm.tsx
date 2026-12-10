@@ -28,9 +28,11 @@ const labels: Record<z.infer<typeof VendorCredentialType>, string> = {
 export function VendorCredentialForm({
   invitationId,
   token,
+  readOnly = false,
 }: {
   invitationId: string;
   token: string | null;
+  readOnly?: boolean;
 }) {
   const endpoint = '/v1/portal/vendor/onboarding/' + invitationId + '/credentials';
   const [open, setOpen] = useState(false);
@@ -85,7 +87,7 @@ export function VendorCredentialForm({
   const busy = pendingFile || submitCredential.isPending;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !history.data) return;
+    if (readOnly || busy || !history.data) return;
     const data = new FormData(event.currentTarget);
     const file = data.get('file');
     const expiresOn = data.get('expiresOn') || null;
@@ -160,7 +162,7 @@ export function VendorCredentialForm({
               {row.file.filename}
               {row.expiresOn && ' · Expires ' + row.expiresOn}
               {row.renewal && ' · Renewal'}
-              {!editing &&
+              {!readOnly && !editing &&
                 history.data?.items.find((item) => item.documentType === row.documentType)?.id ===
                   row.id && (
                   <button
@@ -180,7 +182,7 @@ export function VendorCredentialForm({
           ))}
         </ul>
       )}
-      {history.data &&
+      {!readOnly && history.data &&
         !editing &&
         RequiredVendorQualificationCredentials.filter(
           (type) => !records.some((row) => row.documentType === type),
@@ -199,7 +201,7 @@ export function VendorCredentialForm({
             Renew required {labels[type].toLowerCase()}
           </button>
         ))}
-      {history.data && !editing && (
+      {!readOnly && history.data && !editing && (
         <button
           type="button"
           onClick={() => {
@@ -211,7 +213,7 @@ export function VendorCredentialForm({
           Upload compliance document
         </button>
       )}
-      {editing && (
+      {!readOnly && editing && (
         <form className="enterprise-stack" onSubmit={submit}>
           <label>
             Credential type

@@ -24,7 +24,7 @@ const params = z.object({ vendorId: z.uuid() });
 const tags = ['enterprise'];
 const cache = 'private, no-store';
 
-async function checkVendor(tx: Tx, orgId: string, vendorId: string) {
+export async function checkFinancialVendor(tx: Tx, orgId: string, vendorId: string) {
   await checkEnabled(tx, orgId);
   const [row] = await tx
     .select({ id: vendors.id })
@@ -34,6 +34,61 @@ async function checkVendor(tx: Tx, orgId: string, vendorId: string) {
 }
 function receipt(row: typeof references.$inferSelect) {
   return VendorInvoiceReference.parse({ ...row, recordedAt: row.recordedAt.toISOString() });
+}
+
+export async function financialReferences(tx: Tx, orgId: string, vendorId: string, limit?: number) {
+  const invoiceQuery = tx
+    .select({
+      reference: references,
+      invoiceNumber: apInvoices.invoiceNumber,
+      status: apInvoices.status,
+      currentRevision: apInvoices.revision,
+    })
+    .from(references)
+    .innerJoin(
+      apInvoices,
+      and(eq(apInvoices.orgId, references.orgId), eq(apInvoices.id, references.invoiceId)),
+    )
+    .where(and(eq(references.orgId, orgId), eq(references.vendorId, vendorId)))
+    .orderBy(desc(references.recordedAt), desc(references.id));
+  const invoices = await (limit === undefined ? invoiceQuery : invoiceQuery.limit(limit));
+  const orderQuery = tx
+    .select({
+      id: orders.id,
+      projectId: orders.projectId,
+      title: orders.title,
+      status: orders.status,
+      revision: orders.revision,
+    })
+    .from(orders)
+    .innerJoin(
+      sources,
+      and(
+        eq(sources.orgId, orders.orgId),
+        eq(sources.projectId, orders.projectId),
+        eq(sources.packageId, orders.bidPackageId),
+        eq(sources.quoteId, orders.quoteId),
+      ),
+    )
+    .innerJoin(
+      invitations,
+      and(
+        eq(invitations.orgId, sources.orgId),
+        eq(invitations.projectId, sources.projectId),
+        eq(invitations.packageId, sources.packageId),
+        eq(invitations.id, sources.invitationId),
+      ),
+    )
+    .where(and(eq(orders.orgId, orgId), eq(invitations.vendorId, vendorId)))
+    .orderBy(desc(orders.createdAt), desc(orders.id));
+  const purchaseOrders = await (limit === undefined ? orderQuery : orderQuery.limit(limit));
+  return {
+    invoices: invoices.map(({ reference, ...invoice }) => ({
+      ...receipt(reference),
+      ...invoice,
+    })),
+    purchaseOrders,
+  };
 }
 
 const vendorFinancialHistory: FastifyPluginAsyncZod = async (app) => {
@@ -48,58 +103,8 @@ const vendorFinancialHistory: FastifyPluginAsyncZod = async (app) => {
       if (!permissions.has('org:settings_update')) throw problem('forbidden');
       const { vendorId } = request.params;
       const result = await tenantTx(request, async (tx) => {
-        await checkVendor(tx, orgId, vendorId);
-        const invoices = await tx
-          .select({
-            reference: references,
-            invoiceNumber: apInvoices.invoiceNumber,
-            status: apInvoices.status,
-          })
-          .from(references)
-          .innerJoin(
-            apInvoices,
-            and(eq(apInvoices.orgId, references.orgId), eq(apInvoices.id, references.invoiceId)),
-          )
-          .where(and(eq(references.orgId, orgId), eq(references.vendorId, vendorId)))
-          .orderBy(desc(references.recordedAt), desc(references.id))
-          .limit(100);
-        const purchaseOrders = await tx
-          .select({
-            id: orders.id,
-            projectId: orders.projectId,
-            title: orders.title,
-            status: orders.status,
-            revision: orders.revision,
-          })
-          .from(orders)
-          .innerJoin(
-            sources,
-            and(
-              eq(sources.orgId, orders.orgId),
-              eq(sources.projectId, orders.projectId),
-              eq(sources.packageId, orders.bidPackageId),
-              eq(sources.quoteId, orders.quoteId),
-            ),
-          )
-          .innerJoin(
-            invitations,
-            and(
-              eq(invitations.orgId, sources.orgId),
-              eq(invitations.projectId, sources.projectId),
-              eq(invitations.packageId, sources.packageId),
-              eq(invitations.id, sources.invitationId),
-            ),
-          )
-          .where(and(eq(orders.orgId, orgId), eq(invitations.vendorId, vendorId)))
-          .orderBy(desc(orders.createdAt), desc(orders.id))
-          .limit(100);
-        return {
-          invoices: invoices.map(({ reference, ...invoice }) => ({
-            ...receipt(reference),
-            ...invoice,
-          })),
-          purchaseOrders,
-        };
+        await checkFinancialVendor(tx, orgId, vendorId);
+        return financialReferences(tx, orgId, vendorId, 100);
       });
       return reply.header('cache-control', cache).send(result);
     },
@@ -124,7 +129,7 @@ const vendorFinancialHistory: FastifyPluginAsyncZod = async (app) => {
       const expected = parseIfMatch(request);
       const hash = onboardingTokenHash(JSON.stringify([invoiceId, expected, reason]));
       const result = await tenantTx(request, async (tx) => {
-        await checkVendor(tx, orgId, vendorId);
+        await checkFinancialVendor(tx, orgId, vendorId);
         await lockVendorOnboardingRecord(tx, vendorId);
         const [invoice] = await tx
           .select({ revision: apInvoices.revision })

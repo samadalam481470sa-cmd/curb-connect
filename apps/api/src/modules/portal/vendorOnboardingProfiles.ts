@@ -14,6 +14,7 @@ import { problem } from '../../http/problem';
 import { assertRevision, parseIfMatch, setEtag } from '../../http/revision';
 import { enqueue } from '../../jobs/outbox';
 import { audit } from '../enterprise/access';
+import { archivedVendor } from '../enterprise/vendorArchiveData';
 import {
   claimOnboardingOwner,
   verifyOnboardingOwner,
@@ -143,6 +144,8 @@ export function registerVendorOnboardingProfile(app: Parameters<FastifyPluginAsy
               );
             return { profile: prior, created: false };
           }
+          if (await archivedVendor(tx, row.orgId, row.id))
+            throw problem('forbidden', 'This vendor profile has been archived.');
           assertRevision(current?.revision ?? 0, expected);
           if (contacts.find(({ primary }) => primary)?.email !== row.contactEmail)
             throw problem(

@@ -15,6 +15,7 @@ import { organizations } from '../../db/schema/orgs';
 import { effectiveRfqDeadline } from './rfqDeadlineData';
 import { rfqVendorEligibilityReasons, type RfqQualificationContext } from './rfqInvitations';
 import { latestRfqVendorProfiles } from './rfqVendors';
+import { rfqRecipientArchive } from './vendorArchiveData';
 import { rfqRecipientSuspension } from './vendorSuspensionData';
 
 export type Delivery = typeof deliveries.$inferSelect;
@@ -109,6 +110,7 @@ export async function readRfqDeliveryScope(
       issuedAt: issues.issuedAt,
       invitation: invitations,
       suspended: rfqRecipientSuspension(tx, scope.orgId, invitations.recipientEmail),
+      archived: rfqRecipientArchive(tx, scope.orgId, invitations.recipientEmail),
       dueOn: packages.dueOn,
       open: packages.status,
       organization: organizations.displayName,
@@ -141,5 +143,5 @@ export async function readRfqDeliveryScope(
   if (!(await currentRfqGrant(tx, target, invitation, allowPastDeadline))) return null;
   const { suspended } = row;
   return { ...row, ...deadline, suspended,
-    respondingOpen: !suspended && open === 'collecting' && deadline.dueAt.getTime() > target.now };
+    respondingOpen: !suspended && !row.archived && open === 'collecting' && deadline.dueAt.getTime() > target.now };
 }

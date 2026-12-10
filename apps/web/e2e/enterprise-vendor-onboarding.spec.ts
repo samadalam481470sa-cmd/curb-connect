@@ -682,3 +682,64 @@ test('shares only the selected vendor fields and withdraws partner access', asyn
     await receiving.close();
   }
 });
+
+test('archives a reviewed vendor and keeps the linked invoice readable', async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    process.env.E2E_VENDOR_ARCHIVE !== '1',
+    'Requires a suspended synthetic vendor profile.',
+  );
+  test.setTimeout(100_000);
+  const buyer = testInfo.project.name.includes('mobile') ? 'demo-curb-owner' : 'demo-roof-owner';
+  await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise%2Fvendors');
+  await chooseDevIdentity(page, buyer);
+  await page.waitForURL('**/enterprise/vendors');
+  const vendor = page
+    .getByRole('list', { name: 'Vendor directory', exact: true })
+    .getByRole('link', { name: /Profile workflow vendor/ })
+    .first();
+  const vendorName = await vendor.innerText();
+  await vendor.click();
+  const origin = new URL(page.url()).origin;
+  const invoiceNumber = 'ARCHIVE-' + randomUUID().slice(0, 8);
+  const captured = await page.request.post('/v1/job-cost/ap-invoices', {
+    headers: { origin },
+    data: { vendorName, invoiceNumber, amountMinor: 125_000, source: 'manual' },
+  });
+  expect(captured.status(), await captured.text()).toBe(201);
+  const { id } = await captured.json();
+  const approved = await page.request.post('/v1/job-cost/ap-invoices/' + id + '/decide', {
+    headers: { origin },
+    data: { decision: 'approve' },
+  });
+  expect(approved.status(), await approved.text()).toBe(200);
+  await page.getByText('Vendor purchase and invoice history', { exact: true }).click();
+  await page.getByRole('button', { name: 'Link an existing invoice' }).click();
+  const reference = page.getByRole('form', { name: 'Link existing invoice' });
+  await reference.getByLabel('Invoice', { exact: true }).selectOption(id);
+  await reference
+    .getByLabel('Verification reason')
+    .fill('Verified the archived vendor and approved fixture invoice.');
+  await reference.getByRole('button', { name: 'Save invoice reference' }).click();
+  const invoices = page.getByRole('list', { name: 'Vendor invoices' });
+  await expect(invoices).toContainText(invoiceNumber);
+
+  await page.getByText('Vendor archive', { exact: true }).click();
+  await page.getByRole('button', { name: 'Review archive' }).click();
+  const archive = page.getByRole('form', { name: 'Archive vendor' });
+  await expect(page.getByRole('list', { name: 'Vendor obligations reviewed' })).toContainText(
+    invoiceNumber,
+  );
+  await expect(archive.getByRole('button', { name: 'Archive vendor' })).toBeDisabled();
+  await archive.getByRole('checkbox', { name: /I reviewed the listed/ }).check();
+  await archive
+    .getByLabel('Archive reason')
+    .fill('Reviewed the project grants and fixture invoice before archiving.');
+  await archive.getByRole('button', { name: 'Archive vendor' }).click();
+  await expect(page.getByLabel('Vendor archive receipt')).toContainText('Archived');
+  await expect(invoices).toContainText(invoiceNumber);
+  await page.reload();
+  await page.getByText('Vendor purchase and invoice history', { exact: true }).click();
+  await expect(invoices).toContainText(invoiceNumber);
+});

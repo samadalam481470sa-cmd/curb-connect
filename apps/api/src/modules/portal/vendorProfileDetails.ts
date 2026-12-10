@@ -8,6 +8,7 @@ import { organizations } from '../../db/schema/orgs';
 import { platformTx, requireUser } from '../../http/context';
 import { problem } from '../../http/problem';
 import { companyPricing } from '../enterprise/salesEstimateSources';
+import { archivedVendor } from '../enterprise/vendorArchiveData';
 import { vendorQualificationStatus } from '../enterprise/vendorQualificationStatus';
 import { suspendedVendor } from '../enterprise/vendorSuspensionData';
 import { readEstablishedVendor } from './establishedVendorAccess';
@@ -62,6 +63,7 @@ const vendorProfileDetails: FastifyPluginAsyncZod = async (app) => {
           .limit(1);
         const { effectiveOn } = await companyPricing(tx, orgId);
         const suspended = Boolean(await suspendedVendor(tx, orgId, vendorId));
+      const archived = Boolean(await archivedVendor(tx, orgId, vendorId));
         return EstablishedVendorProfileSummary.parse({
           ...profile,
           vendorId,
@@ -71,6 +73,7 @@ const vendorProfileDetails: FastifyPluginAsyncZod = async (app) => {
             profileId: profile.id,
             effectiveOn,
             suspended,
+            archived,
           }),
           nextReviewOn:
             current?.qualificationRevisionId === profile.id ? current.nextReviewOn : null,

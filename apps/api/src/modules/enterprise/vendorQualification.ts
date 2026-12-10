@@ -30,6 +30,7 @@ import { currentVendorCredentials, readVendorCredential } from './vendorCredenti
 import { lockVendorOnboardingRecord, onboardingTokenHash } from './vendorOnboardingData';
 import { suspendedVendor, suspensionDto } from './vendorSuspensionData';
 import { scheduleVendorExpiryWarnings } from './vendorExpiryWarningData';
+import { archivedVendor } from './vendorArchiveData';
 import { vendorQualificationStatus } from './vendorQualificationStatus';
 
 const root = '/enterprise/vendors/onboarding/:vendorId/qualification';
@@ -74,7 +75,8 @@ async function qualificationData(tx: Tx, orgId: string, vendorId: string) {
     sha256: file.sha256Hex,
   }));
   const suspension = await suspendedVendor(tx, orgId, vendorId);
-  return { invite, profile, history, current, credentials, effectiveOn, suspension };
+  const archive = await archivedVendor(tx, orgId, vendorId);
+  return { invite, profile, history, current, credentials, effectiveOn, suspension, archive };
 }
 
 function nextReviewDate(effectiveOn: string, expirations: string[]) {
@@ -244,6 +246,7 @@ const vendorQualification: FastifyPluginAsyncZod = async (app) => {
         status: vendorQualificationStatus({
           current: data.history[0], profileId: data.profile?.id, effectiveOn: data.effectiveOn,
           suspended: Boolean(data.suspension),
+          archived: Boolean(data.archive),
         }),
         suspension: data.suspension ? suspensionDto(data.suspension) : null,
         revision,
@@ -322,6 +325,7 @@ const vendorQualification: FastifyPluginAsyncZod = async (app) => {
           return { row: matching, created: false };
         }
         const data = await qualificationData(tx, orgId, vendorId);
+        if (data.archive) throw problem('conflict', 'This vendor has been archived.');
         const [last] = data.history;
         assertRevision(last?.revision ?? 0, revision);
         if (!data.profile)

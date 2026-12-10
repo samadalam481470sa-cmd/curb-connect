@@ -42,7 +42,7 @@ export const VendorQualificationReceipt = z.object({
   decidedAt: z.iso.datetime(),
 });
 export const VendorQualificationWorkspace = z.object({
-  status: z.enum(['pending', 'approved', 'rejected', 'review_due', 'suspended']),
+  status: z.enum(['pending', 'approved', 'rejected', 'review_due', 'suspended', 'archived']),
   suspension: VendorSuspension.nullable().default(null),
   revision: z.number().int().nonnegative(),
   effectiveOn: z.iso.date(),

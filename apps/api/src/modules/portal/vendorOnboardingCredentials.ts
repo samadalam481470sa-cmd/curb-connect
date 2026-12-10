@@ -30,6 +30,7 @@ import { safeFileName } from '../../storage';
 import { audit } from '../enterprise/access';
 import { ClamdJobsitePhotoScanner } from '../enterprise/jobsitePhotoScanner';
 import { companyPricing } from '../enterprise/salesEstimateSources';
+import { archivedVendor } from '../enterprise/vendorArchiveData';
 import {
   credentialUploadDto,
   readVendorCredential,
@@ -161,6 +162,8 @@ const vendorOnboardingCredentials: FastifyPluginAsyncZod = async (app) => {
           const invite = await owner(tx, invitationId, token, userId, true);
           const replay = await existing(tx, invite);
           if (replay) return { file: replay, created: false };
+          if (await archivedVendor(tx, invite.orgId, invite.id))
+            throw problem('forbidden', 'This vendor profile has been archived.');
           await claimOnboardingOwner(tx, invite, userId);
           const identity = { id: randomUUID(), orgId: invite.orgId, vendorId: invite.id };
           const [file] = await tx
@@ -235,6 +238,8 @@ const vendorOnboardingCredentials: FastifyPluginAsyncZod = async (app) => {
               );
             if (!file) throw problem('not_found');
             if (prior) return { row: prior, file, created: false };
+            if (await archivedVendor(tx, invite.orgId, invite.id))
+              throw problem('forbidden', 'This vendor profile has been archived.');
             const [alreadyUsed] = await tx
               .select({ id: credentials.id })
               .from(credentials)

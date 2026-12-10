@@ -23,6 +23,7 @@ import { platformTx, requireOrg, requireUser } from '../../http/context';
 import { problem } from '../../http/problem';
 import { assertRevision, parseIfMatch, setEtag } from '../../http/revision';
 import { audit, checkEnabled } from '../enterprise/access';
+import { archivedVendor, noVendorArchive } from '../enterprise/vendorArchiveData';
 import { onboardingTokenHash } from '../enterprise/vendorOnboardingData';
 import { readEstablishedVendor } from './establishedVendorAccess';
 
@@ -109,6 +110,7 @@ const vendorProfileSharing: FastifyPluginAsyncZod = async (app) => {
       const { vendorId } = request.params;
       const items = await platformTx(request, 'portal.vendor_profile_sharing_read', async (tx) => {
         const { orgId } = await readEstablishedVendor(tx, vendorId, userId, false);
+        const archived = Boolean(await archivedVendor(tx, orgId, vendorId));
         const supported = await connections(tx, userId)
           .orderBy(asc(partnerOrg.displayName), asc(source.id))
           .limit(100);
@@ -161,7 +163,7 @@ const vendorProfileSharing: FastifyPluginAsyncZod = async (app) => {
               connectionId,
               companyName,
               partnerName,
-              effectiveFields: effective ? row.fields : [],
+              effectiveFields: effective && !archived ? row.fields : [],
               receipt: row ? receipt(row) : null,
               history: records.map(receipt),
             };
@@ -212,6 +214,8 @@ const vendorProfileSharing: FastifyPluginAsyncZod = async (app) => {
           }
           const [current] = await history(tx, orgId, vendorId, connectionId).limit(1);
           assertRevision(current?.revision ?? 0, expected);
+          if (fields.length && (await archivedVendor(tx, orgId, vendorId)))
+            throw problem('conflict', 'This vendor profile has been archived.');
           const [active] = await connections(tx, userId, connectionId);
           if (!active && (fields.length || !current?.fields.length)) throw problem('not_found');
           // Allow the owner of the vendor profile to revoke an older receipt after a connection ends.
@@ -363,7 +367,13 @@ const vendorProfileSharing: FastifyPluginAsyncZod = async (app) => {
                 eq(profiles.submittedByUserId, current.recordedByUserId),
               ),
             )
-            .where(and(bilateralDirectory(), sql`cardinality(${current.fields}) > 0`))
+            .where(
+              and(
+                bilateralDirectory(),
+                sql`cardinality(${current.fields}) > 0`,
+                noVendorArchive(tx, current.orgId, current.vendorId),
+              ),
+            )
             .orderBy(desc(current.recordedAt), desc(current.id))
             .limit(100);
           return visible.map(({ id, fields, legalName, trades, regions, recordedAt }) => ({

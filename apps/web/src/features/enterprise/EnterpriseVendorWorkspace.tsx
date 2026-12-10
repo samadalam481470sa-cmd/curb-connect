@@ -12,6 +12,7 @@ import { SuiteStatus } from './schemas';
 import { VendorOnboarding } from './VendorOnboarding';
 import { VendorPerformancePanel } from './VendorPerformancePanel';
 import { VendorFinancialRecords } from './VendorFinancialRecords';
+import { VendorArchiveControls } from './VendorArchiveControls';
 import { VendorDecision, VendorQualificationDesk } from './VendorQualificationDesk';
 
 type VendorState = NonNullable<z.infer<typeof VendorDirectoryQuery>['status']>;
@@ -21,6 +22,7 @@ const statuses: Record<VendorState, string> = {
   rejected: 'Rejected',
   review_due: 'Review due',
   suspended: 'Suspended',
+  archived: 'Archived',
 };
 
 export function EnterpriseVendorWorkspace({
@@ -115,7 +117,14 @@ export function EnterpriseVendorWorkspace({
                 <VendorPerformancePanel orgId={session.orgId} vendorId={vendorId} />
               )}
               {canInvite && session.can('ap:read') && (
-                <VendorFinancialRecords orgId={session.orgId} vendorId={vendorId} canLink={session.can('ap:write')} />
+                <>
+                  <VendorFinancialRecords
+                    orgId={session.orgId}
+                    vendorId={vendorId}
+                    canLink={session.can('ap:write')}
+                  />
+                  <VendorArchiveControls orgId={session.orgId} vendorId={vendorId} />
+                </>
               )}
             </div>
           )}

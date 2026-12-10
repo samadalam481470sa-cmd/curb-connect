@@ -80,7 +80,7 @@ export async function scheduleVendorExpiryWarnings(tx: Tx, orgId: string, vendor
     cross join lateral (select coalesce((select name from pg_catalog.pg_timezone_names where name = o.timezone), 'UTC') as name) tz
     cross join lateral jsonb_to_recordset(d.reviewed_credentials) as credential("credentialId" uuid, "expiresOn" date)
     cross join (values ${leadTimes}) as lead(days)
-    where d.decision = 'approved' and credential."expiresOn" is not null and (${sourceDate}) > now()
+    where d.decision = 'approved' and not exists (select 1 from enterprise_suite.vendor_archives archived where archived.org_id = d.org_id and archived.vendor_id = d.vendor_id) and credential."expiresOn" is not null and (${sourceDate}) > now()
     on conflict (org_id, vendor_id, credential_id, lead_days) do nothing
     returning id, scheduled_at::text
   `);
