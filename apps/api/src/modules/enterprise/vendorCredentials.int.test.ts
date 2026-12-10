@@ -1043,6 +1043,13 @@ it('freezes current qualification evidence and retains it when an expired creden
     budgetRevision.revision,
   );
   const dispatchPath = enterpriseProject + '/dispatch-drafts';
+  const unrelatedContractor = await createUser(context, {
+    email: 'unrelated-dispatch-contractor@example.test',
+  });
+  const unrelatedContractorSession = await signIn(context, unrelatedContractor.userId, null);
+  for (const contractor of [as, unrelatedContractorSession]) {
+    expect((await call(context, 'GET', dispatchPath, { as: contractor })).statusCode).toBe(403);
+  }
   const dispatchSourceOptions = await call(context, 'GET', dispatchPath + '/options', {
     as: review,
   });
