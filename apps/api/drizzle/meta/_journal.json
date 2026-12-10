@@ -1233,6 +1233,13 @@
       "when": 1796601600144,
       "tag": "0175_enterprise_vendor_archives",
       "breakpoints": true
+    },
+    {
+      "idx": 176,
+      "version": "7",
+      "when": 1796601600145,
+      "tag": "0176_enterprise_dispatch_draft_revisions",
+      "breakpoints": true
     }
   ]
 }

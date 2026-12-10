@@ -39,6 +39,10 @@ afterEach(async () => {
     await sql`set local session_replication_role = replica`;
     for (const table of [
       'bid_rfq_reminders',
+      'dispatch_draft_revisions',
+      'finance_budget_approvals',
+      'finance_budget_lines',
+      'finance_budget_baselines',
       'purchase_orders',
       'bid_rfq_review_sources',
       'bid_quotes',
@@ -990,6 +994,193 @@ it('freezes current qualification evidence and retains it when an expired creden
        'Utility Design Fixture', 2000, '2099-02-01', '27', 'Isolated synthetic delivery site',
        'issued', ${buyer.owner.userId}, now(), ${buyer.owner.userId})
   `;
+
+  const communityId = randomUUID();
+  const lotId = randomUUID();
+  await context.owner
+    .client`insert into public.land_communities (org_id, id, name) values (${buyer.orgId}, ${communityId}, 'Synthetic dispatch community')`;
+  await context.owner
+    .client`insert into public.land_lots (org_id, id, community_id, lot_number, status)
+    values (${buyer.orgId}, ${lotId}, ${communityId}, '77', 'released')`;
+  await context.owner.client`insert into public.land_houses (org_id, lot_id, address_line)
+    values (${buyer.orgId}, ${lotId}, 'Isolated synthetic delivery site')`;
+  const budgetPath = enterpriseProject + '/budget';
+  const budget = await buyerRun(
+    'POST',
+    budgetPath,
+    201,
+    {
+      currency: 'USD',
+      effectiveOn: new Date(Date.now() - 86_400_000).toISOString().slice(0, 10),
+      clientRequestId: randomUUID(),
+    },
+    0,
+  );
+  const budgetRevision = await buyerRun(
+    'POST',
+    budgetPath + '/' + budget.id + '/lines',
+    201,
+    {
+      costCodeId: rfqOptions.costCodes[0].id,
+      description: 'Approved dispatch allowance',
+      amountMinor: 500_000,
+      currency: 'USD',
+      unit: 'lump_sum',
+      phase: 'Utilities',
+      fundingSource: 'Synthetic base contract',
+      clientRequestId: randomUUID(),
+    },
+    budget.revision,
+  );
+  const approvedBudget = await buyerRun(
+    'POST',
+    budgetPath + '/' + budget.id + '/approval',
+    201,
+    {
+      reason: 'Approved the verified utility allowance for this project.',
+      clientRequestId: randomUUID(),
+    },
+    budgetRevision.revision,
+  );
+  const dispatchPath = enterpriseProject + '/dispatch-drafts';
+  const dispatchSourceOptions = await call(context, 'GET', dispatchPath + '/options', {
+    as: review,
+  });
+  expect(dispatchSourceOptions.statusCode, dispatchSourceOptions.body).toBe(200);
+  expect(dispatchSourceOptions.json()).toMatchObject({
+    assignments: [expect.objectContaining({ id: assigned.id, vendorId })],
+    purchaseOrders: [expect.objectContaining({ id: historicalOrderId, vendorId })],
+    lots: [expect.objectContaining({ id: lotId, lotNumber: '77' })],
+    budget: {
+      version: approvedBudget.revision,
+      allocationMinor: '500000',
+      committedMinor: '0',
+      remainingMinor: '500000',
+    },
+    plans: [expect.objectContaining({ id: plan.id })],
+  });
+  const dispatchInput = {
+    assignmentId: assigned.id,
+    purchaseOrderId: historicalOrderId,
+    purchaseOrderRevision: 1,
+    lotId,
+    requestedStartAt: new Date(Date.now() + 86_400_000).toISOString(),
+    requestedEndAt: new Date(Date.now() + 2 * 86_400_000).toISOString(),
+    planRevisionIds: [plan.id],
+    siteContact: { name: 'Synthetic site superintendent', phone: '555-0101' },
+    safetyInstructions: 'Check in with the site superintendent before unloading.',
+    clientRequestId: randomUUID(),
+  };
+  expect(
+    (
+      await call(context, 'POST', dispatchPath, {
+        as: buyer.as('crew_manager'),
+        body: dispatchInput,
+      })
+    ).statusCode,
+  ).toBe(403);
+  expect((await call(context, 'GET', dispatchPath, { as: foreign.owner })).statusCode).toBe(404);
+  expect(
+    (
+      await call(context, 'POST', dispatchPath, {
+        as: review,
+        body: { ...dispatchInput, purchaseOrderRevision: 2 },
+      })
+    ).statusCode,
+  ).toBe(412);
+  expect(
+    (
+      await call(context, 'POST', dispatchPath, {
+        as: review,
+        body: { ...dispatchInput, requestedEndAt: '2100-01-01T15:00:00Z' },
+      })
+    ).statusCode,
+  ).toBe(409);
+  expect(
+    (
+      await call(context, 'POST', dispatchPath, {
+        as: review,
+        body: { ...dispatchInput, planRevisionIds: [randomUUID()] },
+      })
+    ).statusCode,
+  ).toBe(400);
+  const startDraft = () => call(context, 'POST', dispatchPath, { as: review, body: dispatchInput });
+  const drafted = await Promise.all([startDraft(), startDraft()]);
+  expect(
+    drafted.map(({ statusCode }) => statusCode).sort(),
+    drafted.map(({ body }) => body).join(' '),
+  ).toEqual([200, 201]);
+  const savedDraft = drafted[0]!.json();
+  expect(savedDraft).toEqual(drafted[1]!.json());
+  expect(savedDraft).toMatchObject({
+    status: 'draft',
+    revision: 1,
+    snapshot: {
+      recipientEmail: email,
+      purchaseOrder: expect.objectContaining({ id: historicalOrderId, revision: 1 }),
+      lot: { id: lotId, lotNumber: '77', address: 'Isolated synthetic delivery site' },
+      plans: [expect.objectContaining({ id: plan.id, revision: 1 })],
+    },
+  });
+  const draftRevision = {
+    ...dispatchInput,
+    safetyInstructions: 'Use the designated utility access gate.',
+    clientRequestId: randomUUID(),
+  };
+  const editDraft = (version: number, body = draftRevision) =>
+    call(context, 'POST', dispatchPath + '/' + savedDraft.draftId, {
+      as: review,
+      body,
+      headers: { 'if-match': String(version) },
+    });
+  expect((await editDraft(0)).statusCode).toBe(412);
+  const revisedDraft = await editDraft(1);
+  expect(revisedDraft.statusCode, revisedDraft.body).toBe(201);
+  expect(revisedDraft.json()).toMatchObject({
+    draftId: savedDraft.draftId,
+    revision: 2,
+    snapshot: { safetyInstructions: draftRevision.safetyInstructions },
+  });
+  expect((await call(context, 'GET', dispatchPath, { as: review })).json()).toEqual({
+    items: [revisedDraft.json()],
+  });
+  expect(
+    await context.owner
+      .client`select 1 from public.domain_events where org_id = ${buyer.orgId} and aggregate_id = ${savedDraft.draftId}`,
+  ).toEqual([]);
+  const previewPath = `${dispatchPath}/${savedDraft.draftId}/revisions/1/preview`;
+  const emailPreview = await call(context, 'GET', previewPath, { as: review });
+  expect(emailPreview.statusCode, emailPreview.body).toBe(200);
+  expect(emailPreview.json()).toMatchObject({
+    recipientEmail: email,
+    revision: 1,
+    compensation: { amountMinor: 2000, currency: 'USD' },
+    attachments: [expect.objectContaining({ id: plan.id, revision: 1 })],
+  });
+  expect(emailPreview.json().body).toContain(dispatchInput.safetyInstructions);
+  expect(emailPreview.body).not.toContain(draftRevision.safetyInstructions);
+  expect(emailPreview.body).not.toMatch(/budget|committedMinor|margin|500000/);
+  const noPrice = await call(context, 'GET', previewPath + '?includeCompensation=false', {
+    as: review,
+  });
+  expect(noPrice.json().compensation).toBeNull();
+  expect(noPrice.json().body).not.toContain('Contractor compensation');
+  const [workOrderPdf, workOrderPdfReplay] = await Promise.all([
+    call(context, 'GET', previewPath + '.pdf', { as: review }),
+    call(context, 'GET', previewPath + '.pdf', { as: review }),
+  ]);
+  expect(workOrderPdf.statusCode).toBe(200);
+  expect(workOrderPdf.headers['content-type']).toContain('application/pdf');
+  expect(workOrderPdf.rawPayload.subarray(0, 4).toString()).toBe('%PDF');
+  expect(workOrderPdf.headers['x-content-sha256']).toMatch(/^[a-f0-9]{64}$/);
+  expect(workOrderPdfReplay.headers['x-content-sha256']).toBe(
+    workOrderPdf.headers['x-content-sha256'],
+  );
+  expect((await call(context, 'GET', previewPath, { as: foreign.owner })).statusCode).toBe(404);
+  expect(
+    await context.owner
+      .client`select 1 from public.domain_events where org_id = ${buyer.orgId} and aggregate_id = ${savedDraft.draftId}`,
+  ).toEqual([]);
 
   const invoicesPath = '/v1/job-cost/ap-invoices';
   const capturedInvoice = await call(context, 'POST', invoicesPath, {

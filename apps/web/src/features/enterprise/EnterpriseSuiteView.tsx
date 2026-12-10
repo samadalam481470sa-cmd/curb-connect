@@ -789,6 +789,11 @@ export function EnterpriseSuiteView({
             <VendorOnboarding key={'vendor-onboarding:' + session.orgId} orgId={session.orgId} />
           )}
           {area === 'bids' && projectId && session.can('vendor_assignment:manage') && (
+            <Link href={'/enterprise/projects/' + projectId + '/dispatch'}>
+              Open dispatch drafts
+            </Link>
+          )}
+          {area === 'bids' && projectId && session.can('vendor_assignment:manage') && (
             <VendorProjectAssignments key={'vendor-assignment:' + projectId} projectId={projectId} />
           )}
           {area === 'bids' &&

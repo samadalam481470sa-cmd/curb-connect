@@ -21,6 +21,7 @@ import { PitchDeckDocument } from './templates/pitch-deck';
 import { JobsiteMediaPackageDocument } from './templates/jobsite-media-package';
 import { SalesContractDraftDocument } from './templates/sales-contract-draft';
 import { BudgetLedgerDocument } from './templates/budget-ledger';
+import { DispatchWorkOrderDocument } from './templates/dispatch-work-order';
 
 /** Recorded with every generated document so a PDF can be traced to the template that made it. */
 export const PDF_TEMPLATES_VERSION = '0.1.0';
@@ -65,6 +66,8 @@ function buildDocument(snapshot: AnySnapshot): ReactElement {
       return <JobsiteMediaPackageDocument snapshot={snapshot} />;
     case 'budget_ledger':
       return <BudgetLedgerDocument snapshot={snapshot} />;
+    case 'dispatch_work_order':
+      return <DispatchWorkOrderDocument snapshot={snapshot} />;
   }
 }
 

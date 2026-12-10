@@ -630,6 +630,26 @@ export interface BudgetLedgerSnapshot {
   approvals: { party: string; signerName: string; approvedAt: string }[];
 }
 
+export interface DispatchWorkOrderPdfSnapshot {
+  kind: 'dispatch_work_order';
+  meta: DocumentMeta;
+  projectName: string;
+  vendorName: string;
+  tradeName: string;
+  scope: string;
+  scopeRevision: number;
+  purchaseOrderId: string;
+  purchaseOrderRevision: number;
+  lotNumber: string;
+  address: string;
+  requestedStartAt: string;
+  requestedEndAt: string;
+  siteContact: { name: string; phone: string };
+  safetyInstructions: string;
+  attachments: { filename: string; revision: number }[];
+  compensation: Money | null;
+}
+
 export type AnySnapshot =
   | RoofReportSnapshot
   | CurbEstimateSnapshot
@@ -646,6 +666,7 @@ export type AnySnapshot =
   | PitchDeckSnapshot
   | ProgressBillingSnapshot
   | JobsiteMediaPackageSnapshot
-  | BudgetLedgerSnapshot;
+  | BudgetLedgerSnapshot
+  | DispatchWorkOrderPdfSnapshot;
 
 export type TemplateKind = AnySnapshot['kind'];

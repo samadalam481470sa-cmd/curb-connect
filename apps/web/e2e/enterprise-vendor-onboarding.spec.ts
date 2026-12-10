@@ -743,3 +743,44 @@ test('archives a reviewed vendor and keeps the linked invoice readable', async (
   await page.getByText('Vendor purchase and invoice history', { exact: true }).click();
   await expect(invoices).toContainText(invoiceNumber);
 });
+
+test('saves a dispatch revision and previews its work order', async ({ page }, testInfo) => {
+  const projectId = process.env.E2E_DISPATCH_PROJECT_ID;
+  test.skip(!projectId, 'Requires a synthetic dispatch draft with approved source records.');
+  test.setTimeout(100_000);
+  const buyer = testInfo.project.name.includes('mobile') ? 'demo-curb-owner' : 'demo-roof-owner';
+  const dispatch = '/enterprise/projects/' + projectId + '/dispatch';
+  await page.goto('/v1/auth/login/dev?returnTo=' + encodeURIComponent(dispatch));
+  await chooseDevIdentity(page, buyer);
+  await page.waitForURL('**' + dispatch);
+
+  const draft = page
+    .getByRole('list', { name: 'Work-order drafts' })
+    .getByRole('button', { name: /Open Utility Design Fixture/ });
+  const originalLabel = await draft.innerText();
+  await draft.click();
+  await page.getByRole('button', { name: 'Preview email' }).click();
+  const email = page.getByRole('region', { name: 'Work-order email preview' });
+  await expect(email).toContainText(/Subject.*work order/i);
+  await expect(email).toContainText(/contractor compensation/i);
+
+  await page.getByRole('checkbox', { name: 'Include contractor compensation' }).uncheck();
+  await expect(email).toBeVisible();
+  await expect(email).not.toContainText(/contractor compensation/i);
+  const pdfLink = page.getByRole('link', { name: 'Preview PDF' });
+  const pdf = await page.request.get((await pdfLink.getAttribute('href'))!);
+  expect(pdf.status()).toBe(200);
+  expect(pdf.headers()['content-type']).toContain('application/pdf');
+  expect((await pdf.body()).subarray(0, 4).toString()).toBe('%PDF');
+
+  const safety = page.getByLabel('Safety instructions');
+  const note = 'Keep the marked area clear during fixture work ' + randomUUID().slice(0, 8);
+  await safety.fill(note);
+  await page.getByRole('button', { name: 'Save dispatch draft' }).click();
+  await expect(draft).not.toHaveText(originalLabel);
+  await page.reload();
+  await draft.click();
+  await expect(safety).toHaveValue(note);
+  await page.getByRole('button', { name: 'Preview email' }).click();
+  await expect(email).toContainText(note);
+});
