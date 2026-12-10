@@ -39,7 +39,13 @@ afterEach(async () => {
     await sql`set local session_replication_role = replica`;
     for (const table of [
       'bid_rfq_reminders',
+      'dispatch_approval_decisions',
+      'dispatch_approval_requests',
+      'dispatch_approval_policies',
       'dispatch_draft_revisions',
+      'purchase_commitment_decisions',
+      'purchase_commitment_allocations',
+      'purchase_commitment_revisions',
       'finance_budget_approvals',
       'finance_budget_lines',
       'finance_budget_baselines',
@@ -255,7 +261,7 @@ it('scans and versions the private vendor credential while withholding W-9 docum
 }, 180_000);
 
 it('freezes current qualification evidence and retains it when an expired credential is renewed', async () => {
-  const buyer = await createCompany(context, { roles: ['reviewer', 'crew_manager'] });
+  const buyer = await createCompany(context, { roles: ['reviewer', 'crew_manager', 'admin'] });
   const foreign = await createCompany(context);
   for (const as of [buyer.owner, foreign.owner]) {
     const body = { enabled: true };
@@ -1187,6 +1193,138 @@ it('freezes current qualification evidence and retains it when an expired creden
   expect(
     await context.owner
       .client`select 1 from public.domain_events where org_id = ${buyer.orgId} and aggregate_id = ${savedDraft.draftId}`,
+  ).toEqual([]);
+
+  const policyPath = '/v1/enterprise/dispatch-approval-policy';
+  const policyChange = {
+    separateSpendAboveMinor: 1000,
+    reason: 'A separate owner must confirm commitments over the fixture threshold.',
+  };
+  await buyerRun('PUT', policyPath, 403, policyChange, 0, review);
+  await buyerRun('PUT', policyPath, 201, policyChange, 0);
+  await buyerRun('PUT', policyPath, 200, policyChange, 0);
+  const policyHistory = await buyerRun('GET', policyPath, 200);
+  expect(policyHistory.revisions).toMatchObject([{ ...policyChange, revision: 1 }]);
+  expect(
+    (await buyerRun('GET', policyPath, 200, undefined, undefined, foreign.owner)).revisions,
+  ).toEqual([]);
+
+  const approvalPath = (revision: number) =>
+    dispatchPath + '/' + savedDraft.draftId + '/revisions/' + revision + '/approval';
+  const approvalInput = { clientRequestId: randomUUID(), includeCompensation: false };
+  const requester = (revision: number) =>
+    call(context, 'POST', approvalPath(revision), {
+      as: review,
+      body: approvalInput,
+    });
+  expect((await requester(1)).statusCode).toBe(409);
+  expect((await requester(2)).statusCode).toBe(409);
+
+  // The historical purchase fixture was inserted as already issued. Restore its matching
+  // opening commitment without editing the immutable order.
+  const commitmentId = randomUUID();
+  await context.owner.client.begin(async (tx) => {
+    await tx`insert into enterprise_suite.purchase_commitment_revisions
+      (id, org_id, project_id, order_id, kind, base_version, total_minor, reason, requested_by_user_id)
+      values (${commitmentId}, ${buyer.orgId}, ${projectId}, ${historicalOrderId},
+        'issuance', 0, 2000, 'Fixture opening commitment', ${buyer.owner.userId})`;
+    await tx`insert into enterprise_suite.purchase_commitment_allocations
+      (org_id, project_id, order_id, revision_id, cost_code_id, prior_minor, revised_minor)
+      select org_id, project_id, ${historicalOrderId}, ${commitmentId}, id, 0, 2000
+      from enterprise_suite.purchase_cost_codes
+      where org_id = ${buyer.orgId} and project_id = ${projectId} and code = '27'`;
+    await tx`insert into enterprise_suite.purchase_commitment_decisions
+      (org_id, project_id, order_id, revision_id, outcome, activated_version, reason, decided_by_user_id)
+      values (${buyer.orgId}, ${projectId}, ${historicalOrderId}, ${commitmentId},
+       'approved', 1, 'Fixture opening commitment', ${buyer.owner.userId})`;
+  });
+  const requested = await Promise.all([requester(2), requester(2)]);
+  expect(
+    requested.map(({ statusCode }) => statusCode).sort(),
+    requested.map(({ body }) => body).join(' '),
+  ).toEqual([200, 201]);
+  const requestReceipt = requested[0]!.json();
+  expect(requestReceipt).toEqual(requested[1]!.json());
+  expect(requestReceipt).toMatchObject({
+    draftRevision: 2,
+    requiresSpendApproval: true,
+    status: 'pending_work_order',
+    includeCompensation: false,
+    amountMinor: 2000,
+    currency: 'USD',
+    budget: { version: approvedBudget.revision, committedMinor: '2000', remainingMinor: '498000' },
+    canDecide: false,
+  });
+  const decisionPath = approvalPath(2) + '/decisions';
+  const firstDecision = {
+    step: 'work_order',
+    outcome: 'approved',
+    reason: 'Confirmed the exact utility scope, dollar amount and dates.',
+    clientRequestId: randomUUID(),
+  };
+  await buyerRun('POST', decisionPath, 403, firstDecision, undefined, review);
+  expect(
+    (await buyerRun('POST', decisionPath, 201, firstDecision, undefined, buyer.as('admin'))).status,
+  ).toBe('pending_spend');
+  expect(
+    (await buyerRun('POST', decisionPath, 200, firstDecision, undefined, buyer.as('admin'))).status,
+  ).toBe('pending_spend');
+  const spend = { ...firstDecision, step: 'spend', clientRequestId: randomUUID() };
+  await buyerRun('POST', decisionPath, 403, spend, undefined, buyer.as('admin'));
+  expect((await buyerRun('POST', decisionPath, 201, spend)).status).toBe('approved');
+  await buyerRun('GET', approvalPath(2), 404, undefined, undefined, foreign.owner);
+  await buyerRun(
+    'GET',
+    approvalPath(2) + '/artifact.pdf',
+    404,
+    undefined,
+    undefined,
+    foreign.owner,
+  );
+  for (const contractor of [as, unrelatedContractorSession]) {
+    await buyerRun('GET', approvalPath(2), 403, undefined, undefined, contractor);
+    await buyerRun('GET', approvalPath(2) + '/artifact.pdf', 403, undefined, undefined, contractor);
+  }
+  const artifact = await call(context, 'GET', approvalPath(2) + '/artifact.pdf', { as: review });
+  expect(artifact.statusCode).toBe(200);
+  expect(artifact.headers['x-content-sha256']).toBe(requestReceipt.pdfSha256);
+  expect(artifact.rawPayload.subarray(0, 4).toString()).toBe('%PDF');
+
+  const nextDraft = await editDraft(2, { ...draftRevision, clientRequestId: randomUUID() });
+  expect(nextDraft.statusCode, nextDraft.body).toBe(201);
+  expect((await requester(3)).statusCode).toBe(409);
+  const nextReview = await buyerRun(
+    'POST',
+    approvalPath(3),
+    201,
+    {
+      includeCompensation: true,
+      clientRequestId: randomUUID(),
+    },
+    undefined,
+    review,
+  );
+  expect(nextReview.status).toBe('pending_work_order');
+  await buyerRun('PUT', policyPath, 201, { ...policyChange, separateSpendAboveMinor: 3000 }, 1);
+  const nextDecision = { ...firstDecision, clientRequestId: randomUUID() };
+  await buyerRun('POST', approvalPath(3) + '/decisions', 409, nextDecision);
+  expect(
+    (
+      await buyerRun('POST', approvalPath(3) + '/decisions', 201, {
+        ...nextDecision,
+        outcome: 'returned',
+        reason: 'Recheck the changed spend policy.',
+      })
+    ).status,
+  ).toBe('returned');
+  const priorArtifact = await call(context, 'GET', approvalPath(2) + '/artifact.pdf', {
+    as: review,
+  });
+  expect(priorArtifact.rawPayload).toEqual(artifact.rawPayload);
+  expect(
+    await context.owner.client`
+    select 1 from public.domain_events where org_id = ${buyer.orgId} and aggregate_id = ${savedDraft.draftId}
+  `,
   ).toEqual([]);
 
   const invoicesPath = '/v1/job-cost/ap-invoices';

@@ -3,7 +3,7 @@ import {
   VendorGrantedProject,
   VendorProjectAssignment,
 } from '@fieldline/contracts';
-import { and, asc, desc, eq, gte } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, sql } from 'drizzle-orm';
 import type { Tx } from '../../db/runtime';
 import {
   vendorProjectAssignmentPolicies as policies,
@@ -33,6 +33,12 @@ export function assignmentDto(row: typeof assignments.$inferSelect) {
 
 export function grantedProjectDto(row: typeof assignments.$inferSelect) {
   return VendorGrantedProject.parse({ ...row, assignedAt: row.assignedAt.toISOString() });
+}
+
+export function lockVendorAssignmentProject(tx: Tx, projectId: string) {
+  return tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${'enterprise-vendor-assignment:' + projectId}, 0))`,
+  );
 }
 
 export function assignmentPolicyHistory(tx: Tx, orgId: string, projectId: string) {

@@ -114,3 +114,56 @@ export const DispatchWorkOrderPreview = z.object({
   subject: z.string(),
   body: z.string(),
 });
+
+export const DispatchApprovalPolicyChange = z.strictObject({
+  separateSpendAboveMinor: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  reason: z.string().trim().min(5).max(500),
+});
+
+export const DispatchApprovalPolicy = DispatchApprovalPolicyChange.extend({
+  revision,
+  createdAt: z.iso.datetime(),
+});
+
+export const DispatchApprovalPolicies = z.object({ revisions: z.array(DispatchApprovalPolicy) });
+
+export const RequestDispatchApproval = z.strictObject({
+  includeCompensation: z.boolean().default(true),
+  clientRequestId: id,
+});
+
+const approvalStep = z.enum(['work_order', 'spend']);
+const approvalOutcome = z.enum(['approved', 'returned']);
+
+export const DecideDispatchApproval = z.strictObject({
+  step: approvalStep,
+  outcome: approvalOutcome,
+  reason: z.string().trim().min(5).max(500),
+  clientRequestId: id,
+});
+
+export const DispatchApproval = z.object({
+  draftId: id,
+  draftRevision: revision,
+  status: z.enum(['pending_work_order', 'pending_spend', 'approved', 'returned']),
+  policyRevision: revision,
+  requiresSpendApproval: z.boolean(),
+  includeCompensation: z.boolean(),
+  amountMinor: z.number().int().nonnegative(),
+  currency: z.string().length(3),
+  scope: z.string(),
+  requestedStartAt: z.iso.datetime(),
+  requestedEndAt: z.iso.datetime(),
+  budget: dispatchBudget,
+  pdfSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  requestedAt: z.iso.datetime(),
+  canDecide: z.boolean(),
+  decisions: z.array(
+    z.object({
+      step: approvalStep,
+      outcome: approvalOutcome,
+      reason: z.string(),
+      decidedAt: z.iso.datetime(),
+    }),
+  ),
+});

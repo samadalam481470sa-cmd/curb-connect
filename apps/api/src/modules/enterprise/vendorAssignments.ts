@@ -5,7 +5,7 @@ import {
   VendorAssignmentWorkspace,
   VendorProjectAssignment,
 } from '@fieldline/contracts';
-import { and, asc, count, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Tx } from '../../db/runtime';
@@ -28,6 +28,7 @@ import {
   assignmentPolicyDto,
   assignmentPolicyHistory,
   eligibleVendorAssignments,
+  lockVendorAssignmentProject,
 } from './vendorAssignmentData';
 import { lockVendorOnboardingRecord, onboardingTokenHash } from './vendorOnboardingData';
 import { vendorServiceRegions } from './vendorServiceRegions';
@@ -38,12 +39,6 @@ const config = { permission: 'vendor_assignment:manage' } as const;
 const settingsConfig = { permission: 'org:settings_update' } as const;
 const cache = 'private, no-store';
 const tags = ['enterprise'];
-
-function projectLock(tx: Tx, projectId: string) {
-  return tx.execute(
-    sql`select pg_advisory_xact_lock(hashtextextended(${'enterprise-vendor-assignment:' + projectId}, 0))`,
-  );
-}
 
 function canManageProject(
   actor: ReturnType<typeof requireOrg>,
@@ -135,7 +130,7 @@ const vendorAssignments: FastifyPluginAsyncZod = async (app) => {
       const result = await tenantTx(request, async (tx) => {
         await checkEnabled(tx, orgId);
         await checkProject(tx, orgId, projectId);
-        await projectLock(tx, projectId);
+        await lockVendorAssignmentProject(tx, projectId);
         const [prior] = await tx
           .select()
           .from(policies)
@@ -231,7 +226,7 @@ const vendorAssignments: FastifyPluginAsyncZod = async (app) => {
         await checkEnabled(tx, orgId);
         const project = await checkProject(tx, orgId, projectId);
         await lockVendorOnboardingRecord(tx, vendorId);
-        await projectLock(tx, projectId);
+        await lockVendorAssignmentProject(tx, projectId);
         const [policy] = await assignmentPolicyHistory(tx, orgId, projectId).limit(1);
         if (!canManageProject(actor, policy)) throw problem('not_found');
         const projectScope = and(

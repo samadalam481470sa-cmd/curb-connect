@@ -784,3 +784,76 @@ test('saves a dispatch revision and previews its work order', async ({ page }, t
   await page.getByRole('button', { name: 'Preview email' }).click();
   await expect(email).toContainText(note);
 });
+
+test('records independent approval for an exact work-order revision', async ({ browser, page }) => {
+  const projectId = process.env.E2E_DISPATCH_APPROVAL_PROJECT_ID;
+  test.skip(
+    !projectId,
+    'Requires a synthetic dispatch approval fixture and three buyer identities.',
+  );
+  test.setTimeout(120_000);
+  const dispatch = '/enterprise/projects/' + projectId + '/dispatch';
+  const view = async (target: typeof page, identity: string) => {
+    await target.goto('/v1/auth/login/dev?returnTo=' + encodeURIComponent(dispatch));
+    await chooseDevIdentity(target, identity);
+    await target.waitForURL('**' + dispatch);
+    const draft = target
+      .getByRole('list', { name: 'Work-order drafts' })
+      .getByRole('button', { name: /Open Utility Design Fixture/ });
+    await draft.click();
+    return draft;
+  };
+
+  const draft = await view(page, 'demo-roof-reviewer');
+  const reason = 'Confirm marked utility access ' + randomUUID().slice(0, 8);
+  await page.getByLabel('Safety instructions').fill(reason);
+  const original = await draft.innerText();
+  await page.getByRole('button', { name: 'Save dispatch draft' }).click();
+  await expect(draft).not.toHaveText(original);
+  await draft.click();
+
+  const workOrder = page.getByRole('region', { name: 'Work-order approval' });
+  await expect(workOrder).toContainText('Purchase amount');
+  await page.getByRole('checkbox', { name: 'Include contractor compensation' }).uncheck();
+  await workOrder.getByRole('button', { name: 'Request approval' }).click();
+  await expect(workOrder).toContainText('Awaiting purchasing review');
+  await expect(workOrder).toContainText('Contractor compensation omitted');
+  await expect(workOrder.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0);
+
+  const baseURL = new URL(page.url()).origin;
+  const purchaser = await browser.newContext({ baseURL });
+  const spender = await browser.newContext({ baseURL });
+  try {
+    const purchaserPage = await purchaser.newPage();
+    await view(purchaserPage, 'demo-roof-owner');
+    const purchaseDecision = purchaserPage.getByRole('form', {
+      name: 'Record a work-order decision',
+    });
+    await purchaseDecision
+      .getByLabel('Decision reason')
+      .fill('Reviewed the exact plan and PO revision.');
+    await purchaseDecision.getByRole('button', { name: 'Approve', exact: true }).click();
+    await expect(purchaserPage.getByRole('region', { name: 'Work-order approval' })).toContainText(
+      'Awaiting separate spending approval',
+    );
+    await expect(purchaseDecision).toHaveCount(0);
+
+    const spenderPage = await spender.newPage();
+    await view(spenderPage, 'demo-curb-owner');
+    const spendDecision = spenderPage.getByRole('form', { name: 'Record a work-order decision' });
+    await spendDecision
+      .getByLabel('Decision reason')
+      .fill('Confirmed independent authority for the exact spend.');
+    await spendDecision.getByRole('button', { name: 'Approve', exact: true }).click();
+    const approved = spenderPage.getByRole('region', { name: 'Work-order approval' });
+    await expect(approved.getByRole('status')).toHaveText('Approved');
+    const manifest = approved.getByRole('link', { name: 'Open the PDF saved for approval' });
+    const file = await spenderPage.request.get((await manifest.getAttribute('href'))!);
+    expect(file.status()).toBe(200);
+    expect(file.headers()['x-content-sha256']).toMatch(/^[a-f0-9]{64}$/);
+    expect((await file.body()).subarray(0, 4).toString()).toBe('%PDF');
+  } finally {
+    await purchaser.close();
+    await spender.close();
+  }
+});

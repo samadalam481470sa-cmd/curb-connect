@@ -14,6 +14,10 @@ import { useRef, useState, type FormEvent } from 'react';
 import type { z } from 'zod';
 import { errorHint } from '../../lib/api';
 import { useApi, useSession } from '../../lib/session';
+import {
+  DispatchApprovalControls,
+  DispatchApprovalPolicyControls,
+} from './DispatchApprovalControls';
 
 type Draft = z.infer<typeof DispatchDraft>;
 type Options = z.infer<typeof DispatchDraftOptions>;
@@ -50,6 +54,9 @@ export function EnterpriseDispatchDrafts({ projectId }: { projectId: string }) {
       <nav className="enterprise-projectbar" aria-label="Dispatch navigation">
         <Link href="/enterprise/bids">Project bidding</Link>
       </nav>
+      {session.orgId && session.can('org:settings_update') && (
+        <DispatchApprovalPolicyControls orgId={session.orgId} />
+      )}
       {!allowed ? (
         <p className="enterprise-panel" role="alert">
           Dispatch drafts are unavailable for this account.
@@ -125,7 +132,8 @@ function WorkOrderPreviews({ path, draft }: { path: string; draft: Draft }) {
   const { api } = useApi();
   const [includeCompensation, setIncludeCompensation] = useState(true);
   const [emailOpen, setEmailOpen] = useState(false);
-  const previewPath = `${path}/${draft.draftId}/revisions/${draft.revision}/preview`;
+  const revisionPath = `${path}/${draft.draftId}/revisions/${draft.revision}`;
+  const previewPath = revisionPath + '/preview';
   const option = includeCompensation ? 'true' : 'false';
   const preview = useQuery({
     queryKey: ['enterprise', 'work-order-preview', previewPath, option],
@@ -160,6 +168,11 @@ function WorkOrderPreviews({ path, draft }: { path: string; draft: Draft }) {
       >
         Preview email
       </button>
+      <DispatchApprovalControls
+        path={revisionPath + '/approval'}
+        draft={draft}
+        includeCompensation={includeCompensation}
+      />
       {emailOpen && preview.isPending && <p role="status">Loading email preview…</p>}
       {emailOpen && preview.isError && (
         <p role="alert">

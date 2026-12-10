@@ -7,7 +7,6 @@ import {
   DispatchWorkOrderPreview,
   SaveDispatchDraft,
 } from '@fieldline/contracts';
-import { formatMoney, renderToBuffer } from '@fieldline/pdf';
 import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
@@ -31,10 +30,16 @@ import { requireOrg, tenantTx } from '../../http/context';
 import { problem } from '../../http/problem';
 import { assertRevision, parseIfMatch, setEtag } from '../../http/revision';
 import { audit, checkEnabled, checkProject } from './access';
+import { dispatchPreview, renderDispatchPreview } from './dispatchPreview';
+import { activePurchaseCommitment } from './purchaseCommitmentData';
 import { loadPurchaseVarianceBudget } from './purchaseVarianceData';
 import { lockRfqVendors } from './rfqVendors';
 import { companyPricing } from './salesEstimateSources';
-import { assignmentPolicyHistory, eligibleVendorAssignments } from './vendorAssignmentData';
+import {
+  assignmentPolicyHistory,
+  eligibleVendorAssignments,
+  lockVendorAssignmentProject,
+} from './vendorAssignmentData';
 import { lockVendorOnboardingRecord, onboardingTokenHash } from './vendorOnboardingData';
 
 const path = '/enterprise/projects/:projectId/dispatch-drafts';
@@ -49,7 +54,11 @@ const previewParams = params.extend({
 const previewQuery = z.object({ includeCompensation: z.enum(['true', 'false']).default('true') });
 type Scope = { orgId: string; projectId: string };
 
-async function authorizedProject(tx: Tx, actor: ReturnType<typeof requireOrg>, projectId: string) {
+export async function authorizedDispatchProject(
+  tx: Tx,
+  actor: ReturnType<typeof requireOrg>,
+  projectId: string,
+) {
   await checkEnabled(tx, actor.orgId);
   const project = await checkProject(tx, actor.orgId, projectId);
   const [policy] = await assignmentPolicyHistory(tx, actor.orgId, projectId).limit(1);
@@ -188,6 +197,111 @@ async function approvedBudget(tx: Tx, scope: Scope) {
   };
 }
 
+export async function currentDispatchApprovalBasis(
+  tx: Tx,
+  row: typeof drafts.$inferSelect,
+  marketRegion: string,
+) {
+  const { orgId, projectId, snapshot } = row;
+  const scope = { orgId, projectId };
+  const { assignment, purchaseOrder, lot, plans, recipientEmail } = snapshot;
+  await tx
+    .select({ id: orders.id })
+    .from(orders)
+    .where(
+      and(
+        eq(orders.orgId, orgId),
+        eq(orders.projectId, projectId),
+        eq(orders.id, purchaseOrder.id),
+      ),
+    )
+    .for('share');
+  const [order] = await issuedOrders(tx, scope, purchaseOrder.id);
+  if (
+    !order ||
+    order.vendorId !== assignment.vendorId ||
+    order.revision !== purchaseOrder.revision ||
+    order.amountMinor !== purchaseOrder.amountMinor
+  ) {
+    throw problem('conflict', 'The exact issued purchase order has changed. Save a new draft.');
+  }
+  const authority = await activePurchaseCommitment(tx, { ...scope, orderId: purchaseOrder.id });
+  const budget = await approvedBudget(tx, scope);
+  if (
+    !authority ||
+    authority.proposal.totalMinor !== purchaseOrder.amountMinor ||
+    !budget ||
+    BigInt(budget.remainingMinor) < 0n
+  ) {
+    throw problem('conflict', 'The work order needs a matching approved commitment and budget.');
+  }
+
+  const [calendar] = await tx
+    .select({
+      currency: organizations.currency,
+      workThrough: sql<string>`(${snapshot.requestedEndAt}::timestamptz at time zone case when exists (
+        select 1 from pg_catalog.pg_timezone_names where name = ${organizations.timezone}
+      ) then ${organizations.timezone} else 'UTC' end)::date::text`,
+    })
+    .from(organizations)
+    .where(eq(organizations.id, orgId));
+  if (!calendar || calendar.currency !== snapshot.currency || calendar.currency !== 'USD')
+    throw problem('conflict', 'The work order currency no longer matches approved purchasing.');
+  const [qualification] = await eligibleVendorAssignments(
+    tx,
+    orgId,
+    marketRegion,
+    calendar.workThrough,
+    assignment.vendorId,
+  );
+  const [currentAssignment] = await projectAssignments(tx, scope, assignment.id);
+  const [property] = await recordedLots(tx, orgId, lot.id);
+  const cleanPlans = await approvedPlans(
+    tx,
+    scope,
+    plans.map(({ id }) => id),
+  );
+  const cleanById = new Map(cleanPlans.map((plan) => [plan.id, plan]));
+  const recipient = await verifiedRecipient(tx, orgId, assignment.vendorId);
+  if (
+    !qualification ||
+    !currentAssignment ||
+    currentAssignment.scope !== assignment.scope ||
+    currentAssignment.scopeRevision !== assignment.scopeRevision ||
+    !property ||
+    property.address !== lot.address ||
+    order.address.trim().toLowerCase() !== lot.address.trim().toLowerCase() ||
+    recipient?.email !== recipientEmail ||
+    !plans.every(({ id, sha256, revision }) => {
+      const plan = cleanById.get(id);
+      return plan?.sha256 === sha256 && plan.revision === revision;
+    })
+  ) {
+    throw problem(
+      'conflict',
+      'Recheck the qualification, site, contact and plan revisions in a new draft.',
+    );
+  }
+  return budget;
+}
+
+async function verifiedRecipient(tx: Tx, orgId: string, vendorId: string) {
+  const [recipient] = await tx
+    .select({ email: vendors.contactEmail })
+    .from(vendors)
+    .innerJoin(
+      users,
+      and(
+        eq(users.id, vendors.claimedByUserId),
+        eq(users.status, 'active'),
+        isNotNull(users.emailVerifiedAt),
+        sql`lower(${users.email}) = ${vendors.contactEmail}`,
+      ),
+    )
+    .where(and(eq(vendors.orgId, orgId), eq(vendors.id, vendorId)));
+  return recipient;
+}
+
 function record(row: typeof drafts.$inferSelect) {
   return DispatchDraft.parse({ ...row, createdAt: row.createdAt.toISOString(), status: 'draft' });
 }
@@ -206,12 +320,14 @@ async function store(
     JSON.stringify([draftId ?? null, expected, { ...body, planRevisionIds }]),
   );
   return tenantTx(request, async (tx) => {
-    const { policy, project } = await authorizedProject(tx, actor, projectId);
+    await authorizedDispatchProject(tx, actor, projectId);
     const [assignment] = await projectAssignments(tx, scope, body.assignmentId);
     if (!assignment)
       throw problem('not_found', 'The project needs an approved vendor trade assignment.');
     await lockVendorOnboardingRecord(tx, assignment.vendorId);
     await lockRfqVendors(tx, orgId);
+    await lockVendorAssignmentProject(tx, projectId);
+    const { policy, project } = await authorizedDispatchProject(tx, actor, projectId);
     const [prior] = await tx
       .select()
       .from(drafts)
@@ -276,19 +392,7 @@ async function store(
         'validation_failed',
         'Choose exact approved and scanned plans from this project.',
       );
-    const [recipient] = await tx
-      .select({ email: vendors.contactEmail })
-      .from(vendors)
-      .innerJoin(
-        users,
-        and(
-          eq(users.id, vendors.claimedByUserId),
-          eq(users.status, 'active'),
-          isNotNull(users.emailVerifiedAt),
-          sql`lower(${users.email}) = ${vendors.contactEmail}`,
-        ),
-      )
-      .where(and(eq(vendors.orgId, orgId), eq(vendors.id, assignment.vendorId)));
+    const recipient = await verifiedRecipient(tx, orgId, assignment.vendorId);
     if (!recipient)
       throw problem(
         'conflict',
@@ -344,7 +448,7 @@ async function workOrderPreview(
   const actor = requireOrg(request);
   const { projectId, draftId, revision } = input;
   return tenantTx(request, async (tx) => {
-    await authorizedProject(tx, actor, projectId);
+    await authorizedDispatchProject(tx, actor, projectId);
     const [row] = await tx
       .select()
       .from(drafts)
@@ -357,62 +461,10 @@ async function workOrderPreview(
         ),
       );
     if (!row) throw problem('not_found');
-    const {
-      projectName,
-      builderName,
-      assignment,
-      lot,
-      plans,
-      purchaseOrder,
-      recipientEmail,
-      currency,
-      requestedStartAt,
-      requestedEndAt,
-      siteContact,
-      safetyInstructions,
-    } = row.snapshot;
-    const subject = ['Work order draft', draftId, assignment.tradeName, projectName]
-      .join(' · ')
-      .replace(/\s+/g, ' ');
-    const compensation = includeCompensation
-      ? { amountMinor: purchaseOrder.amountMinor, currency }
-      : null;
-    const body = [
-      'Work order ' + draftId + ' · Revision ' + revision,
-      builderName + ' · ' + projectName,
-      'Site: Lot ' + lot.lotNumber + ' · ' + lot.address,
-      'Requested window: ' + requestedStartAt + ' to ' + requestedEndAt,
-      'Site contact: ' + siteContact.name + ' · ' + siteContact.phone,
-      'Scope: ' + assignment.scope,
-      ...(compensation ? ['Contractor compensation: ' + formatMoney(compensation)] : []),
-      'Safety: ' + safetyInstructions,
-      'Approved plan revisions: ' +
-        plans.map(({ filename, revision }) => filename + ' r' + revision).join(', '),
-    ].join('\n');
-    const preview = DispatchWorkOrderPreview.parse({
-      draftId,
-      revision,
-      projectName,
-      builderName,
-      recipientEmail,
-      vendorName: assignment.vendorName,
-      tradeName: assignment.tradeName,
-      scope: assignment.scope,
-      scopeRevision: assignment.scopeRevision,
-      purchaseOrderId: purchaseOrder.id,
-      purchaseOrderRevision: purchaseOrder.revision,
-      lotNumber: lot.lotNumber,
-      address: lot.address,
-      requestedStartAt,
-      requestedEndAt,
-      siteContact,
-      safetyInstructions,
-      attachments: plans,
-      compensation,
-      subject,
-      body,
-    });
-    return { preview, createdAt: row.createdAt.toISOString() };
+    return {
+      preview: dispatchPreview(row, includeCompensation),
+      createdAt: row.createdAt.toISOString(),
+    };
   });
 }
 
@@ -449,25 +501,8 @@ const dispatchDrafts: FastifyPluginAsyncZod = async (app) => {
         request.params,
         request.query.includeCompensation === 'true',
       );
-      const {
-        draftId,
-        revision,
-        builderName,
-        recipientEmail: _recipient,
-        subject: _subject,
-        body: _body,
-        ...packet
-      } = preview;
-      const pdf = await renderToBuffer({
-        ...packet,
-        kind: 'dispatch_work_order',
-        meta: {
-          documentId: draftId,
-          revision,
-          issuedAt: createdAt,
-          organization: { name: builderName },
-        },
-      });
+      const { draftId, revision } = preview;
+      const pdf = await renderDispatchPreview(preview, createdAt);
       return reply
         .header('cache-control', cache)
         .header('x-content-type-options', 'nosniff')
@@ -485,7 +520,7 @@ const dispatchDrafts: FastifyPluginAsyncZod = async (app) => {
       const actor = requireOrg(request);
       const scope = { orgId: actor.orgId, projectId: request.params.projectId };
       const result = await tenantTx(request, async (tx) => {
-        const { policy } = await authorizedProject(tx, actor, scope.projectId);
+        const { policy } = await authorizedDispatchProject(tx, actor, scope.projectId);
         const { effectiveOn, currency } = await companyPricing(tx, scope.orgId);
         const approved = await eligibleVendorAssignments(
           tx,
@@ -525,7 +560,7 @@ const dispatchDrafts: FastifyPluginAsyncZod = async (app) => {
       const actor = requireOrg(request);
       const { projectId } = request.params;
       const items = await tenantTx(request, async (tx) => {
-        await authorizedProject(tx, actor, projectId);
+        await authorizedDispatchProject(tx, actor, projectId);
         const current = tx
           .selectDistinctOn([drafts.draftId])
           .from(drafts)
