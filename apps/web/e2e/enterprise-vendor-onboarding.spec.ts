@@ -519,3 +519,36 @@ test('pauses and restores company bidding invitations after reload', async ({ pa
   await expect(workspace.getByText(/Invitations enabled/)).toBeVisible();
   await expect(history).toContainText('Resume approved vendor invitations.');
 });
+
+test('filters credential expirations and opens the scoped vendor record', async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    process.env.E2E_VENDOR_EXPIRATIONS !== '1',
+    'Requires a saved synthetic vendor credential.',
+  );
+  test.setTimeout(90_000);
+  const buyer = testInfo.project.name.includes('mobile') ? 'demo-curb-owner' : 'demo-roof-owner';
+  await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise%2Fvendors');
+  await chooseDevIdentity(page, buyer);
+  await page.waitForURL('**/enterprise/vendors');
+  await page
+    .getByRole('navigation', { name: 'Vendor management' })
+    .getByRole('link', { name: 'Credential expirations' })
+    .click();
+  await expect(page.getByRole('heading', { name: 'Credential expirations' })).toBeVisible();
+  const range = page.getByLabel('Expiration range');
+  await expect(range).toHaveValue('60');
+  await range.selectOption('all');
+  await expect(page).toHaveURL(/\?range=all$/);
+  const records = page.getByRole('list', { name: 'Credential expiration records' });
+  const insurance = records.getByRole('listitem').filter({ hasText: 'Insurance' }).first();
+  await expect(insurance).toContainText(/Revision \d+.*Expires/);
+  const vendor = insurance.getByRole('link');
+  const vendorName = await vendor.innerText();
+  await vendor.click();
+  await expect(page.getByRole('heading', { name: 'Vendor record' })).toBeVisible();
+  await expect(page.getByRole('region', { name: vendorName + ' qualification' })).toBeVisible();
+  await page.goBack();
+  await expect(range).toHaveValue('all');
+});
