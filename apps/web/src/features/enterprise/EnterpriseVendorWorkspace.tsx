@@ -10,6 +10,7 @@ import { errorHint } from '../../lib/api';
 import { useApi, useSession } from '../../lib/session';
 import { SuiteStatus } from './schemas';
 import { VendorOnboarding } from './VendorOnboarding';
+import { VendorPerformancePanel } from './VendorPerformancePanel';
 import { VendorDecision, VendorQualificationDesk } from './VendorQualificationDesk';
 
 type VendorState = NonNullable<z.infer<typeof VendorDirectoryQuery>['status']>;
@@ -32,7 +33,9 @@ export function EnterpriseVendorWorkspace({
   const { api } = useApi();
   const canInvite = session.can('org:settings_update');
   const canReview = session.can('vendor_compliance:review');
-  const available = area === 'onboarding' ? canInvite || canReview : canReview;
+  const canReadPerformance = session.can('vendor_performance:read');
+  const available =
+    canReview || (area === 'onboarding' && canInvite) || (area === 'detail' && canReadPerformance);
   const suite = useQuery({
     queryKey: ['enterprise', session.orgId, 'vendor-workspace-status'],
     queryFn: () => api.get('/v1/enterprise/status', { schema: SuiteStatus }),
@@ -105,7 +108,10 @@ export function EnterpriseVendorWorkspace({
           )}
           {suite.data?.enabled && area === 'detail' && vendorId && (
             <div className="enterprise-panel">
-              <VendorDecision orgId={session.orgId} vendorId={vendorId} />
+              {canReview && <VendorDecision orgId={session.orgId} vendorId={vendorId} />}
+              {canReadPerformance && (
+                <VendorPerformancePanel orgId={session.orgId} vendorId={vendorId} />
+              )}
             </div>
           )}
         </>

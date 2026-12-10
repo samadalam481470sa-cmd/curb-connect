@@ -21,6 +21,7 @@ export const POLICY = {
   'org:settings_update': MANAGERS,
   'vendor_compliance:review': MANAGERS,
   'vendor_assignment:manage': MANAGERS,
+  'vendor_performance:read': MANAGERS,
   'org:transfer_ownership': ['owner'],
   'org:close': ['owner'],
   'billing_settings:read': ['owner', 'admin', 'finance'],

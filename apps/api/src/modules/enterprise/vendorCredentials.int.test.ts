@@ -1102,6 +1102,62 @@ it('freezes current qualification evidence and retains it when an expired creden
     body: { ...quoteInput, expectedRevision: 1, clientRequestId: randomUUID() },
   });
   expect(revisedQuote.statusCode, revisedQuote.body).toBe(409);
+  const performanceDates = new URLSearchParams({
+    start: new Date(Date.now() - 86_400_000).toISOString().slice(0, 10),
+    end: new Date(Date.now() + 86_400_000).toISOString().slice(0, 10),
+  });
+  const performancePath = `/v1/enterprise/vendors/${vendorId}/performance?${performanceDates}`;
+  const notFinal = await call(context, 'GET', performancePath, { as: buyer.owner });
+  expect(notFinal.statusCode, notFinal.body).toBe(200);
+  expect(notFinal.json().response).toEqual({
+    invited: 0,
+    responded: 0,
+    responseRate: null,
+    meanResponseMinutes: null,
+    facts: [],
+  });
+  const sentAt = new Date(Date.parse(postedQuote.json().receivedAt) - 45 * 60_000).toISOString();
+  // Set the delivery and close dates in the isolated synthetic snapshot.
+  await context.owner.client`
+    update enterprise_suite.bid_rfq_deliveries set delivery = 'confirmed', updated_at = ${sentAt}
+    where org_id = ${buyer.orgId} and id = ${deliveryId}
+  `;
+  await context.owner.client`
+    update enterprise_suite.bid_packages set status = 'closed'
+    where org_id = ${buyer.orgId} and id = ${rfq.packageId}
+  `;
+  expect((await call(context, 'GET', performancePath, { as: review })).statusCode).toBe(403);
+  await context.owner.client`
+    insert into public.permission_overrides(org_id, membership_id, action, effect, granted_by_user_id)
+    values (${buyer.orgId}, ${review.membershipId}, 'vendor_performance:read', 'grant', ${buyer.owner.userId})
+  `;
+  const report = await call(context, 'GET', performancePath, { as: review });
+  expect(report.statusCode, report.body).toBe(200);
+  expect(report.json().response).toMatchObject({
+    invited: 1,
+    responded: 1,
+    responseRate: 100,
+    meanResponseMinutes: 45,
+    facts: [
+      {
+        deliveryId,
+        projectId,
+        packageId: rfq.packageId,
+        responseId: postedQuote.json().id,
+        sentAt,
+      },
+    ],
+  });
+  expect(report.body).not.toMatch(/subtotalMinor|recipientEmail|unitPriceMinor/);
+  const ungranted = await createProject('Unassigned purchasing record');
+  expect(
+    (
+      await call(context, 'GET', performancePath + '&projectIds=' + ungranted.json().id, {
+        as: review,
+      })
+    ).statusCode,
+  ).toBe(404);
+  expect((await call(context, 'GET', performancePath, { as: foreign.owner })).statusCode).toBe(404);
   const suspensionTask = 'vendor.suspended';
   await runOnce({
     connectionString: workerConnectionString(platformTestUrl()),

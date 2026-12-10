@@ -158,3 +158,4 @@ export * from './enterpriseVendorLifecycle';
 export * from './enterpriseVendorExpiry';
 export * from './enterpriseVendorBiddingPolicy';
 export * from './enterpriseVendorExpirations';
+export * from './enterpriseVendorPerformance';
