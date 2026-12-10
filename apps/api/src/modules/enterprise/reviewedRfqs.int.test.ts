@@ -49,6 +49,7 @@ afterEach(async () => {
       'bid_rfq_invitations',
       'bid_rfq_markets',
       'bid_vendor_profiles',
+      'vendor_bidding_invitation_policies',
       'bid_reviewed_rfq_issues',
       'bid_reviewed_rfqs',
       'bid_scope_templates',
@@ -440,6 +441,50 @@ describe('Qualified Enterprise RFQ invitations', () => {
       vendorIds: [eligible.vendorId, eligible.vendorId],
       clientRequestId: randomUUID(),
     };
+    const companyPolicy = '/v1/enterprise/vendors/bidding-invitation-policy';
+    expect(await ok('GET', companyPolicy, 200)).toEqual({
+      enabled: true,
+      inherited: true,
+      revision: 0,
+      queuedInvitations: 0,
+      processingInvitations: 0,
+      revisions: [],
+    });
+    const pauseInvites = {
+      enabled: false,
+      reason: 'Pause new invitations during the company purchasing review.',
+      clientRequestId: randomUUID(),
+    };
+    expect((await callAs('PUT', companyPolicy, reviewer, pauseInvites, 0)).statusCode).toBe(403);
+    const changes = await Promise.all([
+      callAs('PUT', companyPolicy, owner, pauseInvites, 0),
+      callAs('PUT', companyPolicy, owner, pauseInvites, 0),
+    ]);
+    expect(changes.map(({ statusCode }) => statusCode).sort()).toEqual([200, 201]);
+    expect(changes[0]!.json()).toEqual(changes[1]!.json());
+    expect(await ok('GET', companyPolicy, 200)).toMatchObject({
+      enabled: false,
+      inherited: false,
+      revision: 1,
+      revisions: [changes[0]!.json()],
+    });
+    expect(await ok('GET', companyPolicy, 200, undefined, undefined, outside.owner)).toMatchObject({
+      enabled: true,
+      inherited: true,
+    });
+    const pausedList = await ok('GET', route + '?region=' + region, 200);
+    expect(pausedList.candidates[0].eligibilityReasons).toEqual(['invitations_disabled']);
+    const pausedInvite = await callAs('POST', route, owner, command);
+    expect(pausedInvite.statusCode, pausedInvite.body).toBe(400);
+    expect(pausedInvite.json().errors[0].code).toBe('invitations_disabled');
+    expect((await ok('GET', route + '?region=' + region, 200)).invitations).toEqual([]);
+    const resumeInvites = {
+      enabled: true,
+      reason: 'Resume qualified vendor invitations after review.',
+      clientRequestId: randomUUID(),
+    };
+    expect((await callAs('PUT', companyPolicy, owner, resumeInvites, 0)).statusCode).toBe(412);
+    await ok('PUT', companyPolicy, 201, resumeInvites, 1);
     expect((await callAs('POST', route, outside.owner, command)).statusCode).toBe(404);
     expect((await callAs('POST', route, reviewer, command)).statusCode).toBe(403);
     const rejected = await callAs('POST', route, owner, {
@@ -1872,6 +1917,37 @@ describe('Vendor-specific Enterprise RFQ delivery', () => {
     expect(sent[0]?.text).toContain(originalLink);
     expect(settled).toMatchObject([{ status: 'confirmed' }]);
     expect((await ok('GET', paused.reminders, 200)).items).toMatchObject([{ status: 'skipped' }]);
+
+    const queuedDraft = await ok('POST', path, 201, {
+      ...restricted,
+      title: 'Invitation paused after queueing',
+      clientRequestId: randomUUID(),
+    });
+    const queuedPath = path + '/' + queuedDraft.packageId;
+    const queuedInvitation = await ok('POST', queuedPath + '/invitations', 201, {
+      region: 'US-TX', vendorIds: [vendors[1].vendorId], clientRequestId: randomUUID(),
+    });
+    const queuedIssue = await ok('POST', queuedPath + '/issue', 201, {
+      reason: 'Approve the packet before the company invitation pause.', clientRequestId: randomUUID(),
+    }, queuedDraft.packageRevision);
+    const allowedCommand = { invitationIds: [queuedInvitation.items[0].id], clientRequestId: randomUUID() };
+    const queuedDelivery = await ok('POST', queuedPath + '/deliveries', 201, allowedCommand, queuedIssue.packageRevision);
+    const companyPolicy = '/v1/enterprise/vendors/bidding-invitation-policy';
+    expect(await ok('GET', companyPolicy, 200)).toMatchObject({ queuedInvitations: 1, processingInvitations: 0 });
+    await ok('PUT', companyPolicy, 201, {
+      enabled: false, reason: 'Hold unsent invitations while purchasing reviews vendor eligibility.',
+      clientRequestId: randomUUID(),
+    }, 0);
+    expect((await api('POST', queuedPath + '/deliveries', {
+      ...allowedCommand, clientRequestId: randomUUID(),
+    }, queuedIssue.packageRevision)).statusCode).toBe(409);
+    const beforeCompanyPause = context.mail.sent.length;
+    await runWorker();
+    expect(context.mail.sent).toHaveLength(beforeCompanyPause);
+    expect((await ok('GET', queuedPath + '/deliveries', 200)).items).toMatchObject([
+      { id: queuedDelivery.items[0].id, delivery: 'failed' },
+    ]);
+    expect((await guest(baseGuest + '/responses/history', baseToken)).json().items).toHaveLength(1);
 
 
   });

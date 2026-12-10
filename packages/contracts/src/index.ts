@@ -156,3 +156,4 @@ export * from './enterpriseVendorQualification';
 export * from './enterpriseVendorAssignments';
 export * from './enterpriseVendorLifecycle';
 export * from './enterpriseVendorExpiry';
+export * from './enterpriseVendorBiddingPolicy';

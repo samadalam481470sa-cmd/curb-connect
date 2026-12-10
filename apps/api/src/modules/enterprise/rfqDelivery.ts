@@ -30,6 +30,7 @@ import {
 } from './rfqDeliveryData';
 import { activeRfqReminderPolicy, queueReviewedRfqReminders } from './rfqReminders';
 import { lockRfqVendors } from './rfqVendors';
+import { biddingInvitationsEnabled } from './vendorBiddingPolicyData';
 import { suspendedRfqRecipients } from './vendorSuspensionData';
 
 const path = '/enterprise/projects/:projectId/reviewed-rfqs/:packageId/deliveries';
@@ -132,6 +133,8 @@ const rfqDelivery: FastifyPluginAsyncZod = async (app) => {
           throw problem('validation_failed', 'Choose invitations from this reviewed RFQ.');
 
         await lockRfqVendors(tx, orgId);
+        if (!(await biddingInvitationsEnabled(tx, orgId)))
+          throw problem('conflict', 'This company has paused bidding invitations.');
         const grantScope = {
           ...deadline,
           tradeId: draft.tradeId,

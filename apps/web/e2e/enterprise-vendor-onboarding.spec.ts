@@ -439,11 +439,9 @@ test('submits the verified vendor profile through an authenticated return from t
     if (process.env.E2E_VENDOR_EXPIRY_WARNING === '1') {
       await test.step('saves the company expiry warning policy and checks its scheduled alert receipts', async () => {
         await page.goto('/enterprise/bids');
-        const section = page
-          .locator('details')
-          .filter({
-            has: page.locator('summary').getByText('Credential expiry warnings', { exact: true }),
-          });
+        const section = page.locator('details').filter({
+          has: page.locator('summary').getByText('Credential expiry warnings', { exact: true }),
+        });
         await section.locator('summary').click();
         let form = section.getByRole('form', { name: 'Credential expiry warning policy' });
         await expect(
@@ -477,4 +475,36 @@ test('submits the verified vendor profile through an authenticated return from t
   } finally {
     await supplier.close();
   }
+});
+
+test('pauses and restores company bidding invitations after reload', async ({ page }, testInfo) => {
+  test.skip(process.env.E2E_VENDOR_BIDDING_POLICY !== '1', 'Requires an isolated buyer workspace.');
+  test.setTimeout(90_000);
+  const buyer = testInfo.project.name.includes('mobile') ? 'demo-curb-owner' : 'demo-roof-owner';
+  await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise%2Fbids');
+  await chooseDevIdentity(page, buyer);
+  await page.waitForURL('**/enterprise/bids');
+  const workspace = page.locator('details').filter({
+    has: page.locator('summary').getByText('Bidding invitation policy', { exact: true }),
+  });
+  await workspace.locator('summary').click();
+  const toggle = workspace.getByRole('checkbox', { name: 'Allow bidding invitations' });
+  const reason = workspace.getByLabel('Policy change reason');
+  const save = workspace.getByRole('button', { name: 'Save bidding invitation policy' });
+  await expect(toggle).toBeChecked();
+  await toggle.uncheck();
+  await expect(workspace.getByText(/Queued invitations cannot start/)).toBeVisible();
+  await reason.fill('Pause invitations for a purchasing review.');
+  await save.click();
+  await expect(workspace.getByText(/Invitations disabled/)).toBeVisible();
+  await page.reload();
+  await workspace.locator('summary').click();
+  await expect(toggle).not.toBeChecked();
+  const history = workspace.getByRole('list', { name: 'Bidding invitation policy history' });
+  await expect(history).toContainText('Pause invitations for a purchasing review.');
+  await toggle.check();
+  await reason.fill('Resume approved vendor invitations.');
+  await save.click();
+  await expect(workspace.getByText(/Invitations enabled/)).toBeVisible();
+  await expect(history).toContainText('Resume approved vendor invitations.');
 });

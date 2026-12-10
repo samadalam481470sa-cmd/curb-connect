@@ -10,6 +10,8 @@ import { emailConfigured } from '../../services/networkNotify';
 import { readRfqDeliveryScope, rfqAccessHash, rfqAccessToken, rfqAccessUrl, scopeWhere } from './rfqDeliveryData';
 import { authorizedRfqSender, sendPrivateRfqMail } from './rfqDeliveryWorker';
 import { activeRfqReminderPolicy } from './rfqReminders';
+import { lockRfqVendors } from './rfqVendors';
+import { biddingInvitationsEnabled } from './vendorBiddingPolicyData';
 
 export const RfqReminderEvent = z.object({ projectId: z.uuid(), packageId: z.uuid(), reminderId: z.uuid() });
 
@@ -33,6 +35,7 @@ export async function deliverRfqReminder(
       .from(packages)
       .where(scopeWhere(packages, scope))
       .for('share');
+    await lockRfqVendors(tx, orgId);
     const [row] = await tx.select().from(reminders).where(filter).for('update');
     if (!row) return null;
     if (row.status === 'processing') {
@@ -40,7 +43,7 @@ export async function deliverRfqReminder(
       return null;
     }
     if (row.status !== 'queued') return null;
-    if (pack?.status !== 'collecting') {
+    if (pack?.status !== 'collecting' || !(await biddingInvitationsEnabled(tx, orgId))) {
       await transition(tx, 'queued', 'skipped');
       return null;
     }

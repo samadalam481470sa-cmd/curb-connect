@@ -16,6 +16,7 @@ import {
   scopeWhere,
   type Delivery,
 } from './rfqDeliveryData';
+import { biddingInvitationsEnabled } from './vendorBiddingPolicyData';
 
 export const RfqDeliveryEvent = z.object({
   projectId: z.uuid(),
@@ -82,6 +83,10 @@ export async function deliverReviewedRfq(deps: WorkerDeps, orgId: string, event:
       return null;
     }
     if (row.delivery !== 'queued') return null;
+    if (!(await biddingInvitationsEnabled(tx, orgId))) {
+      await transition(tx, 'queued', 'failed');
+      return null;
+    }
     const packet = await readRfqDeliveryScope(tx, row);
     const token = rfqAccessToken(deps.config.session.secret, row);
     if (
