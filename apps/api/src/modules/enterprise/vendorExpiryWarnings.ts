@@ -3,7 +3,7 @@ import {
   VendorExpiryWarningPolicy,
   VendorExpiryWarningPolicyRevision,
 } from '@fieldline/contracts';
-import { and, count, desc, eq, sql } from 'drizzle-orm';
+import { and, count, desc, eq } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import {
   vendorCredentialExpiryWarnings as warnings,
@@ -13,7 +13,11 @@ import { requireOrg, tenantTx } from '../../http/context';
 import { problem } from '../../http/problem';
 import { assertRevision, parseIfMatch, setEtag } from '../../http/revision';
 import { audit, checkEnabled } from './access';
-import { expiryPolicyHistory, scheduleVendorExpiryWarnings } from './vendorExpiryWarningData';
+import {
+  expiryPolicyHistory,
+  lockVendorExpiryPolicy,
+  scheduleVendorExpiryWarnings,
+} from './vendorExpiryWarningData';
 import { onboardingTokenHash } from './vendorOnboardingData';
 
 const path = '/enterprise/vendors/expiry-warning-policy';
@@ -89,9 +93,7 @@ const vendorExpiryWarnings: FastifyPluginAsyncZod = async (app) => {
       const hash = onboardingTokenHash(JSON.stringify([expected, enabled, reason]));
       const result = await tenantTx(request, async (tx) => {
         await checkEnabled(tx, orgId);
-        await tx.execute(
-          sql`select pg_advisory_xact_lock(hashtextextended(${'vendor-expiry-policy:' + orgId}, 0))`,
-        );
+        await lockVendorExpiryPolicy(tx, orgId);
         const [prior] = await tx
           .select()
           .from(policies)

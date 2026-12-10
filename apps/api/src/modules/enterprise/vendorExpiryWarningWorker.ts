@@ -12,6 +12,7 @@ import { activeOnboardingOrganization } from './vendorOnboardingData';
 import {
   currentVendorDecision,
   expiryWarningOrganizations,
+  lockVendorExpiryPolicy,
   scheduleVendorExpiryWarnings,
   vendorExpiryWarningsEnabled,
 } from './vendorExpiryWarningData';
@@ -63,6 +64,7 @@ export async function deliverVendorExpiryWarning(
   eventId: string,
   { warningId }: z.infer<typeof VendorExpiryWarningEvent>,
 ) {
+  await lockVendorExpiryPolicy(tx, orgId);
   const scope = and(eq(warnings.orgId, orgId), eq(warnings.id, warningId));
   const [warning] = await tx.select().from(warnings).where(scope).for('update');
   if (!warning || warning.status !== 'queued') return;
@@ -113,6 +115,7 @@ export async function reconcileVendorExpiryWarnings(deps: WorkerDeps) {
     'worker.task',
     null,
     expiryWarningOrganizations,
+    lockVendorExpiryPolicy,
   );
   for (const { orgId } of organizations)
     await withPlatform(

@@ -58,6 +58,7 @@ export function VendorExpiryWarningControls({ orgId }: { orgId: string }) {
         }),
       );
     } catch (cause) {
+      setRequested(null);
       setError(
         cause instanceof z.ZodError
           ? (cause.issues[0]?.message ?? 'Check the warning policy.')

@@ -9,6 +9,12 @@ import { enqueue } from '../../jobs/outbox';
 
 export const VENDOR_EXPIRY_CRONTAB = '15 0 * * * vendor.expiry_warnings_reconcile ?fill=2d';
 
+export function lockVendorExpiryPolicy(tx: Tx, orgId: string) {
+  return tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${'vendor-expiry-policy:' + orgId}, 0))`,
+  );
+}
+
 export function expiryPolicyHistory(tx: Tx, orgId: string) {
   return tx
     .select()
@@ -43,6 +49,7 @@ export function currentVendorDecision(tx: Tx, orgId: string, vendorId: string) {
 }
 
 export async function scheduleVendorExpiryWarnings(tx: Tx, orgId: string, vendorId?: string) {
+  await lockVendorExpiryPolicy(tx, orgId);
   if (!(await vendorExpiryWarningsEnabled(tx, orgId))) return 0;
   const leadTimes = sql.join(
     VendorExpiryWarningLeadDays.map((days) => sql`(${days}::integer)`),
