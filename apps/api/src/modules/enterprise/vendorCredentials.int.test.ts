@@ -433,7 +433,7 @@ it('freezes current qualification evidence and retains it when an expired creden
       revision: 1,
       name: 'Utility Design Fixture',
       recipientEmail: email,
-      tradeIds: [template.json().tradeId],
+      tradeIds: approvedTrades.toSorted(),
       regions: ['US-TX'],
       insuranceValidThrough: insurance.expiresOn,
       insuranceReviewReference: 'Reviewed insurance credential ' + insurance.id,
