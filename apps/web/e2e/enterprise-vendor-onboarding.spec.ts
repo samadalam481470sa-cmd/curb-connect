@@ -484,6 +484,17 @@ test('pauses and restores company bidding invitations after reload', async ({ pa
   await page.goto('/v1/auth/login/dev?returnTo=%2Fenterprise%2Fbids');
   await chooseDevIdentity(page, buyer);
   await page.waitForURL('**/enterprise/bids');
+  const origin = new URL(page.url()).origin;
+  const status = await page.request.get('/v1/enterprise/status');
+  expect(status.ok()).toBe(true);
+  if (!(await status.json()).enabled) {
+    const activated = await page.request.put('/v1/enterprise/status', {
+      headers: { origin },
+      data: { enabled: true },
+    });
+    expect(activated.ok()).toBe(true);
+    await page.reload();
+  }
   const workspace = page.locator('details').filter({
     has: page.locator('summary').getByText('Bidding invitation policy', { exact: true }),
   });
