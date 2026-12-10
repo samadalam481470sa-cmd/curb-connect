@@ -5,6 +5,7 @@ import { pdfFromPages } from '../../../test/fixtures/plan-pdf';
 import {
   call,
   createCompany,
+  createOrg,
   createTestContext,
   createUser,
   platformTestUrl,
@@ -54,6 +55,7 @@ afterEach(async () => {
       'document_sets',
       'vendor_credential_expiry_warnings',
       'vendor_expiry_warning_policies',
+      'vendor_profile_sharing_revisions',
       'vendor_suspensions',
       'vendor_project_assignments',
       'vendor_project_assignment_policies',
@@ -1179,6 +1181,98 @@ it('freezes current qualification evidence and retains it when an expired creden
     ).statusCode,
   ).toBe(404);
   expect((await call(context, 'GET', performancePath, { as: foreign.owner })).statusCode).toBe(404);
+  const vendorCompany = await createOrg(context, {
+    ownerUserId: applicant.userId,
+    displayName: 'Vendor sharing company fixture',
+  });
+  const pairKey = randomUUID();
+  const connectionId = randomUUID();
+  await context.owner.client`
+    insert into public.company_connections
+      (id, org_id, partner_org_id, pair_key, partner_display_name, partner_slug, direction, status, scopes)
+    values
+      (${connectionId}, ${vendorCompany.orgId}, ${foreign.orgId}, ${pairKey}, ${foreign.displayName},
+       ${'test-' + foreign.orgId}, 'outgoing', 'active', '{directory}'),
+      (${randomUUID()}, ${foreign.orgId}, ${vendorCompany.orgId}, ${pairKey}, ${vendorCompany.displayName},
+       ${'test-' + vendorCompany.orgId}, 'incoming', 'active', '{directory}')
+  `;
+  const sharePath = `/v1/portal/vendor/profiles/${vendorId}/sharing`;
+  const receivingPath = '/v1/enterprise/vendors/partner-profiles';
+  const defaultSharing = await call(context, 'GET', sharePath, { as });
+  expect(defaultSharing.statusCode, defaultSharing.body).toBe(200);
+  expect(defaultSharing.json().items).toEqual([
+    expect.objectContaining({
+      connectionId,
+      effectiveFields: [],
+      receipt: null,
+    }),
+  ]);
+  expect((await call(context, 'GET', receivingPath, { as: foreign.owner })).json()).toEqual({
+    items: [],
+  });
+  expect((await call(context, 'GET', sharePath, { as: buyer.owner })).statusCode).toBe(404);
+  const share = (body: object, version: number, actor = as) =>
+    call(context, 'PUT', sharePath + '/' + connectionId, {
+      as: actor,
+      body,
+      headers: { 'if-match': String(version) },
+    });
+  const shareTrades = {
+    fields: ['trades'],
+    reason: 'Share these trades for a connected builder review.',
+    clientRequestId: randomUUID(),
+  };
+  expect((await share(shareTrades, 0, foreign.owner)).statusCode).toBe(404);
+  expect((await share({ ...shareTrades, fields: ['contacts'] }, 0)).statusCode).toBe(400);
+  const consent = await Promise.all([share(shareTrades, 0), share(shareTrades, 0)]);
+  expect(
+    consent.map(({ statusCode }) => statusCode).sort(),
+    consent.map(({ body }) => body).join(' '),
+  ).toEqual([200, 201]);
+  expect(consent[0]!.json()).toEqual(consent[1]!.json());
+  const shared = await call(context, 'GET', receivingPath, { as: foreign.owner });
+  expect(shared.statusCode, shared.body).toBe(200);
+  expect(shared.json().items).toEqual([
+    {
+      id: consent[0]!.json().id,
+      sharedAt: consent[0]!.json().recordedAt,
+      trades: expect.arrayContaining(['Utility design', 'Utility review']),
+    },
+  ]);
+  expect((await call(context, 'GET', receivingPath, { as: buyer.owner })).json()).toEqual({
+    items: [],
+  });
+  const revoke = {
+    fields: [],
+    reason: 'Stop sharing vendor profile information.',
+    clientRequestId: randomUUID(),
+  };
+  expect((await share(revoke, 0)).statusCode).toBe(412);
+  expect((await share(revoke, 1)).statusCode).toBe(201);
+  const history = await call(context, 'GET', sharePath, { as });
+  expect(history.statusCode, history.body).toBe(200);
+  expect(history.json().items[0]).toMatchObject({
+    effectiveFields: [],
+    history: [
+      { revision: 2, fields: [] },
+      { revision: 1, fields: ['trades'] },
+    ],
+  });
+  expect(
+    (await call(context, 'GET', receivingPath, { as: buyer.as('crew_manager') })).statusCode,
+  ).toBe(403);
+  expect((await call(context, 'GET', receivingPath, { as: foreign.owner })).json()).toEqual({
+    items: [],
+  });
+  expect((await share({ ...shareTrades, clientRequestId: randomUUID() }, 2)).statusCode).toBe(201);
+  await context.owner.client`
+    update public.company_connections set status = 'revoked', revision = revision + 1
+    where pair_key = ${pairKey} and org_id in (${vendorCompany.orgId}, ${foreign.orgId})
+  `;
+  expect((await call(context, 'GET', receivingPath, { as: foreign.owner })).json()).toEqual({
+    items: [],
+  });
+  expect((await share({ ...revoke, clientRequestId: randomUUID() }, 3)).statusCode).toBe(201);
   const suspensionTask = 'vendor.suspended';
   await runOnce({
     connectionString: workerConnectionString(platformTestUrl()),

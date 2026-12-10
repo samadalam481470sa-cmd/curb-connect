@@ -7,6 +7,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { createApiClient, errorHint, isApiError } from '../../lib/api';
 import { VendorCredentialForm } from './VendorCredentialForm';
 import { VendorGrantedProjects } from './VendorGrantedProjects';
+import { VendorPartnerSharing } from './VendorPartnerSharing';
 
 const api = createApiClient();
 const statuses = {
@@ -137,6 +138,7 @@ export function EstablishedVendorProfiles() {
               key={profile.vendorId + ':projects'}
               vendorId={profile.vendorId}
             />
+            <VendorPartnerSharing key={profile.vendorId + ':sharing'} vendorId={profile.vendorId} />
           </section>
         )}
       </section>

@@ -68,6 +68,7 @@ export function EnterpriseVendorWorkspace({
           </Link>
         )}
         {canReview && <Link href="/enterprise/compliance/expirations">Credential expirations</Link>}
+        {canReview && <Link href="/enterprise/vendors/partners">Shared vendor profiles</Link>}
         <Link href="/enterprise/bids">Project bidding and assignments</Link>
       </nav>
       {!available ? (
