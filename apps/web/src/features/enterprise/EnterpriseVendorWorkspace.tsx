@@ -64,6 +64,7 @@ export function EnterpriseVendorWorkspace({
             Onboarding
           </Link>
         )}
+        {canReview && <Link href="/enterprise/compliance/expirations">Credential expirations</Link>}
         <Link href="/enterprise/bids">Project bidding and assignments</Link>
       </nav>
       {!available ? (

@@ -1009,6 +1009,52 @@ it('freezes current qualification evidence and retains it when an expired creden
       legalName: 'Utility Design Fixture',
     }),
   ]);
+  const expirationPath = '/v1/enterprise/compliance/expirations';
+  const expirations = await call(context, 'GET', expirationPath + '?range=all', { as: review });
+  expect(expirations.statusCode, expirations.body).toBe(200);
+  expect(expirations.json().items).toEqual([
+    {
+      vendorId,
+      legalName: 'Utility Design Fixture',
+      credentialId: license.id,
+      documentType: 'license',
+      revision: license.revision,
+      expiresOn: license.expiresOn,
+      submittedAt: license.createdAt,
+      suspended: true,
+    },
+    {
+      vendorId,
+      legalName: 'Utility Design Fixture',
+      credentialId: replacement.id,
+      documentType: 'insurance',
+      revision: replacement.revision,
+      expiresOn: replacement.expiresOn,
+      submittedAt: replacement.createdAt,
+      suspended: true,
+    },
+  ]);
+  expect(
+    (await call(context, 'GET', expirationPath + '?range=30', { as: review })).json().items,
+  ).toEqual([]);
+  expect(
+    (await call(context, 'GET', expirationPath + '?range=expired', { as: review })).json().items,
+  ).toEqual([]);
+  expect(
+    (await call(context, 'GET', expirationPath + '?range=all', { as: foreign.owner })).json().items,
+  ).toEqual([]);
+  expect(
+    (await call(context, 'GET', expirationPath, { as: buyer.as('crew_manager') })).statusCode,
+  ).toBe(403);
+  const licenseCursor = encodeURIComponent(license.expiresOn + '.' + license.id);
+  const remainingExpirations = await call(
+    context,
+    'GET',
+    expirationPath + '?range=all&cursor=' + licenseCursor,
+    { as: review },
+  );
+  expect(remainingExpirations.statusCode, remainingExpirations.body).toBe(200);
+  expect(remainingExpirations.json().items).toEqual([expirations.json().items[1]]);
   const suspensionState = await call(context, 'GET', qualified, { as: review });
   expect(suspensionState.json()).toMatchObject({
     status: 'suspended',
