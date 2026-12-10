@@ -404,6 +404,27 @@ it('freezes current qualification evidence and retains it when an expired creden
     412,
   );
 
+  // Qualification approval makes the vendor invitable to reviewed RFQs under
+  // the same vendorId, filled from the validated profile and credentials.
+  const rfqVendors = await call(context, 'GET', '/v1/enterprise/bidding/vendors', {
+    as: buyer.owner,
+  });
+  expect(rfqVendors.statusCode, rfqVendors.body).toBe(200);
+  expect(rfqVendors.json().items).toEqual([
+    expect.objectContaining({
+      vendorId,
+      revision: 1,
+      name: 'Utility Design Fixture',
+      recipientEmail: email,
+      tradeIds: [template.json().tradeId],
+      regions: ['US-TX'],
+      insuranceValidThrough: insurance.expiresOn,
+      insuranceReviewReference: 'Reviewed insurance credential ' + insurance.id,
+      invitationConsent: true,
+      consentReference: 'Vendor onboarding invitation ' + vendorId,
+    }),
+  ]);
+
   const latestInsurance = await credential('insurance', 2, '2099-12-04');
   const latest = await call(context, 'GET', qualified, { as: review });
   expect(latest.json()).toMatchObject({ status: 'approved', history: [receipt] });

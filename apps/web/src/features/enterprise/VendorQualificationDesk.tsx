@@ -122,8 +122,8 @@ function VendorDecision({ orgId, vendorId }: { orgId: string; vendorId: string }
               setEditing(false);
               setNotice(
                 decision === 'approved'
-                  ? 'Vendor qualification approved.'
-                  : 'Vendor qualification rejected.',
+                  ? 'Vendor qualification approved. The vendor is now available for reviewed RFQ invitations.'
+                  : 'Vendor qualification rejected. RFQ invitations are paused for this vendor.',
               );
               await workspace.refetch();
             }}

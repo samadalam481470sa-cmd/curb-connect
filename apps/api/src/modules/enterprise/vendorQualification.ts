@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   DecideVendorQualification,
   RequiredVendorQualificationCredentials,
@@ -10,6 +11,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Tx } from '../../db/runtime';
 import { enterpriseBidScopeTemplates as templates } from '../../db/schema/enterpriseReviewedRfq';
+import { enterpriseRfqVendorProfiles as rfqProfiles } from '../../db/schema/enterpriseRfqInvitations';
 import {
   enterpriseVendorOnboardingInvites as invites,
   enterpriseVendorOnboardingProfileRevisions as profiles,
@@ -22,6 +24,7 @@ import { assertRevision, parseIfMatch, setEtag } from '../../http/revision';
 import { enqueue } from '../../jobs/outbox';
 import { notify } from '../../services/notifications';
 import { audit, checkEnabled } from './access';
+import { latestRfqVendorProfiles, lockRfqVendors } from './rfqVendors';
 import { companyPricing } from './salesEstimateSources';
 import { currentVendorCredentials, readVendorCredential } from './vendorCredentialData';
 import { lockVendorOnboardingRecord, onboardingTokenHash } from './vendorOnboardingData';
@@ -87,6 +90,127 @@ function nextReviewDate(effectiveOn: string, expirations: string[]) {
   const review = new Date(effectiveOn + 'T00:00:00Z');
   review.setUTCDate(review.getUTCDate() + 365);
   return [review.toISOString().slice(0, 10), ...expirations].sort()[0]!;
+}
+
+/**
+ * Keep the RFQ vendor list in step with onboarding qualification. An approved
+ * vendor becomes invitable to reviewed RFQs under the same vendorId (the
+ * onboarding invite id), filled only from the profile and credentials the
+ * reviewer already validated in this transaction. A rejection pauses
+ * invitations by turning consent off on a new profile revision.
+ */
+async function syncRfqVendorProfile(
+  tx: Tx,
+  input: {
+    orgId: string;
+    userId: string;
+    vendorId: string;
+    decisionId: string;
+    decision: 'approved' | 'rejected';
+    note: string;
+    clientRequestId: string;
+    profile: typeof profiles.$inferSelect;
+    reviewedCredentials: Awaited<ReturnType<typeof qualificationData>>['credentials'];
+  },
+) {
+  await lockRfqVendors(tx, input.orgId);
+  const [current] = await latestRfqVendorProfiles(tx, input.orgId, [input.vendorId]);
+  const revision = (current?.revision ?? 0) + 1;
+  const reason = (prefix: string) => {
+    const full = prefix + input.note;
+    return full.length <= 700 ? full : prefix + 'Decision ' + input.decisionId + '.';
+  };
+  const requestHash = createHash('sha256')
+    .update(JSON.stringify(['qualification-' + input.decision, input.decisionId, revision]))
+    .digest('hex');
+  if (input.decision === 'rejected') {
+    if (!current) return;
+    const [row] = await tx
+      .insert(rfqProfiles)
+      .values({
+        orgId: input.orgId,
+        vendorId: input.vendorId,
+        revision,
+        name: current.name,
+        recipientEmail: current.recipientEmail,
+        tradeIds: current.tradeIds,
+        regions: current.regions,
+        insuranceValidThrough: current.insuranceValidThrough,
+        insuranceReviewReference: current.insuranceReviewReference,
+        invitationConsent: false,
+        consentReference: '',
+        approvalReason: reason('Qualification rejected through vendor onboarding. '),
+        reviewedByUserId: input.userId,
+        clientRequestId: input.clientRequestId,
+        requestHash,
+      })
+      .returning();
+    if (!row) throw problem('internal');
+    await audit(
+      tx,
+      input.orgId,
+      input.userId,
+      'bid_vendor',
+      input.vendorId,
+      'bid.vendor_qualified',
+      { profileId: current.id, revision: current.revision },
+      {
+        profileId: row.id,
+        revision: row.revision,
+        qualificationDecisionId: input.decisionId,
+        invitationConsent: false,
+      },
+    );
+    return;
+  }
+  const primary =
+    input.profile.contacts.find(({ primary }) => primary) ?? input.profile.contacts[0];
+  if (!primary) throw problem('internal');
+  const insurance = input.reviewedCredentials.find(({ type }) => type === 'insurance');
+  const allRegions = input.profile.regions.map(({ code }) => code);
+  // bid_vendor_profiles caps regions at 20; keep the first 20 and record the
+  // truncation in the audit trail instead of failing the qualification.
+  const regions = allRegions.slice(0, 20);
+  const [row] = await tx
+    .insert(rfqProfiles)
+    .values({
+      orgId: input.orgId,
+      vendorId: input.vendorId,
+      revision,
+      name: input.profile.legalName,
+      recipientEmail: primary.email,
+      tradeIds: input.profile.trades.map(({ id }) => id),
+      regions,
+      insuranceValidThrough: insurance?.expiresOn ?? null,
+      insuranceReviewReference: insurance
+        ? 'Reviewed insurance credential ' + insurance.credentialId
+        : '',
+      invitationConsent: true,
+      consentReference: 'Vendor onboarding invitation ' + input.vendorId,
+      approvalReason: reason('Qualified through vendor onboarding. '),
+      reviewedByUserId: input.userId,
+      clientRequestId: input.clientRequestId,
+      requestHash,
+    })
+    .returning();
+  if (!row) throw problem('internal');
+  await audit(
+    tx,
+    input.orgId,
+    input.userId,
+    'bid_vendor',
+    input.vendorId,
+    'bid.vendor_qualified',
+    current ? { profileId: current.id, revision: current.revision } : null,
+    {
+      profileId: row.id,
+      revision: row.revision,
+      qualificationDecisionId: input.decisionId,
+      ...(allRegions.length > regions.length
+        ? { regionsTotal: allRegions.length, regionsBridged: regions.length }
+        : {}),
+    },
+  );
 }
 
 const vendorQualification: FastifyPluginAsyncZod = async (app) => {
@@ -302,6 +426,17 @@ const vendorQualification: FastifyPluginAsyncZod = async (app) => {
             nextReviewOn,
           },
         );
+        await syncRfqVendorProfile(tx, {
+          orgId,
+          userId,
+          vendorId,
+          decisionId: row.id,
+          decision,
+          note,
+          clientRequestId,
+          profile: data.profile,
+          reviewedCredentials,
+        });
         await enqueue(tx, {
           orgId,
           task: 'vendor.qualification_decided',
