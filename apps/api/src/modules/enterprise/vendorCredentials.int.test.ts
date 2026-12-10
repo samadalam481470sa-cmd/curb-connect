@@ -774,29 +774,14 @@ it('freezes current qualification evidence and retains it when an expired creden
     costCodeIds: [rfqOptions.costCodes[0].id],
     clientRequestId: randomUUID(),
   });
-  const rfqVendor = await buyerRun(
-    'POST',
-    '/v1/enterprise/bidding/vendors',
-    201,
-    {
-      vendorId: null,
-      name: 'Utility Design Fixture',
-      recipientEmail: email,
-      tradeIds: approvedTrades,
-      regions: ['US-TX'],
-      insuranceValidThrough: '2099-12-31',
-      insuranceReviewReference: 'Approved fixture insurance',
-      invitationConsent: true,
-      consentReference: 'Signed synthetic consent',
-      approvalReason: 'Reviewed vendor scope.',
-      clientRequestId: randomUUID(),
-    },
-    0,
+  const rfqVendorsAfterApproval = await buyerRun('GET', '/v1/enterprise/bidding/vendors', 200);
+  expect(rfqVendorsAfterApproval.items).toContainEqual(
+    expect.objectContaining({ vendorId, recipientEmail: email, invitationConsent: true }),
   );
   const rfqPath = enterpriseProject + '/reviewed-rfqs/' + rfq.packageId;
   const candidates = {
     region: 'US-TX',
-    vendorIds: [rfqVendor.vendorId],
+    vendorIds: [vendorId],
     clientRequestId: randomUUID(),
   };
   const invitedRfq = await buyerRun('POST', rfqPath + '/invitations', 201, candidates);
@@ -917,7 +902,7 @@ it('freezes current qualification evidence and retains it when an expired creden
   const invitations = await buyerRun('GET', rfqPath + '/invitations', 200);
   expect(
     invitations.candidates.find(
-      ({ vendorId }: { vendorId: string }) => vendorId === rfqVendor.vendorId,
+      (candidate: { vendorId: string }) => candidate.vendorId === vendorId,
     ).eligibilityReasons,
   ).toEqual(['vendor_suspended']);
   const refused = await buyerRun('POST', rfqPath + '/invitations', 400, {

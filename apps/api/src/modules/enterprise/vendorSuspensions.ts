@@ -44,8 +44,8 @@ const vendorSuspensions: FastifyPluginAsyncZod = async (app) => {
       const hash = onboardingTokenHash(JSON.stringify([revision, details, reviewAt]));
       const result = await tenantTx(request, async (tx) => {
         await checkEnabled(tx, orgId);
-        await lockRfqVendors(tx, orgId);
         await lockVendorOnboardingRecord(tx, vendorId);
+        await lockRfqVendors(tx, orgId);
         const [qualification] = await tx
           .select()
           .from(qualifications)
