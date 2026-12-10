@@ -1205,6 +1205,13 @@
       "when": 1796601600140,
       "tag": "0171_enterprise_vendor_bidding_invitation_policies",
       "breakpoints": true
+    },
+    {
+      "idx": 172,
+      "version": "7",
+      "when": 1796601600141,
+      "tag": "0172_permit_funnel_tenant_policies",
+      "breakpoints": true
     }
   ]
 }
