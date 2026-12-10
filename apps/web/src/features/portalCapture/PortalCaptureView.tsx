@@ -194,8 +194,7 @@ function Content() {
             <p>{status.data.note}</p>
             {!status.data.vaultConfigured ? (
               <p className="web-small">
-                The credential vault is not configured on the server (STORAGE_ENCRYPTION_KEY), so portal
-                secrets cannot be stored yet.
+                Portal credentials require a configured server vault.
               </p>
             ) : null}
             <p className="web-small">
