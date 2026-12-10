@@ -160,3 +160,4 @@ export * from './enterpriseVendorBiddingPolicy';
 export * from './enterpriseVendorExpirations';
 export * from './enterpriseVendorPerformance';
 export * from './enterpriseVendorSharing';
+export * from './enterpriseVendorFinance';

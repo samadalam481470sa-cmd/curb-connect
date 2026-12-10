@@ -11,6 +11,7 @@ import { useApi, useSession } from '../../lib/session';
 import { SuiteStatus } from './schemas';
 import { VendorOnboarding } from './VendorOnboarding';
 import { VendorPerformancePanel } from './VendorPerformancePanel';
+import { VendorFinancialRecords } from './VendorFinancialRecords';
 import { VendorDecision, VendorQualificationDesk } from './VendorQualificationDesk';
 
 type VendorState = NonNullable<z.infer<typeof VendorDirectoryQuery>['status']>;
@@ -112,6 +113,9 @@ export function EnterpriseVendorWorkspace({
               {canReview && <VendorDecision orgId={session.orgId} vendorId={vendorId} />}
               {canReadPerformance && (
                 <VendorPerformancePanel orgId={session.orgId} vendorId={vendorId} />
+              )}
+              {canInvite && session.can('ap:read') && (
+                <VendorFinancialRecords orgId={session.orgId} vendorId={vendorId} canLink={session.can('ap:write')} />
               )}
             </div>
           )}

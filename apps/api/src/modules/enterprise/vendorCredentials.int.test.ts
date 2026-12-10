@@ -39,6 +39,9 @@ afterEach(async () => {
     await sql`set local session_replication_role = replica`;
     for (const table of [
       'bid_rfq_reminders',
+      'purchase_orders',
+      'bid_rfq_review_sources',
+      'bid_quotes',
       'bid_rfq_responses',
       'bid_rfq_delivery_requests',
       'bid_rfq_deliveries',
@@ -56,6 +59,7 @@ afterEach(async () => {
       'vendor_credential_expiry_warnings',
       'vendor_expiry_warning_policies',
       'vendor_profile_sharing_revisions',
+      'vendor_invoice_references',
       'vendor_suspensions',
       'vendor_project_assignments',
       'vendor_project_assignment_policies',
@@ -965,6 +969,26 @@ it('freezes current qualification evidence and retains it when an expired creden
   };
   const postedQuote = await call(context, 'POST', quotePath, { body: quoteInput });
   expect(postedQuote.statusCode, postedQuote.body).toBe(201);
+  const reviewSource = await buyerRun(
+    'POST',
+    rfqPath + '/responses/' + postedQuote.json().id + '/prepare-review',
+    201,
+    {
+      expectedPackageRevision: issued.packageRevision,
+      clientRequestId: randomUUID(),
+    },
+  );
+  const historicalOrderId = randomUUID();
+  await context.owner.client`
+    insert into enterprise_suite.purchase_orders
+      (id, org_id, project_id, bid_package_id, quote_id, award_revision, title, scope, vendor_name,
+       amount_minor, quote_valid_through, cost_code, delivery_address, status, issued_by_user_id,
+       issued_at, created_by_user_id)
+    values (${historicalOrderId}, ${buyer.orgId}, ${projectId}, ${rfq.packageId}, ${reviewSource.quoteId},
+       ${reviewSource.packageRevision}, 'Historical utility purchase', 'Install approved utilities',
+       'Utility Design Fixture', 2000, '2099-02-01', '27', 'Isolated synthetic delivery site',
+       'issued', ${buyer.owner.userId}, now(), ${buyer.owner.userId})
+  `;
 
   const invoicesPath = '/v1/job-cost/ap-invoices';
   const capturedInvoice = await call(context, 'POST', invoicesPath, {
@@ -984,6 +1008,31 @@ it('freezes current qualification evidence and retains it when an expired creden
     { as: buyer.owner, body: { decision: 'approve' } },
   );
   expect(approvedInvoice.statusCode, approvedInvoice.body).toBe(200);
+  const financialHistoryPath = '/v1/enterprise/vendors/' + vendorId + '/financial-history';
+  const invoiceReference = {
+    invoiceId: approvedInvoice.json().id,
+    reason: 'Matched the approved accounts-payable invoice to the verified vendor.',
+    clientRequestId: randomUUID(),
+  };
+  const linkInvoice = (body: object, version: number, as = buyer.owner) =>
+    call(context, 'POST', financialHistoryPath + '/invoices', {
+      as,
+      body,
+      headers: { 'if-match': String(version) },
+    });
+  expect(
+    (await linkInvoice(invoiceReference, approvedInvoice.json().revision, review)).statusCode,
+  ).toBe(403);
+  expect((await linkInvoice(invoiceReference, 0)).statusCode).toBe(412);
+  const invoiceLinks = await Promise.all([
+    linkInvoice(invoiceReference, approvedInvoice.json().revision),
+    linkInvoice(invoiceReference, approvedInvoice.json().revision),
+  ]);
+  expect(
+    invoiceLinks.map(({ statusCode }) => statusCode).sort(),
+    invoiceLinks.map(({ body }) => body).join(' '),
+  ).toEqual([200, 201]);
+  expect(invoiceLinks[0]!.json()).toEqual(invoiceLinks[1]!.json());
 
   const suspensionPath = '/v1/enterprise/vendors/onboarding/' + vendorId + '/suspensions';
   const suspensionInput = {
@@ -1113,6 +1162,30 @@ it('freezes current qualification evidence and retains it when an expired creden
   });
   expect(invoiceHistory.statusCode, invoiceHistory.body).toBe(200);
   expect(invoiceHistory.json().items).toContainEqual(approvedInvoice.json());
+  const linkedInvoiceHistory = await call(context, 'GET', financialHistoryPath, {
+    as: buyer.owner,
+  });
+  expect(linkedInvoiceHistory.statusCode, linkedInvoiceHistory.body).toBe(200);
+  expect(linkedInvoiceHistory.json().purchaseOrders).toEqual([
+    {
+      id: historicalOrderId,
+      projectId,
+      title: 'Historical utility purchase',
+      status: 'issued',
+      revision: 1,
+    },
+  ]);
+  expect(linkedInvoiceHistory.json().invoices).toEqual([
+    {
+      ...invoiceLinks[0]!.json(),
+      invoiceNumber: 'UTILITY-HISTORY-1',
+      status: 'approved',
+    },
+  ]);
+  expect((await call(context, 'GET', financialHistoryPath, { as: foreign.owner })).statusCode).toBe(
+    404,
+  );
+
   const otherCompanyInvoices = await call(context, 'GET', invoicesPath, { as: foreign.owner });
   expect(otherCompanyInvoices.statusCode, otherCompanyInvoices.body).toBe(200);
   expect(otherCompanyInvoices.json().items).not.toContainEqual(approvedInvoice.json());
