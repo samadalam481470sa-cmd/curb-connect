@@ -1282,8 +1282,11 @@ it('freezes current qualification evidence and retains it when an expired creden
     foreign.owner,
   );
   for (const contractor of [as, unrelatedContractorSession]) {
-    await buyerRun('GET', approvalPath(2), 403, undefined, undefined, contractor);
-    await buyerRun('GET', approvalPath(2) + '/artifact.pdf', 403, undefined, undefined, contractor);
+    expect((await call(context, 'GET', approvalPath(2), { as: contractor })).statusCode).toBe(403);
+    expect(
+      (await call(context, 'GET', approvalPath(2) + '/artifact.pdf', { as: contractor }))
+        .statusCode,
+    ).toBe(403);
   }
   const artifact = await call(context, 'GET', approvalPath(2) + '/artifact.pdf', { as: review });
   expect(artifact.statusCode).toBe(200);
