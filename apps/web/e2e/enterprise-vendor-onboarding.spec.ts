@@ -717,7 +717,7 @@ test('archives a reviewed vendor and keeps the linked invoice readable', async (
   await page.getByText('Vendor purchase and invoice history', { exact: true }).click();
   await page.getByRole('button', { name: 'Link an existing invoice' }).click();
   const reference = page.getByRole('form', { name: 'Link existing invoice' });
-  await reference.getByLabel('Invoice', { exact: true }).selectOption(id);
+  await reference.getByRole('combobox', { name: 'Invoice', exact: true }).selectOption(id);
   await reference
     .getByLabel('Verification reason')
     .fill('Verified the archived vendor and approved fixture invoice.');
