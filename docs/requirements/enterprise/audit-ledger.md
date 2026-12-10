@@ -874,13 +874,19 @@ The `grants access to one approved project and its exact trade scope` step passe
 
 In `freezes current qualification evidence and retains it when an expired credential is renewed`, the buyer captured and approved a synthetic accounts-payable invoice before suspending the vendor. Afterward the buyer saw the same invoice and a separate tenant did not. The buyer could also read the saved RFQ invitation, and the vendor could still read the prior quote and granted project. The test checks duplicate replay, denial of a new assignment and new RFQ invitation, and a single notification for an active project manager. The AP fixture uses the existing vendor name field. The stable reference required for archive is tracked separately. The combined vendor and reviewed-RFQ suite passed eight PostgreSQL tests through migration 0170. [Suspension and invoice integration checks](../../../apps/api/src/modules/enterprise/vendorCredentials.int.test.ts), [Reviewed RFQ integration checks](../../../apps/api/src/modules/enterprise/reviewedRfqs.int.test.ts)
 
+Desktop and mobile Chromium passed `suspends new vendor work while retaining the approved project records`. The two authenticated roles verified the stored suspension and retained portal assignment. [Suspension browser checks](../../../apps/web/e2e/enterprise-vendor-onboarding.spec.ts)
+
 ### Vendor directory checks
 
 `filters and paginates tenant vendor records without projecting verified contacts or evidence` checked search, current status, keyset pagination, wrong-tenant cursors, and role denial. The qualification integration test also checks that suspension is visible as the current directory status. Both passed through migration 0170. [Directory integration checks](../../../apps/api/src/modules/enterprise/vendorOnboarding.int.test.ts), [Lifecycle checks](../../../apps/api/src/modules/enterprise/vendorCredentials.int.test.ts)
 
+Desktop and mobile Chromium followed the Bids shortcuts into onboarding, searched the directory, opened the scoped record, and verified that browser Back restored the search. [Directory browser checks](../../../apps/web/e2e/enterprise-vendor-onboarding.spec.ts)
+
 ### Vendor expiry warning checks
 
 The qualification integration test verifies the inherited enabled policy, eight lead-time receipts for two credentials, 09:00 local time across daylight saving, one delivered notice, a durable disable with simultaneous replay, a skipped due warning while disabled, stable receipt counts after re-enable, stale-save rejection and denial for a reviewer without company settings access. The worker sends through the in-app channel and retains skipped and delivered receipts. These checks passed through migration 0170. [Expiry warning integration checks](../../../apps/api/src/modules/enterprise/vendorCredentials.int.test.ts)
+
+Desktop and mobile Chromium saw the four warning receipts, saved the disabled company policy, verified the persisted setting after reload, and re-enabled it. The PostgreSQL fixture also runs the reconciliation handler with the actual platform scope and checks that it creates no duplicate due receipts. [Expiry warning browser checks](../../../apps/web/e2e/enterprise-vendor-onboarding.spec.ts)
 
 ## Pending and blocked requirements already reviewed
 
@@ -933,6 +939,6 @@ The qualification integration test verifies the inherited enabled policy, eight 
 
 The latest bidding checks cover signed award adjustments on v5 p. 524, invitation-scoped site visit waivers and reminder delivery on v5 p. 531, and automatic purchase drafts on v5 p. 532. The combined batch passed 21 PostgreSQL checks through migration 0162. Desktop and mobile Chromium verified the signed adjustment and automatic draft journeys. The earlier curved DXF checks on v5 p. 410 remain recorded above.
 
-The latest verified vendor items are suspension on v5 p. 538 and the expiry warning policy on v5 p. 548. Eight PostgreSQL checks passed through migration 0170, including the invoice history assertion and the directory routes’ API behavior. Next, verify the combined desktop and mobile flow and finish the separate bidding invitation policy on v5 p. 548.
+The latest verified vendor items are suspension on v5 p. 538 and the expiry warning policy on v5 p. 548. Eight PostgreSQL checks passed through migration 0170, including the invoice history and recurring warning reconciliation. The combined vendor flow passed on desktop and mobile Chromium. The separate bidding invitation policy on v5 p. 548 and the expirations screen on v5 p. 546 are next.
 
 Render deployment remains unverified. The two service URLs returned HTTP 403 from the workspace proxy, and the session has no authenticated Render connector or deploy hook. The repository documents that these services require a manual deployment. [Render deployment runbook](../../deploy-render.md)
