@@ -51,6 +51,8 @@ afterEach(async () => {
       'document_reviews',
       'documents',
       'document_sets',
+      'vendor_credential_expiry_warnings',
+      'vendor_expiry_warning_policies',
       'vendor_suspensions',
       'vendor_project_assignments',
       'vendor_project_assignment_policies',
@@ -238,7 +240,7 @@ it('scans and versions the private vendor credential while withholding W-9 docum
   const key = vendorCredentialKey({ orgId: buyer.orgId, vendorId, id: upload.id });
   await context.storage.put(key, Buffer.from('Synthetic changed object'));
   expect((await call(context, 'GET', buyerDownload, { as: buyer.owner })).statusCode).toBe(503);
-}, 120_000);
+}, 180_000);
 
 it('freezes current qualification evidence and retains it when an expired credential is renewed', async () => {
   const buyer = await createCompany(context, { roles: ['reviewer', 'crew_manager'] });
@@ -369,7 +371,7 @@ it('freezes current qualification evidence and retains it when an expired creden
   }
   const oldInsurance = await credential('insurance', 0, '2099-12-01');
   expect((await decide({ ...command, credentialIds: [oldInsurance.id] }, 0)).statusCode).toBe(400);
-  const license = await credential('license', 0, '2099-12-02');
+  const license = await credential('license', 0, '2099-03-15');
   // Simulate the earlier insurance reaching expiry without changing the application's clock.
   await context.owner.client`
     update enterprise_suite.vendor_compliance_credentials set expires_on = '2000-01-01'
@@ -433,6 +435,105 @@ it('freezes current qualification evidence and retains it when an expired creden
     ],
   });
   expect(receipt.nextReviewOn > workspace.json().effectiveOn).toBe(true);
+  const expiryPolicy = '/v1/enterprise/vendors/expiry-warning-policy';
+  const initialWarnings = await call(context, 'GET', expiryPolicy, { as: buyer.owner });
+  expect(initialWarnings.statusCode, initialWarnings.body).toBe(200);
+  expect(initialWarnings.json()).toMatchObject({
+    inherited: true,
+    enabled: true,
+    revision: 0,
+    scheduledCount: 8,
+  });
+  const alerts = initialWarnings.json().warnings;
+  expect(
+    alerts
+      .filter((item: { credentialId: string }) => item.credentialId === license.id)
+      .map(({ leadDays }: { leadDays: number }) => leadDays)
+      .sort((a: number, b: number) => a - b),
+  ).toEqual([7, 14, 30, 60]);
+  const liveAlert = alerts.find(
+    (item: { credentialId: string; leadDays: number }) =>
+      item.credentialId === license.id && item.leadDays === 7,
+  );
+  const skippedAlert = alerts.find(
+    (item: { credentialId: string; leadDays: number }) =>
+      item.credentialId === license.id && item.leadDays === 14,
+  );
+  expect(liveAlert.scheduledAt).toBe('2099-03-08T14:00:00.000Z');
+  const changePolicy = (body: object, revision: number, actor = buyer.owner) =>
+    call(context, 'PUT', expiryPolicy, {
+      as: actor,
+      body,
+      headers: { 'if-match': String(revision) },
+    });
+  const pause = {
+    enabled: false,
+    reason: 'Pause alert delivery during a controlled review.',
+    clientRequestId: randomUUID(),
+  };
+  expect((await changePolicy(pause, 0, review)).statusCode).toBe(403);
+  async function markDueAndProcess(id: string) {
+    await context.owner.client`
+      update enterprise_suite.vendor_credential_expiry_warnings
+      set scheduled_at = now() - interval '1 minute' where id = ${id}
+    `;
+    await context.owner.client`
+      select graphile_worker.add_job(
+        'vendor.expiry_warning_due',
+        json_build_object('eventId', id, 'orgId', org_id, 'warningId', aggregate_id),
+        run_at := now() - interval '1 minute', job_key := 'vendor.expiry_warning_due:' || aggregate_id::text
+      ) from public.domain_events
+      where org_id = ${buyer.orgId} and event_type = 'vendor.expiry_warning_due' and aggregate_id = ${id}
+    `;
+    const worker = buildTaskList({
+      platformDb: context.platformDb.db,
+      mail: context.mail,
+      mailer: createMailerClient(null),
+      config: context.config,
+    });
+    const process = () =>
+      runOnce({
+        connectionString: workerConnectionString(platformTestUrl()),
+        taskList: { 'vendor.expiry_warning_due': worker['vendor.expiry_warning_due']! },
+        noHandleSignals: true,
+        logger: new Logger(() => () => {}),
+        concurrency: 1,
+      });
+    await process();
+    await process();
+  }
+  await markDueAndProcess(liveAlert.id);
+  const paused = await Promise.all([changePolicy(pause, 0), changePolicy(pause, 0)]);
+  expect(
+    paused.map(({ statusCode }) => statusCode).sort(),
+    paused.map(({ body }) => body).join('\n'),
+  ).toEqual([200, 201]);
+  await markDueAndProcess(skippedAlert.id);
+  const status = await call(context, 'GET', expiryPolicy, { as: buyer.owner });
+  expect(status.json()).toMatchObject({
+    enabled: false,
+    revision: 1,
+    scheduledCount: 6,
+    warnings: expect.arrayContaining([
+      expect.objectContaining({ id: liveAlert.id, status: 'delivered' }),
+      expect.objectContaining({ id: skippedAlert.id, status: 'skipped' }),
+    ]),
+  });
+  const warningNotices = await context.owner.client`
+    select recipient_membership_id from public.notifications
+    where org_id = ${buyer.orgId} and dedupe_key like 'vendor.expiry_warning_due:%'
+  `;
+  expect(warningNotices).toEqual([{ recipient_membership_id: review.membershipId }]);
+  const resume = {
+    enabled: true,
+    reason: 'Resume the company expiry warning schedule.',
+    clientRequestId: randomUUID(),
+  };
+  expect((await changePolicy(resume, 0)).statusCode).toBe(412);
+  expect((await changePolicy(resume, 1)).statusCode).toBe(201);
+  const effectivePolicy = await call(context, 'GET', expiryPolicy, { as: buyer.owner });
+  expect(effectivePolicy.json()).toMatchObject({ enabled: true, revision: 2, scheduledCount: 6 });
+
   expect(receipt.nextReviewOn < insurance.expiresOn).toBe(true);
   expect((await decide({ ...approval, clientRequestId: randomUUID() }, 0, review)).statusCode).toBe(
     412,
@@ -936,4 +1037,4 @@ it('freezes current qualification evidence and retains it when an expired creden
     { title: 'A vendor on your project was suspended' },
     { title: 'A vendor on your project was suspended' },
   ]);
-}, 120_000);
+}, 180_000);

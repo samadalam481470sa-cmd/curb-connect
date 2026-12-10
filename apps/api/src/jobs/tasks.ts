@@ -102,6 +102,7 @@ import { VendorCredentialEvent, notifyCredentialReview } from '../modules/enterp
 import { VendorQualificationEvent, notifyVendorQualification } from '../modules/enterprise/vendorQualification';
 import { VendorAssignmentEvent, notifyVendorAssignment } from '../modules/enterprise/vendorAssignments';
 import { VendorSuspensionEvent, notifyVendorSuspension } from '../modules/enterprise/vendorSuspensions';
+import { VendorExpiryWarningEvent, deliverVendorExpiryWarning, reconcileVendorExpiryWarnings } from '../modules/enterprise/vendorExpiryWarningWorker';
 import { RfqReminderPolicyEvent, notifyRfqReminderPolicy } from '../modules/enterprise/rfqReminders';
 import { RfqSiteVisitEvent, notifyRfqSiteVisitWaiver } from '../modules/enterprise/rfqSiteVisitWaivers';
 import { RfqClarificationEvent, notifyRfqClarification } from '../modules/enterprise/rfqClarificationNotifications';
@@ -1367,6 +1368,10 @@ const HANDLERS: Record<JobTask, Handler> = {
     const event = VendorSuspensionEvent.parse(payload);
     await inOrg(deps, payload.orgId, (tx) => notifyVendorSuspension(tx, payload.orgId, payload.eventId, event));
   },
+  'vendor.expiry_warning_due': async (payload, deps) => {
+    const event = VendorExpiryWarningEvent.parse(payload);
+    await inOrg(deps, payload.orgId, (tx) => deliverVendorExpiryWarning(tx, payload.orgId, payload.eventId, event));
+  },
   'bid.rfq_reminder_policy_changed': async (payload, deps) => {
     const event = RfqReminderPolicyEvent.parse(payload);
     await inOrg(deps, payload.orgId, (tx) => notifyRfqReminderPolicy(tx, payload.orgId, payload.eventId, event));
@@ -1469,5 +1474,6 @@ export function buildTaskList(deps: WorkerDeps): TaskList {
     ...portalCaptureTasks(deps),
     ...govOpportunitiesTasks(deps),
     ...permitFunnelTasks(deps),
+    'vendor.expiry_warnings_reconcile': async () => { await reconcileVendorExpiryWarnings(deps); },
   };
 }

@@ -21,6 +21,7 @@ import { workerConnectionString } from './jobs/install';
 import { OUTREACH_CRONTAB } from './jobs/outreach';
 import { PERMIT_SOURCES_CRONTAB } from './jobs/permitSources';
 import { PORTAL_CAPTURE_CRONTAB } from './jobs/portalCapture';
+import { VENDOR_EXPIRY_CRONTAB } from './modules/enterprise/vendorExpiryWarningData';
 import { GOV_OPPORTUNITIES_CRONTAB } from './jobs/govOpportunities';
 import { FUNNEL_CRONTAB } from './modules/permitLeads/funnel/jobs';
 import { PERMIT_WATCH_CRONTAB } from './jobs/permitWatch';
@@ -98,6 +99,7 @@ export function vercelCrontab(): string {
     GOV_OPPORTUNITIES_CRONTAB,
     FUNNEL_CRONTAB,
     PORTAL_CAPTURE_CRONTAB,
+    VENDOR_EXPIRY_CRONTAB,
   ]
     .join('\n')
     .split('\n')

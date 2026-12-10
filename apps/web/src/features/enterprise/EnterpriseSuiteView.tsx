@@ -19,6 +19,7 @@ import { EnterpriseBidding } from './EnterpriseBidding';
 import { VendorOnboarding } from './VendorOnboarding';
 import { VendorQualificationDesk } from './VendorQualificationDesk';
 import { VendorProjectAssignments } from './VendorProjectAssignments';
+import { VendorExpiryWarningControls } from './VendorExpiryWarningControls';
 import { EnterprisePurchasingSummary } from './EnterprisePurchasing';
 import { EnterpriseTakeoff } from './EnterpriseTakeoff';
 import { EnterpriseEstimating } from './EnterpriseEstimating';
@@ -773,6 +774,9 @@ export function EnterpriseSuiteView({
               {session.can('vendor_compliance:review') && <Link href="/enterprise/vendors">Vendor directory</Link>}
               <Link href="/enterprise/vendors/onboarding">Vendor onboarding</Link>
             </nav>
+          )}
+          {area === 'bids' && session.orgId && session.can('org:settings_update') && (
+            <VendorExpiryWarningControls key={'vendor-expiry-warning:' + session.orgId} orgId={session.orgId} />
           )}
           {area === 'bids' && session.orgId && session.can('vendor_compliance:review') && (
             <VendorQualificationDesk key={'vendor-qualification:' + session.orgId} orgId={session.orgId} />

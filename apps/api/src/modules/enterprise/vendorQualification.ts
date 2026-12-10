@@ -29,6 +29,7 @@ import { companyPricing } from './salesEstimateSources';
 import { currentVendorCredentials, readVendorCredential } from './vendorCredentialData';
 import { lockVendorOnboardingRecord, onboardingTokenHash } from './vendorOnboardingData';
 import { suspendedVendor, suspensionDto } from './vendorSuspensionData';
+import { scheduleVendorExpiryWarnings } from './vendorExpiryWarningData';
 
 const root = '/enterprise/vendors/onboarding/:vendorId/qualification';
 const config = { permission: 'vendor_compliance:review' } as const;
@@ -450,6 +451,7 @@ const vendorQualification: FastifyPluginAsyncZod = async (app) => {
           correlationId: request.id,
           jobKey: 'vendor.qualification_decided:' + row.id,
         });
+        if (decision === 'approved') await scheduleVendorExpiryWarnings(tx, orgId, vendorId);
         return { row, created: true };
       });
       setEtag(reply, result.row.revision);

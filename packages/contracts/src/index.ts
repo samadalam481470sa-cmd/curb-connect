@@ -155,3 +155,4 @@ export * from './enterpriseVendorCompliance';
 export * from './enterpriseVendorQualification';
 export * from './enterpriseVendorAssignments';
 export * from './enterpriseVendorLifecycle';
+export * from './enterpriseVendorExpiry';

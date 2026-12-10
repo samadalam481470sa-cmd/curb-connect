@@ -435,6 +435,45 @@ test('submits the verified vendor profile through an authenticated return from t
         await expect(list.getByRole('link', { name: legalName })).toBeVisible();
       });
     }
+
+    if (process.env.E2E_VENDOR_EXPIRY_WARNING === '1') {
+      await test.step('saves the company expiry warning policy and checks its scheduled alert receipts', async () => {
+        await page.goto('/enterprise/bids');
+        const section = page
+          .locator('details')
+          .filter({
+            has: page.locator('summary').getByText('Credential expiry warnings', { exact: true }),
+          });
+        await section.locator('summary').click();
+        let form = section.getByRole('form', { name: 'Credential expiry warning policy' });
+        await expect(
+          form.getByRole('checkbox', { name: 'Send credential expiry alerts' }),
+        ).toBeChecked();
+        const receipts = section.getByRole('list', { name: 'Credential warning receipts' });
+        for (const days of [60, 30, 14, 7])
+          await expect(receipts).toContainText(days + '-day warning');
+        await form.getByRole('checkbox', { name: 'Send credential expiry alerts' }).uncheck();
+        await form
+          .getByLabel('Policy change reason')
+          .fill('Pause scheduled alerts for the synthetic policy check.');
+        await form.getByRole('button', { name: 'Save expiry warning policy' }).click();
+        await expect(section.getByText(/Warnings disabled/)).toBeVisible({ timeout: 20_000 });
+        await page.reload();
+        await section.locator('summary').click();
+        form = section.getByRole('form', { name: 'Credential expiry warning policy' });
+        await expect(
+          form.getByRole('checkbox', { name: 'Send credential expiry alerts' }),
+        ).not.toBeChecked();
+        await form.getByRole('checkbox', { name: 'Send credential expiry alerts' }).check();
+        await form
+          .getByLabel('Policy change reason')
+          .fill('Resume company credential expiry alerts.');
+        await form.getByRole('button', { name: 'Save expiry warning policy' }).click();
+        await expect(
+          section.getByRole('list', { name: 'Expiry warning policy history' }),
+        ).toContainText('Resume company credential expiry alerts.', { timeout: 20_000 });
+      });
+    }
   } finally {
     await supplier.close();
   }
