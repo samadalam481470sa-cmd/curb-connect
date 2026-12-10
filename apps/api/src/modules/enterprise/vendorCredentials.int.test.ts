@@ -940,6 +940,25 @@ it('freezes current qualification evidence and retains it when an expired creden
   const postedQuote = await call(context, 'POST', quotePath, { body: quoteInput });
   expect(postedQuote.statusCode, postedQuote.body).toBe(201);
 
+  const invoicesPath = '/v1/job-cost/ap-invoices';
+  const capturedInvoice = await call(context, 'POST', invoicesPath, {
+    as: buyer.owner,
+    body: {
+      vendorName: 'Utility Design Fixture',
+      invoiceNumber: 'UTILITY-HISTORY-1',
+      amountMinor: 125_000,
+      source: 'manual',
+    },
+  });
+  expect(capturedInvoice.statusCode, capturedInvoice.body).toBe(201);
+  const approvedInvoice = await call(
+    context,
+    'POST',
+    invoicesPath + '/' + capturedInvoice.json().id + '/decide',
+    { as: buyer.owner, body: { decision: 'approve' } },
+  );
+  expect(approvedInvoice.statusCode, approvedInvoice.body).toBe(200);
+
   const suspensionPath = '/v1/enterprise/vendors/onboarding/' + vendorId + '/suspensions';
   const suspensionInput = {
     vendorId,
@@ -1013,6 +1032,14 @@ it('freezes current qualification evidence and retains it when an expired creden
   expect(refused.errors.some(({ code }: { code: string }) => code === 'vendor_suspended')).toBe(
     true,
   );
+  const invoiceHistory = await call(context, 'GET', invoicesPath + '?status=approved', {
+    as: buyer.owner,
+  });
+  expect(invoiceHistory.statusCode, invoiceHistory.body).toBe(200);
+  expect(invoiceHistory.json().items).toContainEqual(approvedInvoice.json());
+  const otherCompanyInvoices = await call(context, 'GET', invoicesPath, { as: foreign.owner });
+  expect(otherCompanyInvoices.statusCode, otherCompanyInvoices.body).toBe(200);
+  expect(otherCompanyInvoices.json().items).not.toContainEqual(approvedInvoice.json());
   const quoteHistory = await call(context, 'POST', quotePath + '/history', {
     body: { token: privateToken },
   });
