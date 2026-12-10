@@ -13,6 +13,7 @@ import {
 } from '../../../test/helpers';
 import { workerConnectionString } from '../../jobs/install';
 import { buildTaskList } from '../../jobs/tasks';
+import { reconcileVendorExpiryWarnings } from './vendorExpiryWarningWorker';
 import { createMailerClient } from '../../services/mailer-client';
 import { vendorCredentialKey } from './vendorCredentialData';
 import { onboardingToken } from './vendorOnboardingData';
@@ -531,6 +532,12 @@ it('freezes current qualification evidence and retains it when an expired creden
   };
   expect((await changePolicy(resume, 0)).statusCode).toBe(412);
   expect((await changePolicy(resume, 1)).statusCode).toBe(201);
+  await reconcileVendorExpiryWarnings({
+    platformDb: context.platformDb.db,
+    mail: context.mail,
+    mailer: createMailerClient(null),
+    config: context.config,
+  });
   const effectivePolicy = await call(context, 'GET', expiryPolicy, { as: buyer.owner });
   expect(effectivePolicy.json()).toMatchObject({ enabled: true, revision: 2, scheduledCount: 6 });
 

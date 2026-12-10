@@ -115,7 +115,6 @@ export async function reconcileVendorExpiryWarnings(deps: WorkerDeps) {
     'worker.task',
     null,
     expiryWarningOrganizations,
-    lockVendorExpiryPolicy,
   );
   for (const { orgId } of organizations)
     await withPlatform(
