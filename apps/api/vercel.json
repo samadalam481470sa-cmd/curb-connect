@@ -7,7 +7,7 @@
   "functions": {
     "api/index.mjs": {
       "maxDuration": 300,
-      "includeFiles": "dist/**"
+      "includeFiles": "{dist/**,../../node_modules/pdfkit/js/standard-fonts/**}"
     }
   },
   "rewrites": [{ "source": "/(.*)", "destination": "/api/index" }]
