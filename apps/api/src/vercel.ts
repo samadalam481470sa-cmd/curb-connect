@@ -18,13 +18,7 @@ import { loadConfig } from './config';
 import { createDatabase } from './db/client';
 import { assertRestrictedRuntimeRole } from './db/runtime';
 import { workerConnectionString } from './jobs/install';
-import { OUTREACH_CRONTAB } from './jobs/outreach';
-import { PERMIT_SOURCES_CRONTAB } from './jobs/permitSources';
-import { PORTAL_CAPTURE_CRONTAB } from './jobs/portalCapture';
-import { VENDOR_EXPIRY_CRONTAB } from './modules/enterprise/vendorExpiryWarningData';
-import { GOV_OPPORTUNITIES_CRONTAB } from './jobs/govOpportunities';
-import { FUNNEL_CRONTAB } from './modules/permitLeads/funnel/jobs';
-import { PERMIT_WATCH_CRONTAB } from './jobs/permitWatch';
+import { vercelCrontab } from './jobs/crontab';
 import { buildTaskList } from './jobs/tasks';
 import { createMailAdapter } from './services/mail';
 import { createMailerClient } from './services/mailer-client';
@@ -86,32 +80,6 @@ function taskList(): TaskList {
     });
   }
   return taskListCache;
-}
-
-const FILL: Record<string, string> = { outreach_tick: '15m', permit_watch_all_day: '2h' };
-
-/** worker.ts's crontab, with a backfill window on every line (see the header comment). */
-export function vercelCrontab(): string {
-  return [
-    OUTREACH_CRONTAB,
-    PERMIT_WATCH_CRONTAB,
-    PERMIT_SOURCES_CRONTAB,
-    GOV_OPPORTUNITIES_CRONTAB,
-    FUNNEL_CRONTAB,
-    PORTAL_CAPTURE_CRONTAB,
-    VENDOR_EXPIRY_CRONTAB,
-  ]
-    .join('\n')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith('#'))
-    .map((line) => {
-      if (line.includes('fill=')) return line;
-      const task = line.split(/\s+/)[5] ?? '';
-      const fill = `fill=${FILL[task] ?? '1d'}`;
-      return line.includes('?') ? `${line}&${fill}` : `${line} ?${fill}`;
-    })
-    .join('\n');
 }
 
 let draining: Promise<void> | undefined;

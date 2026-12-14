@@ -29,8 +29,8 @@ export const FUNNEL_IRVING_MIN_INTERVAL_MINUTES = 24 * 60;
 export const FUNNEL_CRONTAB = [
   // Every 30 minutes, 12:00–01:59 UTC (06:00–19:59 CST workday).
   '*/30 12-23,0-1 * * * permit_funnel_refresh',
-  // Hourly overnight, 02:00–11:59 UTC.
-  '0 2-11 * * * permit_funnel_refresh',
+  // Hourly overnight; distinct schedule ID, same task. Keep the daytime ID unchanged.
+  '0 2-11 * * * permit_funnel_refresh ?id=permit_funnel_refresh_overnight',
   // Keep-alive heartbeat every 15 minutes during the workday.
   '*/15 12-23,0-1 * * * permit_funnel_keepalive',
 ].join('\n');

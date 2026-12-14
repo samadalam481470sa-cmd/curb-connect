@@ -102,6 +102,7 @@ import { VendorCredentialEvent, notifyCredentialReview } from '../modules/enterp
 import { VendorQualificationEvent, notifyVendorQualification } from '../modules/enterprise/vendorQualification';
 import { VendorAssignmentEvent, notifyVendorAssignment } from '../modules/enterprise/vendorAssignments';
 import { VendorSuspensionEvent, notifyVendorSuspension } from '../modules/enterprise/vendorSuspensions';
+import { VENDOR_EXPIRY_CRON_TASK } from '../modules/enterprise/vendorExpiryWarningData';
 import { VendorExpiryWarningEvent, deliverVendorExpiryWarning, reconcileVendorExpiryWarnings } from '../modules/enterprise/vendorExpiryWarningWorker';
 import { RfqReminderPolicyEvent, notifyRfqReminderPolicy } from '../modules/enterprise/rfqReminders';
 import { RfqSiteVisitEvent, notifyRfqSiteVisitWaiver } from '../modules/enterprise/rfqSiteVisitWaivers';
@@ -1464,6 +1465,7 @@ function wrap(task: JobTask, handler: Handler, deps: WorkerDeps): Task {
 }
 
 export function buildTaskList(deps: WorkerDeps): TaskList {
+  const reconcileVendorExpiry = async () => { await reconcileVendorExpiryWarnings(deps); };
   return {
     ...Object.fromEntries(
       (Object.keys(JOB_TASKS) as JobTask[]).map((task) => [task, wrap(task, HANDLERS[task], deps)]),
@@ -1474,6 +1476,8 @@ export function buildTaskList(deps: WorkerDeps): TaskList {
     ...portalCaptureTasks(deps),
     ...govOpportunitiesTasks(deps),
     ...permitFunnelTasks(deps),
-    'vendor.expiry_warnings_reconcile': async () => { await reconcileVendorExpiryWarnings(deps); },
+    [VENDOR_EXPIRY_CRON_TASK]: reconcileVendorExpiry,
+    // Keep the old name runnable for any jobs already queued with it.
+    'vendor.expiry_warnings_reconcile': reconcileVendorExpiry,
   };
 }

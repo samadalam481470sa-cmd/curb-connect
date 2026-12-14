@@ -10,13 +10,7 @@ import { createDatabase } from './db/client';
 import { describeDatabaseUrl } from './db/url';
 import { loadEnvFiles } from './env';
 import { installJobQueue, workerConnectionString } from './jobs/install';
-import { OUTREACH_CRONTAB } from './jobs/outreach';
-import { PERMIT_SOURCES_CRONTAB } from './jobs/permitSources';
-import { PORTAL_CAPTURE_CRONTAB } from './jobs/portalCapture';
-import { VENDOR_EXPIRY_CRONTAB } from './modules/enterprise/vendorExpiryWarningData';
-import { GOV_OPPORTUNITIES_CRONTAB } from './jobs/govOpportunities';
-import { FUNNEL_CRONTAB } from './modules/permitLeads/funnel/jobs';
-import { PERMIT_WATCH_CRONTAB } from './jobs/permitWatch';
+import { WORKER_CRONTAB } from './jobs/crontab';
 import { buildTaskList } from './jobs/tasks';
 import { createMailAdapter } from './services/mail';
 import { createMailerClient } from './services/mailer-client';
@@ -46,7 +40,7 @@ const runner = await run({
   concurrency: config.worker.concurrency,
   noHandleSignals: false,
   pollInterval: 2000,
-  crontab: [OUTREACH_CRONTAB, PERMIT_WATCH_CRONTAB, PERMIT_SOURCES_CRONTAB, GOV_OPPORTUNITIES_CRONTAB, FUNNEL_CRONTAB, PORTAL_CAPTURE_CRONTAB, VENDOR_EXPIRY_CRONTAB].join('\n'),
+  crontab: WORKER_CRONTAB,
   taskList: buildTaskList({
     platformDb: platform.db,
     mail: createMailAdapter(config),

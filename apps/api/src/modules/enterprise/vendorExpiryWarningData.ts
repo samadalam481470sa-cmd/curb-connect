@@ -7,7 +7,8 @@ import { enterpriseVendorQualificationDecisions as decisions } from '../../db/sc
 import { organizations } from '../../db/schema/orgs';
 import { enqueue } from '../../jobs/outbox';
 
-export const VENDOR_EXPIRY_CRONTAB = '15 0 * * * vendor.expiry_warnings_reconcile ?fill=2d';
+export const VENDOR_EXPIRY_CRON_TASK = 'vendor_expiry_warnings_reconcile';
+export const VENDOR_EXPIRY_CRONTAB = `15 0 * * * ${VENDOR_EXPIRY_CRON_TASK} ?fill=2d`;
 
 export function lockVendorExpiryPolicy(tx: Tx, orgId: string) {
   return tx.execute(
