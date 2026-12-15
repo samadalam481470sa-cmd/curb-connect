@@ -1,6 +1,7 @@
 import '@fieldline/ui/styles.css';
 import './globals.css';
 import './command-center.css';
+import './permit-search.css';
 import './permit-hub.css';
 import './contractor-tools.css';
 import './enterprise-suite.css';
