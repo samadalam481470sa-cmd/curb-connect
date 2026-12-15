@@ -161,8 +161,12 @@ export function projectTruck(
   }
 
   // Earliest batch start: truck availability, then slide past busy intervals.
-  let batchStart = truck.availableFrom ?? input.now;
-  if (batchStart.getTime() < input.now.getTime() && !truck.availableFrom) batchStart = input.now;
+  // A stale availableFrom in the past means the truck is available now;
+  // never project a batch start before now.
+  let batchStart =
+    truck.availableFrom && truck.availableFrom.getTime() > input.now.getTime()
+      ? truck.availableFrom
+      : input.now;
   let arrival = addMin(batchStart, cycleMinutes);
   let guard = 0;
   let conflict = intervals.find((iv) => overlaps(batchStart, addMin(arrival, spacing), iv));

@@ -55,7 +55,26 @@ export interface ComputedApplication {
   overbilled: boolean;
 }
 
-const roundMinor = (n: number) => Math.round(n);
+/**
+ * Exact percent of minor units: amount × pct / 100, rounded half-up away
+ * from zero. The percent is read as the decimal the contractor entered
+ * (String(pct)), never multiplied as a float — 1.005% of 10000 is exactly
+ * 100.5 and rounds to 101, where float math gives 100.4999… -> 100.
+ */
+function percentOfMinor(amountMinor: number, pct: number): number {
+  const match = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(pct));
+  if (!match || !Number.isFinite(pct)) return Math.round((amountMinor * pct) / 100);
+  const fraction = match[3] ?? '';
+  const exponent = Number(match[4] ?? 0) - fraction.length;
+  let numerator = BigInt(match[2]! + fraction) * BigInt(Math.trunc(amountMinor));
+  let denominator = 100n;
+  if (exponent >= 0) numerator *= 10n ** BigInt(exponent);
+  else denominator *= 10n ** BigInt(-exponent);
+  const negative = (match[1] === '-') !== numerator < 0n;
+  const abs = numerator < 0n ? -numerator : numerator;
+  const rounded = (abs * 2n + denominator) / (denominator * 2n);
+  return Number(negative ? -rounded : rounded);
+}
 
 export function computeApplication(
   sovLines: readonly SovLineForCalc[],
@@ -68,7 +87,7 @@ export function computeApplication(
     const input = inputByLine.get(sov.id);
     const percentComplete = input ? Math.min(100, Math.max(0, input.percentComplete)) : 0;
     const storedMaterialsMinor = input ? Math.max(0, input.storedMaterialsMinor) : 0;
-    const completedToDateMinor = roundMinor((sov.scheduledValueMinor * percentComplete) / 100);
+    const completedToDateMinor = percentOfMinor(sov.scheduledValueMinor, percentComplete);
     const completedStoredToDateMinor = completedToDateMinor + storedMaterialsMinor;
     const previousCompletedStoredMinor = previous.completedStoredByLine.get(sov.id) ?? 0;
     const thisPeriodMinor = completedStoredToDateMinor - previousCompletedStoredMinor;
@@ -92,7 +111,7 @@ export function computeApplication(
   const previousCompletedStoredMinor = lines.reduce((s, l) => s + l.previousCompletedStoredMinor, 0);
   const thisPeriodGrossMinor = completedStoredTotalMinor - previousCompletedStoredMinor;
   const pct = Math.min(100, Math.max(0, retainagePct));
-  const retainageToDateMinor = roundMinor((completedStoredTotalMinor * pct) / 100);
+  const retainageToDateMinor = percentOfMinor(completedStoredTotalMinor, pct);
   const retainageThisPeriodMinor = retainageToDateMinor - previous.retainageWithheldMinor;
   return {
     lines,

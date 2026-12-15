@@ -101,7 +101,8 @@ export function analyze(records: Rec[], range: Range, today: string, currency: s
   const outstandingAr = openAr.reduce((s, r) => s + balance(r), 0);
   const overdueAr = overdue.reduce((s, r) => s + balance(r), 0);
   const outstandingAp = openAp.reduce((s, r) => s + balance(r), 0);
-  const from90 = new Date(Date.parse(today) - 90 * DAY).toISOString().slice(0, 10);
+  // Last 90 days inclusive of today, matching the /90 daily average below.
+  const from90 = new Date(Date.parse(today) - 89 * DAY).toISOString().slice(0, 10);
   const inv90 = sum(ar.filter((r) => inRange(r.issueDate, { from: from90, to: today })));
   const dso = inv90 > 0 ? Math.round(outstandingAr / (inv90 / 90)) : null;
 

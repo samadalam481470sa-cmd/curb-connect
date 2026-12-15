@@ -902,8 +902,9 @@ const progressBillingModule: FastifyPluginAsyncZod = async (app) => {
               inArray(invoices.status, ['issued', 'partially_paid']),
             ),
           )
-          .orderBy(asc(invoices.dueOn))
-          .limit(500);
+          // No page cap: bucket and total sums below must cover every open
+          // invoice, not just the first page of them.
+          .orderBy(asc(invoices.dueOn));
         const customerIds = [...new Set(rows.map((r) => r.customerId).filter((x): x is string => !!x))];
         const custRows = customerIds.length
           ? await tx

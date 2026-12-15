@@ -993,3 +993,153 @@ describe('saw production (CP-053)', () => {
     expect(unk[1]!.unresolvedReason).toBe('saw pass length unknown');
   });
 });
+
+describe('audit fixes: tiers, saw bands and duplicates', () => {
+  it('tiers price a bounded quantity at the exact tiered amount per scenario', () => {
+    // Volume is bounded 1 / 2 / 3 yd3; tiers: first 1.5 yd3 at $100, rest at $50.
+    // Tiered amounts: 100, 175, 225. The flat $80 book rate would give 80/160/240.
+    const q = curbQuantities(
+      curbInput('10', {
+        crossSection: {
+          state: 'bounded',
+          low: '2.7',
+          base: '5.4',
+          high: '8.1',
+          unit: 'ft2',
+          reason: 'buried',
+        },
+      }),
+    );
+    const recipe: CurbRecipe = {
+      id: 't',
+      version: '1',
+      components: [
+        {
+          code: 'disposal',
+          description: 'd',
+          category: 'disposal',
+          basis: 'removal_volume_yd3',
+          priceItem: 'disposal_load',
+          critical: true,
+          tiers: [
+            { upTo: '1.5', rate: '100' },
+            { upTo: null, rate: '50' },
+          ],
+        },
+      ],
+    };
+    const book: PriceBookItem[] = [
+      { code: 'disposal_load', unit: 'yd3', rate: '80', revision: 'b1' },
+    ];
+    const lines = curbCostLines(q, recipe, book);
+    const r = priceEstimate({
+      trade: 'curb',
+      lines,
+      recipe: 't',
+      policy: { currency: 'USD', price: { method: 'cost_plus_none' }, revision: 'p' },
+    });
+    expect(['low', 'base', 'high'].map((s) => r.scenarios![s as 'low'].directCost.amount)).toEqual([
+      '100.00',
+      '175.00',
+      '225.00',
+    ]);
+    expect(r.firm).toBe(false);
+  });
+  it('tieredAmount rejects negative quantity and negative tier rates', () => {
+    expect(() => tieredAmount(dec('-5'), [{ upTo: null, rate: '10' }])).toThrow(/>= 0/);
+    expect(() => tieredAmount(dec('5'), [{ upTo: null, rate: '-10' }])).toThrow(/>= 0/);
+  });
+  it('saw bounds sample intermediate depth bands, not just the endpoints', () => {
+    // Bands: <=4in 60 ft/h, <=6in 10 ft/h, <=8in 60 ft/h. Depth bounded 4..8 in
+    // can sit in the slow middle band: 60 ft at 10 ft/h is 6 h, not 1 h.
+    const table: SawRateTable = {
+      ...SAW,
+      rules: [
+        { id: 'a', maxDepthIn: '4', reinforcement: 'none', access: 'open', feetPerHour: '60' },
+        { id: 'b', maxDepthIn: '6', reinforcement: 'none', access: 'open', feetPerHour: '10' },
+        { id: 'c', maxDepthIn: '8', reinforcement: 'none', access: 'open', feetPerHour: '60' },
+      ],
+    };
+    const lines = sawCostLines(
+      {
+        passLengthFt: { state: 'known', value: dec('60'), unit: 'ft', formula: 'f' },
+        depthIn: {
+          state: 'bounded',
+          low: dec('4'),
+          base: dec('8'),
+          high: dec('8'),
+          unit: 'in',
+          formula: 'f',
+          reason: 'depth',
+        },
+        reinforcement: 'none',
+        access: 'open',
+        segmentCount: 1,
+      },
+      table,
+    );
+    expect(lines[1]!.quantity).toMatchObject({ low: dec('1'), base: dec('1'), high: dec('6') });
+  });
+  it('saw base rate does not depend on the order rules are listed', () => {
+    const job = {
+      passLengthFt: { state: 'known' as const, value: dec('60'), unit: 'ft', formula: 'f' },
+      depthIn: { state: 'unknown' as const, unit: 'in', reason: 'r', formula: 'f' },
+      reinforcement: 'none' as const,
+      access: 'open' as const,
+      segmentCount: 1,
+    };
+    const twoBand: SawRateTable = {
+      ...SAW,
+      rules: [
+        { id: 'a', maxDepthIn: '4', reinforcement: 'none', access: 'open', feetPerHour: '60' },
+        { id: 'b', maxDepthIn: '8', reinforcement: 'none', access: 'open', feetPerHour: '30' },
+      ],
+    };
+    const reversed: SawRateTable = { ...twoBand, rules: [...twoBand.rules].reverse() };
+    expect(sawCostLines(job, reversed)[1]!.quantity).toEqual(
+      sawCostLines(job, twoBand)[1]!.quantity,
+    );
+  });
+  it('rejects duplicate curb segment ids, negative saw money and bad segment counts', () => {
+    expect(() =>
+      curbQuantities({
+        ...curbInput('10'),
+        segments: [
+          { id: 's1', kind: 'straight', length: '5', unit: 'ft' },
+          { id: 's1', kind: 'straight', length: '5', unit: 'ft' },
+        ],
+      }),
+    ).toThrow(/duplicate segment/);
+    const job = {
+      passLengthFt: { state: 'known' as const, value: dec('36'), unit: 'ft', formula: 'f' },
+      depthIn: { state: 'known' as const, value: dec('4'), unit: 'in', formula: 'd' },
+      reinforcement: 'none' as const,
+      access: 'open' as const,
+      segmentCount: 1,
+    };
+    expect(() => sawCostLines(job, { ...SAW, hourlyRate: '-1' })).toThrow(/>= 0/);
+    expect(() => sawCostLines({ ...job, segmentCount: -1 }, SAW)).toThrow(/segmentCount/);
+    expect(() => sawCostLines({ ...job, segmentCount: 1.5 }, SAW)).toThrow(/segmentCount/);
+  });
+  it('rejects duplicate material edge types, negative packs and out-of-range waste', () => {
+    expect(() =>
+      materialTakeoff(
+        hipTakeoff(),
+        [{ ...SPECS[2]!, basis: { kind: 'edges', edgeTypes: ['eave', 'eave'] } }],
+        allWaste('0'),
+      ),
+    ).toThrow(/distinct/);
+    expect(() => orderPacks(dec('-2.5'))).toThrow(/>= 0/);
+    expect(() =>
+      selectWaste({
+        recommendation: {
+          status: 'recommended',
+          wasteRate: '1.5',
+          ruleId: 'x',
+          reasonCodes: ['X'],
+          ruleVersion: 'v',
+        },
+      }),
+    ).toThrow(/<= 1/);
+  });
+});

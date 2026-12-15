@@ -85,17 +85,20 @@ export function tangentPlane(origin: LonLat): TangentPlane {
           `invalid planar point (${target.x}, ${target.y})`,
         );
       }
-      if (mPerDegLon === 0) {
+      // cos(90 degrees) is ~6e-17, not 0, so test the latitude itself.
+      if (Math.abs(origin.lat) >= 90) {
         throw new GeometryError('invalid_argument', 'cannot unproject about a pole');
       }
-      let lon = origin.lon + target.x / mPerDegLon;
+      const wrapLon = (value: number): number =>
+        value > 180 ? value - 360 : value < -180 ? value + 360 : value;
+      let lon = wrapLon(origin.lon + target.x / mPerDegLon);
       let lat = origin.lat + target.y / mPerDegLat;
       for (let i = 0; i < 8; i++) {
         const q = project({ lon, lat });
         const ex = target.x - q.x;
         const ey = target.y - q.y;
         if (Math.abs(ex) < 1e-9 && Math.abs(ey) < 1e-9) break;
-        lon += ex / mPerDegLon;
+        lon = wrapLon(lon + ex / mPerDegLon);
         lat += ey / mPerDegLat;
       }
       return { lon, lat };
@@ -106,14 +109,24 @@ export function tangentPlane(origin: LonLat): TangentPlane {
 /** Mean lon/lat of a ring (used as the default tangent origin). */
 export function meanLonLat(ring: readonly LonLat[]): LonLat {
   if (ring.length === 0) throw new GeometryError('invalid_argument', 'empty ring');
+  // Unwrap longitudes relative to the first vertex so a ring crossing the
+  // antimeridian (179.999 and -179.999) averages near 180, not near 0.
+  const first = ring[0] as LonLat;
+  checkLonLat(first);
   let lon = 0;
   let lat = 0;
   for (const p of ring) {
     checkLonLat(p);
-    lon += p.lon;
+    let delta = p.lon - first.lon;
+    if (delta > 180) delta -= 360;
+    else if (delta < -180) delta += 360;
+    lon += first.lon + delta;
     lat += p.lat;
   }
-  return { lon: lon / ring.length, lat: lat / ring.length };
+  let meanLon = lon / ring.length;
+  if (meanLon > 180) meanLon -= 360;
+  else if (meanLon < -180) meanLon += 360;
+  return { lon: meanLon, lat: lat / ring.length };
 }
 
 /** Project a lon/lat ring to planar meters; returns the plane so other rings can share it. */

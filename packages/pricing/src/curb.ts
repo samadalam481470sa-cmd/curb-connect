@@ -8,6 +8,7 @@ import {
   type DecimalInput,
   fmt,
   nonNegative,
+  ONE,
   PricingDecimal,
   PricingError,
   ZERO,
@@ -156,6 +157,12 @@ export function curbQuantities(input: CurbQuantityInput): CurbQuantities {
     throw new PricingError('invalid_passes', 'sawPasses must be an integer >= 1');
   if (input.segments.length === 0)
     throw new PricingError('no_segments', 'at least one validated curb segment is required');
+  const segmentIds = new Set<string>();
+  for (const seg of input.segments) {
+    if (segmentIds.has(seg.id))
+      throw new PricingError('duplicate_segment', `duplicate segment id ${seg.id}`);
+    segmentIds.add(seg.id);
+  }
   const issues: { code: string; message: string }[] = [];
   const cutFt = input.segments.reduce(
     (a, s) => a.plus(convertQuantity(nonNegative(s.length, `${s.id}.length`), s.unit ?? 'm', 'ft')),
@@ -285,24 +292,47 @@ function sawRule(
  * every plausible table rule and returns a bounded range, flagged low confidence.
  */
 export function sawCostLines(job: SawJob, table: SawRateTable, critical = true): CostLineInput[] {
+  if (!Number.isInteger(job.segmentCount) || job.segmentCount < 0)
+    throw new PricingError('invalid_segment_count', 'segmentCount must be an integer >= 0');
+  const bandDepths = [...new Set(table.rules.map((r) => dec(r.maxDepthIn).toString()))]
+    .map((d) => new PricingDecimal(d))
+    .sort((a, b) => a.comparedTo(b));
+  const depth = job.depthIn;
+  // Every rate band a bounded depth could fall in is sampled, not just the endpoints:
+  // an intermediate band can be slower or faster than both ends, which would
+  // otherwise shrink the low/high bounds. Band depths are sorted so the result
+  // never depends on the order rules happen to be listed in the table.
   const depths: PricingDecimal[] =
-    job.depthIn.state === 'known'
-      ? [job.depthIn.value]
-      : job.depthIn.state === 'bounded'
-        ? [job.depthIn.low, job.depthIn.base, job.depthIn.high]
-        : [...new Set(table.rules.map((r) => dec(r.maxDepthIn).toString()))].map(
-            (d) => new PricingDecimal(d),
-          );
+    depth.state === 'known'
+      ? [depth.value]
+      : depth.state === 'bounded'
+        ? [
+            depth.low,
+            depth.base,
+            depth.high,
+            ...bandDepths.filter((d) => d.gte(depth.low) && d.lte(depth.high)),
+          ]
+        : bandDepths;
+  // Depths the base scenario is priced at: the base depth when there is one,
+  // otherwise every band (unknown depth), in ascending order.
+  const baseDepths: PricingDecimal[] =
+    depth.state === 'known' ? [depth.value] : depth.state === 'bounded' ? [depth.base] : bandDepths;
   const reinf: Reinforcement[] =
     job.reinforcement === 'unknown' ? ['none', 'mesh', 'rebar'] : [job.reinforcement];
-  const rates: PricingDecimal[] = [];
-  for (const d of depths)
-    for (const r of reinf) {
-      const rule = sawRule(table, d, r, job.access);
-      if (rule) rates.push(dec(rule.feetPerHour, `${rule.id}.feetPerHour`));
-    }
+  const ratesFor = (ds: readonly PricingDecimal[]): PricingDecimal[] => {
+    const out: PricingDecimal[] = [];
+    for (const d of ds)
+      for (const r of reinf) {
+        const rule = sawRule(table, d, r, job.access);
+        if (rule) out.push(dec(rule.feetPerHour, `${rule.id}.feetPerHour`));
+      }
+    return out;
+  };
+  const rates = ratesFor(depths);
+  const baseRates = ratesFor(baseDepths);
   const uncertain = job.depthIn.state !== 'known' || job.reinforcement === 'unknown';
-  const hourly = dec(table.hourlyRate, 'hourlyRate');
+  const hourly = nonNegative(table.hourlyRate, 'hourlyRate');
+  const bladeRate = nonNegative(table.bladeCostPerInchFoot, 'bladeCostPerInchFoot');
   const setupHours = nonNegative(table.setupHoursPerSegment, 'setupHoursPerSegment').times(
     job.segmentCount,
   );
@@ -348,7 +378,7 @@ export function sawCostLines(job: SawJob, table: SawRateTable, critical = true):
   const slowest = PricingDecimal.min(...rates);
   const lo = scenarioValue(pass, 'low', 'pass').div(fastest);
   const hi = scenarioValue(pass, 'high', 'pass').div(slowest);
-  const baseRate = uncertain ? (rates[Math.floor(rates.length / 2)] as PricingDecimal) : fastest;
+  const baseRate = uncertain ? (baseRates[Math.floor(baseRates.length / 2)] ?? fastest) : fastest;
   const base = PricingDecimal.min(
     PricingDecimal.max(scenarioValue(pass, 'base', 'pass').div(baseRate), lo),
     hi,
@@ -382,7 +412,7 @@ export function sawCostLines(job: SawJob, table: SawRateTable, critical = true):
     category: 'equipment',
     quantity: inchFeet,
     unit: 'in-ft',
-    unitRate: table.bladeCostPerInchFoot,
+    unitRate: bladeRate,
     critical: false,
     taxable: false,
     sourceRevision: table.revision,
@@ -459,6 +489,9 @@ export interface CurbRecipe {
 
 /** Graduated tier extension, exact (no rounding): sum over tiers of portion x rate. */
 export function tieredAmount(quantity: PricingDecimal, tiers: readonly RateTier[]): PricingDecimal {
+  if (quantity.isNegative() && !quantity.isZero())
+    throw new PricingError('negative_value', 'tiered quantity must be >= 0');
+  for (const t of tiers) nonNegative(t.rate, 'tier.rate');
   let check = ZERO;
   tiers.forEach((t, i) => {
     const cap = t.upTo === null ? null : dec(t.upTo, 'tier.upTo');
@@ -525,14 +558,30 @@ export function curbCostLines(
   return recipe.components.map((c) => {
     const qty = basisQty(c.basis, c);
     const item = byCode.get(c.priceItem);
-    const quantity = qtyValue(qty);
+    let quantity = qtyValue(qty);
+    let unit = qty.unit;
     let unitRate: ValueInput | null = item ? item.rate : null;
     let formula = `${c.code}: ${qty.state === 'known' ? fmt(qty.value) : qty.state === 'bounded' ? `${fmt(qty.low)}-${fmt(qty.high)}` : 'unknown'} ${qty.unit} (${qty.formula})`;
-    if (c.tiers && quantity !== null && !isBounded(quantity)) {
+    if (c.tiers && c.tiers.length > 0 && quantity !== null && !isBounded(quantity)) {
       // Effective blended rate so the line still reads quantity x unit rate.
       const qd = dec(quantity);
       unitRate = qd.isZero() ? dec(c.tiers[0]?.rate ?? 0) : tieredAmount(qd, c.tiers).div(qd);
       formula += ' at graduated tier rates';
+    } else if (c.tiers && c.tiers.length > 0 && quantity !== null && isBounded(quantity)) {
+      // Bounded quantity: the blended rate differs per scenario (and can fall as
+      // quantity rises), so it cannot be one Bounded rate. Carry the exact tiered
+      // amount of each scenario as the quantity at a unit rate of 1 instead of
+      // silently falling back to the flat price-book rate.
+      const tiers = c.tiers;
+      quantity = {
+        low: tieredAmount(scenarioValue(quantity, 'low', c.code), tiers),
+        base: tieredAmount(scenarioValue(quantity, 'base', c.code), tiers),
+        high: tieredAmount(scenarioValue(quantity, 'high', c.code), tiers),
+        reason: quantity.reason,
+      };
+      unit = 'amount';
+      unitRate = ONE;
+      formula += ' at graduated tier rates (exact tiered amount per scenario)';
     } else if (unitRate !== null) {
       formula += ` x ${isBounded(unitRate) ? `${String(unitRate.low)}-${String(unitRate.high)}` : dec(unitRate).toString()} per ${item?.unit ?? qty.unit}`;
     }
@@ -549,7 +598,7 @@ export function curbCostLines(
       description: c.description,
       category: c.category,
       quantity,
-      unit: qty.unit,
+      unit,
       unitRate,
       critical: c.critical,
       taxable: c.taxable ?? true,

@@ -63,3 +63,17 @@ describe('Takeoff areas and deductions', () => {
     ).toThrow(/strictly inside/);
   });
 });
+
+describe('audit fixes: scale and sheet validation', () => {
+  it('rejects a non-finite sheet or scale instead of bypassing the sheet check', () => {
+    const exterior = box(10, 20, 100, 120);
+    expect(() =>
+      computeTakeoffArea(exterior, [], 0.1, { widthPoints: Number.NaN, heightPoints: 600 }),
+    ).toThrow(/out of range/);
+    expect(() => computeTakeoffArea(exterior, [], Number.NaN, sheet)).toThrow(/out of range/);
+    expect(() => computeTakeoffArea(exterior, [], -0.1, sheet)).toThrow(/out of range/);
+    expect(() =>
+      computeTakeoffArea(exterior, [], 0.1, { widthPoints: 0, heightPoints: 600 }),
+    ).toThrow(/out of range/);
+  });
+});

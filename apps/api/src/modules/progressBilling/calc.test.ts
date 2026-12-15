@@ -84,6 +84,19 @@ describe('computeApplication', () => {
   });
 });
 
+describe('exact percent rounding', () => {
+  it('1.005% of 10000 is exactly 100.5 and rounds to 101, never float 100', () => {
+    const r = computeApplication(
+      [{ id: 'x', scheduledValueMinor: 10_000 }],
+      [{ sovLineId: 'x', percentComplete: 1.005, storedMaterialsMinor: 0 }],
+      none,
+      1.005,
+    );
+    expect(r.lines[0]?.completedToDateMinor).toBe(101);
+    expect(r.retainageToDateMinor).toBe(1); // 101 x 1.005% = 1.01505 -> 1
+  });
+});
+
 describe('validateApplicationLines', () => {
   it('rejects unknown lines and out-of-range percents', () => {
     expect(validateApplicationLines(sov, [{ sovLineId: 'nope', percentComplete: 10, storedMaterialsMinor: 0 }])).toMatch(/does not belong/);

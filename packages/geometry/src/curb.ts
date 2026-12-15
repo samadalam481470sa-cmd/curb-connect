@@ -48,6 +48,7 @@ export type CurbIssueCode =
   | 'zero_length'
   | 'chord_only_curve'
   | 'curve_deviation'
+  | 'invalid_arc'
   | 'self_overlap'
   | 'duplicate_linework'
   | 'non_finite_coordinate';
@@ -65,12 +66,17 @@ export function polylineLength(points: readonly Point[]): number {
 }
 
 export function arcLength(arc: Arc): number {
+  checkArc(arc);
   return Math.abs(arc.sweep) * arc.radius;
 }
 
 function checkArc(arc: Arc): void {
   if (
     !(arc.radius > 0) ||
+    !isFiniteNumber(arc.radius) ||
+    !isFiniteNumber(arc.center.x) ||
+    !isFiniteNumber(arc.center.y) ||
+    !isFiniteNumber(arc.startAngle) ||
     !isFiniteNumber(arc.sweep) ||
     arc.sweep === 0 ||
     Math.abs(arc.sweep) > 2 * Math.PI
@@ -81,13 +87,15 @@ function checkArc(arc: Arc): void {
 
 /**
  * Segments needed so each chord deviates at most `maxSagitta` from the arc:
- * sagitta = r * (1 - cos(theta/2)) for chord angle theta, so theta = 2*acos(1 - s/r).
+ * sagitta = r * (1 - cos(theta/2)) = 2r * sin^2(theta/4) for chord angle theta.
  */
 export function arcSegmentCount(arc: Arc, maxSagitta: number): number {
   checkArc(arc);
   if (!(maxSagitta > 0)) throw new GeometryError('invalid_argument', 'maxSagitta must be > 0');
   if (maxSagitta >= arc.radius) return Math.max(2, Math.ceil(Math.abs(arc.sweep) / Math.PI));
-  const theta = 2 * Math.acos(1 - maxSagitta / arc.radius);
+  // theta = 4 * asin(sqrt(s / (2r))): the acos(1 - s/r) form rounds to
+  // acos(1) = 0 for tiny s/r, giving an infinite segment count.
+  const theta = 4 * Math.asin(Math.sqrt(maxSagitta / (2 * arc.radius)));
   return Math.max(2, Math.ceil(Math.abs(arc.sweep) / theta));
 }
 
@@ -107,6 +115,7 @@ export function arcToPolyline(arc: Arc, maxSagitta = 0.005): Point[] {
 
 /** Max radial deviation of polyline vertices and chord midpoints from an arc. */
 export function arcDeviation(points: readonly Point[], arc: Arc): number {
+  checkArc(arc);
   let max = 0;
   for (let i = 0; i < points.length; i++) {
     const p = at(points, i);
@@ -118,6 +127,15 @@ export function arcDeviation(points: readonly Point[], arc: Arc): number {
     }
   }
   return max;
+}
+
+function isValidArc(arc: Arc): boolean {
+  try {
+    checkArc(arc);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export interface CurbValidationOptions {
@@ -165,6 +183,12 @@ export function validateCurbSegments(
           segmentIds: [s.id],
           message: `curved segment ${s.id} is a bare chord; trace it piecewise`,
         });
+      } else if (s.arc && !isValidArc(s.arc)) {
+        issues.push({
+          code: 'invalid_arc',
+          segmentIds: [s.id],
+          message: `curved segment ${s.id} has an invalid design arc`,
+        });
       } else if (s.arc && arcDeviation(s.points, s.arc) > maxSag) {
         issues.push({
           code: 'curve_deviation',
@@ -183,7 +207,7 @@ export function validateCurbSegments(
         const d = at(pts, j + 1);
         const hit =
           j === i + 1
-            ? Math.abs(cross(a, b, d)) <= tol * Math.max(distance(a, b), distance(c, d)) &&
+            ? Math.abs(cross(a, b, d)) <= tol * distance(a, b) &&
               (d.x - b.x) * (a.x - b.x) + (d.y - b.y) * (a.y - b.y) > 0
             : segmentsIntersect(a, b, c, d, tol);
         if (hit)
@@ -220,7 +244,8 @@ function overlapsLinework(p: readonly Point[], q: readonly Point[], tol: number)
       const c = at(q, j);
       const d = at(q, j + 1);
       if (segmentsProperlyCross(a, b, c, d, tol)) continue; // a crossing is not double counting
-      const len = Math.max(distance(a, b), tol);
+      const len = distance(a, b);
+      if (len === 0) continue;
       const collinear =
         Math.abs(cross(a, b, c)) / len <= tol && Math.abs(cross(a, b, d)) / len <= tol;
       if (!collinear) continue;

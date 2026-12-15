@@ -80,6 +80,12 @@ export function isUnit(value: string): value is Unit {
   return Object.hasOwn(UNIT_TO_SI, value);
 }
 
+function checkUnit(unit: Unit): void {
+  if (!Object.hasOwn(UNIT_TO_SI, unit)) {
+    throw new GeometryError('invalid_argument', `unknown unit ${String(unit)}`);
+  }
+}
+
 function checkValue(value: number): void {
   if (!isFiniteNumber(value)) {
     throw new GeometryError(
@@ -91,12 +97,14 @@ function checkValue(value: number): void {
 
 /** Convert a value in `unit` to canonical SI. */
 export function toSI(value: number, unit: Unit): number {
+  checkUnit(unit);
   checkValue(value);
   return value * UNIT_TO_SI[unit];
 }
 
 /** Convert a canonical SI value to `unit`. */
 export function fromSI(value: number, unit: Unit): number {
+  checkUnit(unit);
   checkValue(value);
   return value / UNIT_TO_SI[unit];
 }

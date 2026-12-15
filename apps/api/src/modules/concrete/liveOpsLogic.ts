@@ -41,8 +41,11 @@ export interface StagePoint {
 export function waitMinutesFromStages(stages: StagePoint[]): number | null {
   const sorted = [...stages].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
   const start = sorted.find((s) => s.stage === 'wait' || s.stage === 'arrival');
-  const pour = sorted.find((s) => s.stage === 'pour');
-  if (!start || !pour || pour.occurredAt <= start.occurredAt) return null;
+  if (!start) return null;
+  const pour = sorted.find(
+    (s) => s.stage === 'pour' && s.occurredAt > start.occurredAt,
+  );
+  if (!pour) return null;
   return Math.round((pour.occurredAt.getTime() - start.occurredAt.getTime()) / 60_000);
 }
 

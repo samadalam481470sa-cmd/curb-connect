@@ -312,7 +312,7 @@ export function selectWaste(input: WasteSelectionInput): WasteSelection {
   if (rec) {
     return {
       status: 'selected',
-      wasteRate: dec(rec.wasteRate),
+      wasteRate: rate(rec.wasteRate, 'recommendation.wasteRate', 1),
       source: 'recommendation',
       recommendedRate: rec.wasteRate,
       reason: rec.reasonCodes.join(','),
@@ -382,6 +382,8 @@ export interface MaterialLine {
 export const PACK_TOLERANCE = new PricingDecimal('1e-9');
 
 export function orderPacks(exact: PricingDecimal): PricingDecimal {
+  if (exact.isNegative() && !exact.isZero())
+    throw new PricingError('negative_value', 'exact packs must be >= 0');
   const nearest = exact.toDecimalPlaces(0, PricingDecimal.ROUND_HALF_UP);
   if (exact.minus(nearest).abs().lte(PACK_TOLERANCE)) return nearest;
   return exact.toDecimalPlaces(0, PricingDecimal.ROUND_CEIL);
@@ -421,6 +423,11 @@ export function materialTakeoff(
       base = takeoff.slopedFt2;
       baseText = 'sloped roof area';
     } else if (spec.basis.kind === 'edges') {
+      if (new Set(spec.basis.edgeTypes).size !== spec.basis.edgeTypes.length)
+        throw new PricingError(
+          'duplicate_edge_type',
+          `${spec.code}: edge types must be distinct (a repeat would double-count that edge)`,
+        );
       const parts = spec.basis.edgeTypes.map((t) => takeoff.edgeLf[t]);
       base = parts.some((p) => p === null)
         ? null
@@ -441,7 +448,7 @@ export function materialTakeoff(
       const sel = waste[spec.materialClass];
       if (!sel || sel.status !== 'selected')
         return unresolved(`waste for ${spec.materialClass} not selected`, base);
-      w = sel.wasteRate;
+      w = rate(sel.wasteRate, `${spec.materialClass}.wasteRate`, 1);
     }
     const withWaste = base.times(ONE.plus(w));
     const exact = withWaste.div(coverage);

@@ -14,6 +14,7 @@ import {
   normalizeWinding,
   pointInPolygon,
   pointSegmentDistance,
+  segmentsProperlyCross,
   polygonsOverlap,
   type Point,
   type PolygonIssue,
@@ -75,6 +76,7 @@ export const DEFAULT_ANGLE_TOLERANCE_DEG = 1;
 export type TopologyIssueCode =
   | PolygonIssue['code']
   | 'duplicate_facet_id'
+  | 'duplicate_vertex_id'
   | 'collapsed_vertex'
   | 'duplicate_facet'
   | 'overlapping_facets'
@@ -158,7 +160,7 @@ export interface RoofAnalysis {
   readonly valid: boolean;
 }
 
-export const TOPOLOGY_VERSION = '1.0.0';
+export const TOPOLOGY_VERSION = '1.0.1';
 
 /** Order-insensitive key of an edge between two ids. */
 export function edgeKey(a: string, b: string): string {
@@ -235,6 +237,27 @@ export function analyzeRoof(input: RoofInput): RoofAnalysis {
       });
     }
     seenIds.add(f.id);
+  }
+
+  // A vertex id is one physical point: reusing it at a different position
+  // would silently measure the second facet from the first position.
+  const vertexPos = new Map<string, Point>();
+  const reportedVertexIds = new Set<string>();
+  for (const f of input.facets) {
+    for (const v of f.vertices) {
+      const first = vertexPos.get(v.id);
+      if (!first) {
+        vertexPos.set(v.id, v);
+      } else if (distance(first, v) > snapTol && !reportedVertexIds.has(v.id)) {
+        reportedVertexIds.add(v.id);
+        issues.push({
+          code: 'duplicate_vertex_id',
+          severity: 'error',
+          message: `vertex id ${v.id} is used at two different positions`,
+          facetIds: [f.id],
+        });
+      }
+    }
   }
 
   const { nodes, byVertex } = snapVertices(input.facets, snapTol);
@@ -453,14 +476,43 @@ export function analyzeRoof(input: RoofInput): RoofAnalysis {
   const facets: FacetResult[] = geoms.map((g) => {
     const planArea = g.valid ? ringArea(g.ring) : 0;
     const excluded: number[] = [];
-    (g.input.exclusions ?? []).forEach((ex, idx) => {
-      const exIssues = validatePolygon(ex);
-      const inside = g.valid && ex.every((p) => pointInPolygon(p, g.ring) >= 0);
-      if (exIssues.length > 0 || !inside) {
+    const exclusionRings = g.input.exclusions ?? [];
+    // An exclusion is subtractable only when it is a valid ring fully inside
+    // the facet: vertices inside is not enough on a concave facet, where an
+    // exclusion edge can still cross the notch. Overlapping exclusions would
+    // subtract their shared area twice, so they are invalid too.
+    const subtractable = exclusionRings.map((ex) => {
+      if (!g.valid || validatePolygon(ex).length > 0) return false;
+      if (!ex.every((p) => pointInPolygon(p, g.ring) >= 0)) return false;
+      for (let i = 0; i < ex.length; i++) {
+        const a = at(ex, i);
+        const b = cyclic(ex, i + 1);
+        const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        if (pointInPolygon(mid, g.ring) < 0) return false;
+        for (let j = 0; j < g.ring.length; j++) {
+          if (segmentsProperlyCross(a, b, at(g.ring, j), cyclic(g.ring, j + 1))) return false;
+        }
+      }
+      return true;
+    });
+    for (let i = 0; i < exclusionRings.length; i++) {
+      for (let j = i + 1; j < exclusionRings.length; j++) {
+        if (
+          subtractable[i] &&
+          subtractable[j] &&
+          polygonsOverlap(at(exclusionRings, i), at(exclusionRings, j), snapTol / 10)
+        ) {
+          subtractable[i] = false;
+          subtractable[j] = false;
+        }
+      }
+    }
+    exclusionRings.forEach((ex, idx) => {
+      if (!subtractable[idx]) {
         issues.push({
           code: 'invalid_exclusion',
           severity: 'error',
-          message: `facet ${g.input.id}: exclusion ${idx} is invalid or outside the facet`,
+          message: `facet ${g.input.id}: exclusion ${idx} is invalid, outside the facet, or overlaps another exclusion`,
           facetIds: [g.input.id],
         });
       } else {

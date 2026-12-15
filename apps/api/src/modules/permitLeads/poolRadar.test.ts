@@ -303,10 +303,34 @@ describe('pool radar search wiring', () => {
     expect(out.feeds).toHaveLength(1);
     expect(out.feeds[0]!.id).toBe('austin');
     expect(out.feeds[0]!.poolPermits).toBe(1);
+    expect(out.feeds[0]!.fencePermits).toBe(out.summary.fencePermits);
     expect(out.observedFenceTiming?.medianLagDays).toBe(20);
     expect(out.caveats.join(' ')).toMatch(/estimates for when to call/);
     expect(out.caveats.join(' ')).toMatch(/Florida-only/);
     expect(out.caveats.join(' ')).not.toMatch(/3x more likely/);
+  });
+
+  it('does not double-count a pool-and-fence permit as a fence permit in the feed tally', async () => {
+    const row = (permit_number: string, description: string, permit_type_desc: string) => ({
+      permit_number, original_city: 'Austin', permit_location: '100 Main St',
+      original_zip: '78701', description, permit_type_desc, work_class: 'Alteration',
+      status_current: 'Issued', issue_date: '2026-10-26T00:00:00.000',
+      total_job_valuation: '45000', contractor_company_name: 'Pool Builders LLC',
+    });
+    const fetcher = vi.fn(async () => ({
+      ok: true, status: 200,
+      text: async () => JSON.stringify([
+        row('P-9', 'New swimming pool and fence', 'Swimming Pool'),
+        row('F-9', 'Fence installation', 'Fence'),
+      ]),
+    }) as Response);
+    const out = await searchPoolRadar(
+      { cities: ['Austin'], days: 90, customFeeds: [] },
+      { fetcher: fetcher as unknown as typeof fetch, now },
+    );
+    expect(out.summary.poolPermits).toBe(1);
+    expect(out.summary.fencePermits).toBe(1);
+    expect(out.feeds[0]!.fencePermits).toBe(1);
   });
 
   it('returns no feeds for a city with no live source', async () => {

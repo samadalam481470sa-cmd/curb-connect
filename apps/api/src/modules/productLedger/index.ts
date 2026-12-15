@@ -1187,7 +1187,12 @@ const productLedgerModule: FastifyPluginAsyncZod = async (app) => {
         const base = versions.filter((v) => v.status === 'approved').pop() ?? versions[versions.length - 1];
         const baseLines = base ? await linesOf(tx, orgId, base.id) : [];
         const delta = adjustmentsDelta(
-          baseLines.map((l) => ({ costCode: l.costCode, amountMinor: l.amountMinor })),
+          baseLines.map((l) => ({
+            costCode: l.costCode,
+            amountMinor: l.amountMinor,
+            quantity: qty(l.quantity),
+            unitPriceMinor: l.unitPriceMinor,
+          })),
           body.adjustments,
         );
         let number = body.number;

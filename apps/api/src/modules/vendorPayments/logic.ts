@@ -33,7 +33,17 @@ export function parseAmountToMinor(raw: string): number | null {
   return match[1] === '-' ? -minor : minor;
 }
 
-const isIsoDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`));
+const isIsoDate = (v: string) => {
+  // Date.parse rolls 2026-02-30 over to March, so verify the components.
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  if (!match) return false;
+  const dt = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return (
+    dt.getUTCFullYear() === Number(match[1]) &&
+    dt.getUTCMonth() === Number(match[2]) - 1 &&
+    dt.getUTCDate() === Number(match[3])
+  );
+};
 
 export interface IntakeOrderLookup {
   id: string;

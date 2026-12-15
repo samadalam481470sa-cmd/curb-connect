@@ -128,6 +128,8 @@ export interface PhaseDealInputs {
   carryMonths: number;
   financing: number;
   revenue: number;
+  /** Selling costs as a percent of revenue, when derived that way (break-even gross-up). */
+  sellingCostPct?: number;
   peakEquity: number;
   durationMonths: number;
 }
@@ -165,6 +167,7 @@ export function phaseUnderwriting(
     carryMonths: nonNeg(deal.carryMonths),
     financing: nonNeg(deal.financing) * share,
     revenue: nonNeg(deal.revenue) * share,
+    sellingCostPct: deal.sellingCostPct,
     peakEquity: nonNeg(deal.peakEquity) * share,
     durationMonths: nonNeg(deal.durationMonths),
   };

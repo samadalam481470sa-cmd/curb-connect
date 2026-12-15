@@ -365,3 +365,63 @@ describe('scenarios low/base/high (CP-058)', () => {
     expect(all.firm).toBe(true);
   });
 });
+
+describe('audit fixes: sign, targets, caps and firm', () => {
+  it('rejects a negative unit rate instead of pricing a negative extension', () => {
+    expect(() => est([line('a', '2', '-50'), line('b', '1', '200')])).toThrow(
+      /unitRate must be >= 0/,
+    );
+    expect(() => est([line('a', '1', { low: '-1', base: '5', high: '9', reason: 'r' })])).toThrow(
+      /unitRate must be >= 0/,
+    );
+    // A present-but-negative rate is rejected even on an unresolved optional line.
+    expect(() => est([line('a', null, '-5', { critical: false }), line('b', '1', '10')])).toThrow(
+      />= 0/,
+    );
+  });
+  it('rejects a surcharge targeting an unknown line code', () => {
+    expect(() =>
+      est(
+        [line('a', '1', '100')],
+        {},
+        {
+          surcharges: [
+            { code: 's', description: 's', rate: '0.5', appliesTo: ['typo'], sourceRevision: null },
+          ],
+        },
+      ),
+    ).toThrow(/targets unknown line typo/);
+  });
+  it('rejects a negative minimum charge', () => {
+    expect(() => est([line('a', '1', '100')], { minimumCharge: '-500' })).toThrow(/>= 0/);
+  });
+  it('discount rounding log records the capped amount actually applied', () => {
+    const b = est([line('a', '1', '100')], {
+      overheadRate: '0',
+      price: { method: 'cost_plus_none' },
+      discounts: [{ code: 'big', kind: 'amount', value: '99999', reason: 'x' }],
+    }).scenarios!.base;
+    expect(b.discounts[0]!.amount.amount).toBe('100.00');
+    expect(b.rounding.filter((r) => r.stage === 'discount')).toEqual([
+      { stage: 'discount', label: 'big', exact: '100', rounded: '100.00' },
+    ]);
+  });
+  it('range driver swing uses the currency minor digits (JPY: 0)', () => {
+    const r = priceEstimate({
+      trade: 'curb',
+      lines: [line('a', { low: '1', base: '2', high: '3', reason: 'r' }, '100.4')],
+      policy: { currency: 'JPY', price: { method: 'cost_plus_none' }, revision: 'p' },
+      recipe: 'r',
+    });
+    // Swing is (3 - 1) x 100.4 = 200.8 yen, shown at 0 minor digits.
+    expect(r.rangeDrivers[0]!.directCostSwing).toBe('201');
+  });
+  it('firm is false when a bounded input sits on an excluded optional line', () => {
+    const r = est([
+      line('a', '1', '100'),
+      line('opt', { low: '1', base: '2', high: '3', reason: 'r' }, null, { critical: false }),
+    ]);
+    expect(r.status).toBe('priced');
+    expect(r.firm).toBe(false);
+  });
+});

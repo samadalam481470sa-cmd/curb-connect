@@ -20,6 +20,12 @@ describe('budgetLineFromEstimateLine', () => {
     ).toEqual({ costCode: 'SHINGLE', label: 'Shingles', budgetMinor: 123456 });
   });
 
+  it('decimal dollars convert exactly (1.005 -> 101 cents, not float 100)', () => {
+    expect(
+      budgetLineFromEstimateLine({ code: 'X', status: 'priced', extended: { base: '1.005' } }),
+    ).toEqual({ costCode: 'X', label: 'X', budgetMinor: 101 });
+  });
+
   it('skips unpriced, unresolved, zero and malformed lines', () => {
     expect(budgetLineFromEstimateLine({ systemId: 'x', amountMinor: 0 })).toBeNull();
     expect(budgetLineFromEstimateLine({ code: 'X', status: 'unresolved', extended: null })).toBeNull();

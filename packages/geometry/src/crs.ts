@@ -3,7 +3,7 @@
 // EPSG:3857 is Web Mercator metres, LOCAL_ENU_M is the local tangent plane from projection.ts
 // (East/North metres about a stated origin). Anything else is refused, never guessed.
 import proj4 from 'proj4';
-import { GeometryError } from './numeric';
+import { GeometryError, isFiniteNumber } from './numeric';
 import { tangentPlane, type LonLat } from './projection';
 
 export type CrsId = 'EPSG:4326' | 'EPSG:3857' | 'LOCAL_ENU_M';
@@ -19,13 +19,29 @@ export type CrsPoint =
   | { readonly crs: 'EPSG:3857'; readonly x: number; readonly y: number }
   | { readonly crs: 'LOCAL_ENU_M'; readonly x: number; readonly y: number };
 
+/** Web Mercator is undefined beyond this latitude (y reaches the world extent). */
+const MAX_MERCATOR_LAT = 85.05112877980659;
+
+function checkLonLat(lon: number, lat: number): LonLat {
+  if (!isFiniteNumber(lon) || !isFiniteNumber(lat) || Math.abs(lon) > 180 || Math.abs(lat) > 90) {
+    throw new GeometryError('invalid_coordinate', `invalid lon/lat (${lon}, ${lat})`);
+  }
+  return { lon, lat };
+}
+
 function toLonLat(point: CrsPoint, origin?: LonLat): LonLat {
   switch (point.crs) {
     case 'EPSG:4326':
-      return { lon: point.lon, lat: point.lat };
+      return checkLonLat(point.lon, point.lat);
     case 'EPSG:3857': {
+      if (!isFiniteNumber(point.x) || !isFiniteNumber(point.y)) {
+        throw new GeometryError(
+          'invalid_coordinate',
+          `invalid EPSG:3857 point (${point.x}, ${point.y})`,
+        );
+      }
       const [lon, lat] = proj4('EPSG:3857', 'EPSG:4326', [point.x, point.y]);
-      return { lon, lat };
+      return checkLonLat(lon, lat);
     }
     case 'LOCAL_ENU_M': {
       if (!origin) {
@@ -49,7 +65,17 @@ function fromLonLat(lonLat: LonLat, to: CrsId, origin?: LonLat): CrsPoint {
     case 'EPSG:4326':
       return { crs: 'EPSG:4326', lon: lonLat.lon, lat: lonLat.lat };
     case 'EPSG:3857': {
+      checkLonLat(lonLat.lon, lonLat.lat);
+      if (Math.abs(lonLat.lat) > MAX_MERCATOR_LAT) {
+        throw new GeometryError(
+          'invalid_coordinate',
+          `latitude ${lonLat.lat} is outside the EPSG:3857 range (±${MAX_MERCATOR_LAT})`,
+        );
+      }
       const [x, y] = proj4('EPSG:4326', 'EPSG:3857', [lonLat.lon, lonLat.lat]);
+      if (!isFiniteNumber(x) || !isFiniteNumber(y)) {
+        throw new GeometryError('invalid_coordinate', 'EPSG:3857 reprojection is not finite');
+      }
       return { crs: 'EPSG:3857', x, y };
     }
     case 'LOCAL_ENU_M': {
@@ -73,16 +99,22 @@ function fromLonLat(lonLat: LonLat, to: CrsId, origin?: LonLat): CrsPoint {
  * CRS is returned unchanged.
  */
 export function reprojectPoint(point: CrsPoint, to: CrsId, origin?: LonLat): CrsPoint {
-  if (point.crs === to) return point;
+  if (point.crs === to) {
+    // Returned unchanged, but never pass an invalid coordinate through silently.
+    if (point.crs === 'EPSG:4326') checkLonLat(point.lon, point.lat);
+    else if (!isFiniteNumber(point.x) || !isFiniteNumber(point.y)) {
+      throw new GeometryError(
+        'invalid_coordinate',
+        `invalid ${point.crs} point (${point.x}, ${point.y})`,
+      );
+    }
+    return point;
+  }
   return fromLonLat(toLonLat(point, origin), to, origin);
 }
 
 /** Reproject a whole ring; the input ring's CRS is taken from its first point. */
-export function reprojectRing(
-  ring: readonly CrsPoint[],
-  to: CrsId,
-  origin?: LonLat,
-): CrsPoint[] {
+export function reprojectRing(ring: readonly CrsPoint[], to: CrsId, origin?: LonLat): CrsPoint[] {
   return ring.map((p) => reprojectPoint(p, to, origin));
 }
 

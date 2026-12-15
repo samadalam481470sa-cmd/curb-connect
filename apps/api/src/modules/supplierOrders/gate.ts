@@ -32,6 +32,22 @@ export function supplierSubmitGate(): SupplierGateDecision {
   };
 }
 
+/** Exact qty × unit price, rounded half-up; qty never floats (1.005 × 100 = 101, not 100). */
+function qtyTimesMinor(qty: number, unitPriceMinor: number): number {
+  const match = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(qty));
+  if (!match || !Number.isFinite(qty)) return Math.round(qty * unitPriceMinor);
+  const fraction = match[3] ?? '';
+  const exponent = Number(match[4] ?? 0) - fraction.length;
+  let numerator = BigInt(match[2]! + fraction) * BigInt(Math.trunc(unitPriceMinor));
+  let denominator = 1n;
+  if (exponent >= 0) numerator *= 10n ** BigInt(exponent);
+  else denominator *= 10n ** BigInt(-exponent);
+  const negative = (match[1] === '-') !== numerator < 0n;
+  const abs = numerator < 0n ? -numerator : numerator;
+  const rounded = (abs * 2n + denominator) / (denominator * 2n);
+  return Number(negative ? -rounded : rounded);
+}
+
 export interface SupplierOrderLineInput {
   label: string;
   quantity: number;
@@ -47,7 +63,7 @@ export function supplierOrderTotalMinor(lines: readonly SupplierOrderLineInput[]
     if (line.unitPriceMinor === null) continue;
     if (!Number.isFinite(line.quantity) || line.quantity <= 0) continue;
     if (!Number.isInteger(line.unitPriceMinor) || line.unitPriceMinor < 0) continue;
-    total += Math.round(line.quantity * line.unitPriceMinor);
+    total += qtyTimesMinor(line.quantity, line.unitPriceMinor);
     priced = true;
   }
   return priced ? total : null;

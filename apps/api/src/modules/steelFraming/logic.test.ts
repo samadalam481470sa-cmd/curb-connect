@@ -142,6 +142,22 @@ describe('reschedule preview', () => {
     // Without entered capacity nothing shifts for capacity reasons.
     expect(result.changes).toHaveLength(0);
   });
+
+  it('treats non-positive capacity as not entered, not as a years-long block', () => {
+    const result = previewReschedule({
+      frames,
+      tasks,
+      movedFrameId: 'f1',
+      newPlannedOn: '2026-12-01',
+      crewCapacity: new Map([['c1', 0]]),
+      crewNames: new Map([['c1', 'Crew One']]),
+      machineCapacity: new Map([['RF-1', 0]]),
+      criticalTaskIds: new Set(),
+    });
+    expect(result.changes).toHaveLength(0);
+    expect(result.missingInputs.join(' ')).toContain('Crew capacity not entered');
+    expect(result.missingInputs.join(' ')).toContain('Machine capacity not entered');
+  });
 });
 
 describe('forecast', () => {
@@ -178,6 +194,19 @@ describe('forecast', () => {
     const track = lines.find((l) => l.material === 'Track');
     expect(track?.requiredQuantity).toBe(20);
     expect(track?.missing.join(' ')).toContain('waste');
+  });
+
+  it('keeps a null-quantity assembly line instead of dropping it', () => {
+    const { lines } = buildForecastLines({
+      frames: [],
+      measurements: [
+        { quantity: null, unit: 'SF', assemblyLines: [{ material: 'Steel stud', qtyPerUnit: 0.5, unit: 'LF', wastePercent: 10 }] },
+      ],
+      wastePercent: null,
+    });
+    const stud = lines.find((l) => l.material === 'Steel stud');
+    expect(stud?.requiredQuantity).toBeNull();
+    expect(stud?.missing.join(' ')).toContain('no quantity');
   });
 
   it('order-by needs both needed-by and lead time', () => {

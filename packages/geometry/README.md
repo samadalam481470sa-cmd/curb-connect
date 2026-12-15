@@ -1,7 +1,7 @@
 # @fieldline/geometry — calculation specification (geometry)
 
 Pure, deterministic geometry for roof facets, curb segments, image calibration and units. No I/O,
-no clock, no randomness. `GEOMETRY_VERSION` (1.0.0), `TOPOLOGY_VERSION` and `CALIBRATION_VERSION`
+no clock, no randomness. `GEOMETRY_VERSION` (1.0.1), `TOPOLOGY_VERSION` and `CALIBRATION_VERSION`
 are stored with every geometry revision; bump them on any algorithm or validation-rule change.
 Requirement ids (RF-0xx, CV-0xx, CP-0xx) refer to the blueprint pages.
 

@@ -61,6 +61,20 @@ export function slopedArea(planArea: number, p: Pitch): number {
  * plan * sqrt(1 + r^2/2) for a 45-degree hip/valley between equal pitches.
  */
 export function trueEdgeLength(planLength: number, ratio: number, cosToDownslope: number): number {
-  const k = ratio * cosToDownslope;
+  if (
+    !isFiniteNumber(planLength) ||
+    planLength < 0 ||
+    !isFiniteNumber(ratio) ||
+    ratio < 0 ||
+    !isFiniteNumber(cosToDownslope)
+  ) {
+    throw new GeometryError(
+      'invalid_argument',
+      `true edge length needs planLength >= 0, ratio >= 0 and a finite cosine, got ${planLength}, ${ratio}, ${cosToDownslope}`,
+    );
+  }
+  // A dot product of unit vectors can exceed 1 by an ulp; a cosine cannot.
+  const cos = Math.max(-1, Math.min(1, cosToDownslope));
+  const k = ratio * cos;
   return planLength * Math.sqrt(1 + k * k);
 }

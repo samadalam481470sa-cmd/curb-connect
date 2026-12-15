@@ -35,5 +35,9 @@ describe('supplier ordering stays off (item 17)', () => {
     expect(supplierOrderTotalMinor([
       { label: 'OSB', quantity: 20, unit: 'sheet', unitPriceMinor: null },
     ])).toBeNull();
+    // Fractional quantity prices exactly: 1.005 x 100 = 101, not float 100.
+    expect(supplierOrderTotalMinor([
+      { label: 'Sand', quantity: 1.005, unit: 'yd3', unitPriceMinor: 100 },
+    ])).toBe(101);
   });
 });

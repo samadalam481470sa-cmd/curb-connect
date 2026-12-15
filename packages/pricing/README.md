@@ -1,7 +1,7 @@
 # @fieldline/pricing — calculation specification (quantities and money)
 
 Pure, versioned decimal calculation library shared by both trades: roof takeoff and the curb cost
-model. It is built on decimal.js only, with no I/O. `ENGINE_VERSION` (1.0.0) and the per-recipe
+model. It is built on decimal.js only, with no I/O. `ENGINE_VERSION` (1.0.1) and the per-recipe
 formula versions (`ROOF_TAKEOFF_VERSION`, `ROOF_WASTE_VERSION`, `CURB_QUANTITY_VERSION`,
 `CURB_RECIPE_VERSION`, `SAW_PRODUCTION_VERSION`) are recorded on every output. Bump them on any
 rule, rounding or default change. A rule change never alters a stored, signed result: callers

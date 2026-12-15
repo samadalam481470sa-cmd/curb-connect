@@ -97,6 +97,15 @@ describe('validateIntakeRows', () => {
     expect(rows[2]!.errors.join(' ')).toContain('Duplicate row in this file');
   });
 
+  it('rejects a due date that is not a real calendar date', () => {
+    const rows = validateIntakeRows(
+      parseCsv(`${HEADER}\nAcme Lumber,INV-1006,,,,10.00,USD,2026-02-30`),
+      lookups,
+    );
+    expect(rows[0]!.valid).toBe(false);
+    expect(rows[0]!.errors.join(' ')).toContain('due_on must be a date');
+  });
+
   it('names a missing amount instead of treating it as zero', () => {
     const rows = validateIntakeRows(parseCsv(`${HEADER}\nAcme Lumber,INV-1005,,,,,USD,`), lookups);
     expect(rows[0]!.valid).toBe(false);

@@ -140,6 +140,17 @@ describe('deriveTradeTiming', () => {
     expect(seq.events[2]?.label).toBe('Plumbing');
   });
 
+  it('counts every address with a sequence, past the 50-sequence display cap', () => {
+    const permits: RawPermit[] = [];
+    for (let i = 0; i < 60; i += 1) {
+      permits.push(parent(i + 1, 0));
+      permits.push(tradePermit(i + 1, `${101 + i} Main St`, 'Electrical', 10));
+    }
+    const r = deriveTradeTiming(permits, NOW);
+    expect(r.sequences).toHaveLength(50);
+    expect(r.addressesWithSequences).toBe(60);
+  });
+
   it('skips permits without dates or usable addresses', () => {
     const noDate = { ...parent(1, 0), appliedAt: null, issuedAt: null };
     const noAddress = { ...parent(2, 0), address: '' };

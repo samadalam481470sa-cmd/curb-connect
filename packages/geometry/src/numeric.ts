@@ -59,6 +59,9 @@ export function roundHalfAwayFromZero(value: number, decimals: number): number {
   const sign = value < 0 ? -1 : 1;
   const [mantissa, exponent] = Math.abs(value).toExponential().split('e') as [string, string];
   const shifted = Number(`${mantissa}e${Number(exponent) + decimals}`);
+  // Magnitudes this large have no fractional part at the requested precision;
+  // shifting would overflow to Infinity and produce NaN.
+  if (!Number.isFinite(shifted)) return value;
   const rounded = Math.floor(shifted + 0.5);
   const result = Number(`${rounded}e-${decimals}`);
   return result === 0 ? 0 : sign * result;

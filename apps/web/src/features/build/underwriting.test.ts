@@ -83,6 +83,17 @@ describe('underwrite', () => {
     expect(noLots.breakEvenPerLot).toBeNull();
   });
 
+  it('grosses up break-even when selling costs are a percent of revenue', () => {
+    // Fixed costs 1,350,000; selling 5% of revenue (90,000 at 1,800,000).
+    // Break-even R solves R - 1,350,000 - 0.05R = 0 -> R = 1,350,000 / 0.95.
+    const u = underwrite({ ...base, selling: 90_000, sellingCostPct: 5 });
+    expect(u.breakEvenRevenue).toBeCloseTo(1_350_000 / 0.95, 6);
+    expect(u.breakEvenPerLot).toBeCloseTo(1_350_000 / 0.95 / 10, 6);
+    // 100% selling costs: no revenue breaks even.
+    expect(underwrite({ ...base, sellingCostPct: 100 }).breakEvenRevenue).toBeNull();
+    expect(underwrite({ ...base, sellingCostPct: 100 }).breakEvenPerLot).toBeNull();
+  });
+
   it('computes payback years from the cumulative cash flow', () => {
     // Cash out for 18 months, back to zero at month 24 -> 2 years.
     const cumulative: number[] = Array.from({ length: 25 }, (_, m) => (m < 24 ? -100_000 : 5_000));

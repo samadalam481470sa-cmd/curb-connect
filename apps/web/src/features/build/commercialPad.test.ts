@@ -65,7 +65,9 @@ describe('commercialPad', () => {
     const totalCost = 500_000 + 80_000 * padAcres + 3_000_000 + 150_000 + 100_000;
     expect(r.underwriting.totalCost).toBeCloseTo(totalCost, 6);
     expect(r.underwriting.profit).toBeCloseTo(5_000_000 - totalCost, 6);
-    expect(r.underwriting.breakEvenRevenue).toBeCloseTo(totalCost, 6);
+    // Selling is 3% of revenue, so break-even grosses up the fixed costs:
+    // (totalCost - selling) / 0.97, not totalCost at the entered revenue.
+    expect(r.underwriting.breakEvenRevenue).toBeCloseTo((totalCost - 150_000) / 0.97, 6);
     expect(r.underwriting.complete).toBe(true);
     // Peak equity = all-in cost in pad mode (no monthly cash flow).
     expect(r.underwriting.peakCash).toBeCloseTo(totalCost, 6);

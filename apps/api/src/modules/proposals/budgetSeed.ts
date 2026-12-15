@@ -21,12 +21,20 @@ function str(v: unknown): string | null {
 }
 
 function minorFromDecimalString(v: unknown): number | null {
-  if (typeof v === 'number' && Number.isFinite(v)) return Math.round(v * 100);
-  if (typeof v === 'string' && v.trim()) {
-    const n = Number(v);
-    return Number.isFinite(n) ? Math.round(n * 100) : null;
-  }
-  return null;
+  // Exact decimal dollars -> minor units, half-up; never through a float
+  // ("1.005" is 101 cents, where float math gives 100.4999… -> 100).
+  if (typeof v !== 'number' && typeof v !== 'string') return null;
+  if (typeof v === 'number' && !Number.isFinite(v)) return null;
+  const match = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(v).trim());
+  if (!match) return null;
+  const fraction = match[3] ?? '';
+  const exponent = Number(match[4] ?? 0) - fraction.length + 2;
+  let numerator = BigInt(match[2]! + fraction);
+  let denominator = 1n;
+  if (exponent >= 0) numerator *= 10n ** BigInt(exponent);
+  else denominator *= 10n ** BigInt(-exponent);
+  const rounded = (numerator * 2n + denominator) / (denominator * 2n);
+  return Number(match[1] === '-' ? -rounded : rounded);
 }
 
 /** One estimate line -> budget line, or null when it carries no usable priced amount. */

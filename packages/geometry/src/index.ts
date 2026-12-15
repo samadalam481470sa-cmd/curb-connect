@@ -3,7 +3,7 @@
 // happens only at boundaries. See docs/adr/0005 and README.md (calculation specification).
 
 /** Bump when a geometric algorithm or validation rule changes; stored with every geometry revision. */
-export const GEOMETRY_VERSION = '1.0.0';
+export const GEOMETRY_VERSION = '1.0.1';
 
 export * from './numeric';
 export * from './units';

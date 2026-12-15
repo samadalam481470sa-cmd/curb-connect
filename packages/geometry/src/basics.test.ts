@@ -38,6 +38,7 @@ import {
   compareStrings,
   interiorPoint,
   segmentsIntersect,
+  segmentsProperlyCross,
   GEOMETRY_VERSION,
 } from './index';
 
@@ -356,5 +357,48 @@ describe('WGS84 tangent-plane projection', () => {
   it('rejects invalid coordinates', () => {
     expect(() => tangentPlane({ lon: 0, lat: 91 })).toThrow(GeometryError);
     expect(() => meanLonLat([])).toThrow(GeometryError);
+  });
+});
+
+describe('audit fixes: tolerance scaling, overflow and validation', () => {
+  it('finds a crossing of a long segment and a short segment near an endpoint', () => {
+    // The segments cross at (500, 0), 0.5 mm from the long segment's endpoint.
+    // Scaling the endpoint distance by the long segment hid the crossing.
+    const a = { x: 499.9995, y: 0 };
+    const b = { x: 1500, y: 0 };
+    const c = { x: 500, y: -1 };
+    const d = { x: 500, y: 1 };
+    expect(segmentsProperlyCross(a, b, c, d, 1e-6)).toBe(true);
+    expect(segmentsIntersect(a, b, c, d, 1e-6)).toBe(true);
+  });
+  it('rounds huge magnitudes without overflowing to NaN', () => {
+    expect(roundHalfAwayFromZero(1e308, 2)).toBe(1e308);
+    expect(roundHalfAwayFromZero(-1e308, 2)).toBe(-1e308);
+  });
+  it('rejects an unknown unit instead of returning NaN', () => {
+    expect(() => toSI(5, 'furlong' as never)).toThrow(/unknown unit/);
+    expect(() => fromSI(5, 'furlong' as never)).toThrow(/unknown unit/);
+  });
+  it('trueEdgeLength validates inputs and clamps the cosine', () => {
+    expect(() => trueEdgeLength(-10, 0.5, 1)).toThrow(GeometryError);
+    expect(() => trueEdgeLength(10, -0.5, 1)).toThrow(GeometryError);
+    // cos = 2 is impossible; clamped to the fall-line factor sqrt(1.25).
+    close(trueEdgeLength(10, 0.5, 2), 10 * Math.sqrt(1.25));
+  });
+  it('unproject wraps longitude at the antimeridian and refuses a pole origin', () => {
+    const plane = tangentPlane({ lon: 179.999, lat: 0 });
+    const p = plane.unproject({ x: 500, y: 0 });
+    expect(p.lon).toBeLessThan(-179.99);
+    expect(p.lon).toBeGreaterThan(-180);
+    close(plane.project(p).x, 500, 1e-9);
+    expect(() => tangentPlane({ lon: 0, lat: 90 }).unproject({ x: 100, y: 0 })).toThrow(/pole/);
+  });
+  it('meanLonLat averages across the antimeridian, not through zero', () => {
+    const m = meanLonLat([
+      { lon: 179.999, lat: 10 },
+      { lon: -179.999, lat: 12 },
+    ]);
+    expect(Math.abs(m.lon)).toBeGreaterThan(179.99);
+    expect(m.lat).toBe(11);
   });
 });

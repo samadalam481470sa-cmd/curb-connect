@@ -8,7 +8,7 @@
 import { at, GeometryError, isFiniteNumber } from './numeric';
 import { cross, distance, type Point } from './polygon';
 
-export const CALIBRATION_VERSION = '1.0.0';
+export const CALIBRATION_VERSION = '1.0.1';
 
 export type CalibrationFailure =
   | 'invalid_input'
@@ -101,6 +101,21 @@ function fail(
   return { status: 'failed', method, reason, message };
 }
 
+function validOptions(o: typeof DEFAULTS): boolean {
+  return (
+    isFiniteNumber(o.pixelSigma) &&
+    o.pixelSigma >= 0 &&
+    isFiniteNumber(o.minPixelSpan) &&
+    o.minPixelSpan >= 0 &&
+    isFiniteNumber(o.minPlaneSpan) &&
+    o.minPlaneSpan >= 0 &&
+    isFiniteNumber(o.referenceSigma) &&
+    o.referenceSigma >= 0 &&
+    isFiniteNumber(o.maxReprojectionError) &&
+    o.maxReprojectionError >= 0
+  );
+}
+
 function finitePoints(points: readonly Point[]): boolean {
   return points.every((p) => isFiniteNumber(p.x) && isFiniteNumber(p.y));
 }
@@ -114,6 +129,7 @@ export function calibrateReferenceScale(
 ): Calibration {
   const o = { ...DEFAULTS, ...options };
   if (
+    !validOptions(o) ||
     !finitePoints([pixelA, pixelB]) ||
     !(realLengthMeters > 0) ||
     !isFiniteNumber(realLengthMeters)
@@ -156,11 +172,16 @@ export function calibrateReferenceScale(
 export function solveLinear(a: number[][], b: number[]): number[] | null {
   const n = b.length;
   const m = a.map((row, i) => [...row, b[i] as number]);
+  // Singularity is relative to the matrix scale: a well-conditioned system
+  // scaled by 1e-13 is still solvable, and a huge near-singular one is not.
+  let scale = 0;
+  for (const row of a) for (const v of row) scale = Math.max(scale, Math.abs(v));
+  if (!(scale > 0) || !Number.isFinite(scale)) return null;
   for (let col = 0; col < n; col++) {
     let piv = col;
     for (let r = col + 1; r < n; r++)
       if (Math.abs(at(at(m, r), col)) > Math.abs(at(at(m, piv), col))) piv = r;
-    if (Math.abs(at(at(m, piv), col)) < 1e-12) return null;
+    if (Math.abs(at(at(m, piv), col)) < 1e-12 * scale) return null;
     [m[col], m[piv]] = [at(m, piv), at(m, col)];
     const pr = at(m, col);
     for (let r = col + 1; r < n; r++) {
@@ -238,6 +259,7 @@ export function calibrateHomography(
 ): Calibration {
   const o = { ...DEFAULTS, ...options };
   if (
+    !validOptions(o) ||
     image.length < 4 ||
     image.length !== plane.length ||
     !finitePoints(image) ||
@@ -355,12 +377,14 @@ export function measureLength(cal: Calibration, a: Point, b: Point): Measurement
   if (!pa || !pb) return { state: 'unknown', reason: 'point is outside the calibrated plane' };
   const value = distance(pa, pb);
   if (cal.method === 'reference_scale') {
-    const px = distance(a, b);
-    const clickRel = px > 0 ? (Math.SQRT2 * cal.pixelSigma) / px : 0;
+    // Scale error grows with the length; click error is a constant
+    // sqrt(2) * sigmaPx in pixels, converted at metersPerPixel. It does not
+    // vanish for a zero-length measurement.
+    const clickSigma = Math.SQRT2 * cal.pixelSigma * cal.metersPerPixel;
     return {
       state: 'known',
       value,
-      sigma: value * Math.hypot(cal.scaleRelativeSigma, clickRel),
+      sigma: Math.hypot(value * cal.scaleRelativeSigma, clickSigma),
       unit: 'm',
       method: 'reference_scale',
     };

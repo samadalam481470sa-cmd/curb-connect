@@ -43,7 +43,9 @@ describe('unionLonLatRings', () => {
     const u = unionLonLatRings([square, overlap]);
     expect(u.length).toBeGreaterThanOrEqual(1);
     const expected =
-      geodesicArea(square) + geodesicArea(overlap) - totalArea(intersectLonLatRings(square, overlap));
+      geodesicArea(square) +
+      geodesicArea(overlap) -
+      totalArea(intersectLonLatRings(square, overlap));
     expect(totalArea(u)).toBeCloseTo(expected, -3);
   });
 
@@ -97,5 +99,13 @@ describe('bufferLonLatRing', () => {
   it('throws for too few vertices', () => {
     expect(() => bufferLonLatRing(square.slice(0, 2), 10)).toThrow(/at least 3 vertices/);
     expect(() => unionLonLatRings([square.slice(0, 2)])).toThrow(/at least 3 vertices/);
+  });
+});
+
+describe('audit fixes: holes are refused, not dropped', () => {
+  it('difference that would leave a hole throws instead of returning the outer ring', () => {
+    // square minus the strictly-inside ring is a donut: outer area alone would
+    // overstate the result by the hole area.
+    expect(() => differenceLonLatRings(square, inside)).toThrow(/interior rings \(holes\)/);
   });
 });

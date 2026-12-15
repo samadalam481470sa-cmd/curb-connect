@@ -540,11 +540,12 @@ export function LandFeasibility({
         carryMonths: dealMonths,
         financing: result.interest,
         revenue: result.revenue,
+        sellingCostPct: plan === 'build_hold' ? 0 : revenue.sellingCostPct,
         peakEquity: result.peakEquity,
         durationMonths: dealMonths,
         cumulativeByMonth: result.months.map((m) => m.cumulative),
       }),
-    [landPrice, result, hoaMonthly, dealMonths],
+    [landPrice, result, hoaMonthly, dealMonths, plan, revenue.sellingCostPct],
   );
   // Farm scenario + short-stay case: pure math on the same run, contractor-entered rates.
   const farm = useMemo(
@@ -633,11 +634,12 @@ export function LandFeasibility({
           carryMonths: dealMonths,
           financing: result.interest,
           revenue: result.revenue,
+          sellingCostPct: plan === 'build_hold' ? 0 : revenue.sellingCostPct,
           peakEquity: result.peakEquity,
           durationMonths: dealMonths,
         }),
       })),
-    [phased, landPrice, result, hoaMonthly, subPlan.lots.length, dealMonths],
+    [phased, landPrice, result, hoaMonthly, subPlan.lots.length, dealMonths, plan, revenue.sellingCostPct],
   );
   useEffect(() => {
     if (!playing || playMonthClamped >= dealMonths) return;
@@ -887,7 +889,7 @@ export function LandFeasibility({
             label: 'Equity multiple (estimate)',
             value: uw.equityMultiple === null ? '—' : `${uw.equityMultiple.toFixed(2)}×`,
           },
-          { label: 'Break-even revenue (estimate)', value: money(uw.breakEvenRevenue) },
+          { label: 'Break-even revenue (estimate)', value: uw.breakEvenRevenue === null ? '—' : money(uw.breakEvenRevenue) },
           {
             label: 'Break-even price per lot (estimate)',
             value: uw.breakEvenPerLot === null ? '—' : money(uw.breakEvenPerLot),
@@ -1903,7 +1905,7 @@ export function LandFeasibility({
                 </div>
                 <div>
                   <span>Break-even revenue (est.)</span>
-                  <strong>{money(uw.breakEvenRevenue)}</strong>
+                  <strong>{uw.breakEvenRevenue === null ? '—' : money(uw.breakEvenRevenue)}</strong>
                 </div>
                 <div>
                   <span>Break-even per lot (est.)</span>
@@ -2326,7 +2328,7 @@ export function LandFeasibility({
                   </div>
                   <div>
                     <span>Break-even sale value (est.)</span>
-                    <strong>{money(pad.underwriting.breakEvenRevenue)}</strong>
+                    <strong>{pad.underwriting.breakEvenRevenue === null ? '—' : money(pad.underwriting.breakEvenRevenue)}</strong>
                   </div>
                 </div>
               ) : null}

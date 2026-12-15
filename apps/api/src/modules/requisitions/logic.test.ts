@@ -29,6 +29,11 @@ describe('requisitionTotalMinor', () => {
       ]),
     ).toBe(47_500);
   });
+  it('fractional quantity prices exactly (1.005 x 100 = 101, not float 100)', () => {
+    expect(
+      requisitionTotalMinor([{ label: 'Sand', quantity: 1.005, unit: 'yd3', unitPriceMinor: 100 }]),
+    ).toBe(101);
+  });
   it('nothing priced -> null', () => {
     expect(requisitionTotalMinor([{ label: 'X', quantity: 1, unit: 'ea', unitPriceMinor: null }])).toBeNull();
   });
@@ -46,6 +51,13 @@ describe('computeBackorders', () => {
     expect(r[0]).toMatchObject({ receivedQty: 60, backorderedQty: 40, fullyReceived: false });
     expect(r[1]).toMatchObject({ receivedQty: 20, backorderedQty: 0, fullyReceived: true });
     expect(r[2]).toMatchObject({ receivedQty: 0, backorderedQty: 5, fullyReceived: false });
+  });
+  it('fractional backorder subtracts exactly (0.3 - 0.1 = 0.2)', () => {
+    const r = computeBackorders(
+      [{ lineIndex: 0, label: 'Sand', orderedQty: 0.3 }],
+      new Map([[0, 0.1]]),
+    );
+    expect(r[0]?.backorderedQty).toBe(0.2);
   });
   it('over-receipt never goes negative', () => {
     const r = computeBackorders(lines, new Map([[0, 120]]));

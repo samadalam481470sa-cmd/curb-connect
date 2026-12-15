@@ -17,6 +17,12 @@ export interface UnderwritingInputs {
   /** Interest carry on cash out. */
   financing: number;
   revenue: number;
+  /**
+   * Selling costs as a percent of revenue, when `selling` was derived that way.
+   * Break-even then grosses up: revenue must cover the fixed costs plus selling
+   * percent of itself. Omit when selling is a fixed dollar figure.
+   */
+  sellingCostPct?: number;
   /** Deepest cash-out point from the monthly cash flow (peak equity needed). */
   peakEquity: number;
   /** Whole deal length in months, for the annualized return. */
@@ -46,8 +52,12 @@ export interface UnderwritingResult {
   /** Annualized return implied by the equity multiple over the deal length; null when it cannot be computed. */
   annualizedReturnPct: number | null;
   peakCash: number;
-  /** Revenue at which profit is exactly zero (the all-in cost). */
-  breakEvenRevenue: number;
+  /**
+   * Revenue at which profit is exactly zero. When selling costs are a percent of
+   * revenue this is fixed costs / (1 - pct/100), not the all-in cost at the
+   * entered revenue. Null when selling percent is 100 or more (no revenue breaks even).
+   */
+  breakEvenRevenue: number | null;
   /** Break-even revenue spread over the lots; null when there are no lots. */
   breakEvenPerLot: number | null;
   /**
@@ -94,6 +104,15 @@ export function underwrite(u: UnderwritingInputs): UnderwritingResult {
   const returnOnCostPct = totalCost > 0 ? (profit / totalCost) * 100 : null;
   const equityMultiple = peakEquity > 0 ? (peakEquity + profit) / peakEquity : null;
   const durationMonths = nonNeg(u.durationMonths);
+  const sellingCostPct = nonNeg(u.sellingCostPct ?? 0);
+  const breakEvenRevenue =
+    sellingCostPct >= 100
+      ? totalCost - selling > 0
+        ? null
+        : 0
+      : sellingCostPct > 0
+        ? (totalCost - selling) / (1 - sellingCostPct / 100)
+        : totalCost;
   const annualizedReturnPct =
     equityMultiple !== null && equityMultiple > 0 && durationMonths > 0
       ? (Math.pow(equityMultiple, 12 / durationMonths) - 1) * 100
@@ -114,8 +133,11 @@ export function underwrite(u: UnderwritingInputs): UnderwritingResult {
     equityMultiple,
     annualizedReturnPct,
     peakCash: peakEquity,
-    breakEvenRevenue: totalCost,
-    breakEvenPerLot: Math.max(0, Math.floor(u.lotCount)) > 0 ? totalCost / Math.floor(u.lotCount) : null,
+    breakEvenRevenue,
+    breakEvenPerLot:
+      breakEvenRevenue !== null && Math.max(0, Math.floor(u.lotCount)) > 0
+        ? breakEvenRevenue / Math.floor(u.lotCount)
+        : null,
     paybackYears: paybackYearsFromCumulative(u.cumulativeByMonth),
     complete: revenue > 0 && totalCost > 0,
   };

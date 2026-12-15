@@ -171,7 +171,7 @@ export function planSubdivision(
     grossAcres,
     roadAllowanceAcres,
     roadAcres: roadSqft / SQFT_PER_ACRE,
-    netAcres: (grossSqft - roadSqft) / SQFT_PER_ACRE,
+    netAcres: (grossSqft - Math.max(roadSqft, (grossSqft * roadsAllowancePct) / 100)) / SQFT_PER_ACRE,
     avgLotSqft,
     densityLotsPerAcre: grossAcres > 0 ? count / grossAcres : 0,
     note:

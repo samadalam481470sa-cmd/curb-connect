@@ -4,6 +4,7 @@ import {
   countElbows,
   countTees,
   estimateTotals,
+  formatFeetInches,
   lineTotalMinor,
   laborHoursFromTakeoff,
   measureRun,
@@ -279,5 +280,13 @@ describe('deterministic estimate', () => {
         points: [{ x: 0, y: 0, z: 0 }],
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('formatFeetInches', () => {
+  it('carries rounded-up inches into feet', () => {
+    // 3657 mm = 143.98 in = 11 ft 11.98 in, which displays as 12 ft 0.0 in.
+    expect(formatFeetInches(3657)).toBe('12′ 0.0″');
+    expect(formatFeetInches(304.8)).toBe('1′ 0.0″');
   });
 });

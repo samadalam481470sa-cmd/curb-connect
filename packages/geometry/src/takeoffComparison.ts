@@ -5,7 +5,9 @@ export function markPlanPixelDifferences(earlier: Uint8ClampedArray, current: Ui
   const overlay = new Uint8ClampedArray(earlier.length);
   let addedPixels = 0;
   let removedPixels = 0;
+  // Transparent pixels are not ink, whatever their (premultiplied) RGB says.
   const filled = (pixels: Uint8ClampedArray, index: number) =>
+    (pixels[index + 3] ?? 255) >= 128 &&
     Math.min(pixels[index] ?? 255, pixels[index + 1] ?? 255, pixels[index + 2] ?? 255) < 220;
   for (let index = 0; index < earlier.length; index += 4) {
     const oldInk = filled(earlier, index);
@@ -47,6 +49,26 @@ export function takeoffComparisonLayout(
   current: SheetSize,
   alignment: Alignment,
 ) {
+  for (const sheet of [earlier, current]) {
+    if (
+      !Number.isFinite(sheet.widthPoints) ||
+      sheet.widthPoints <= 0 ||
+      !Number.isFinite(sheet.heightPoints) ||
+      sheet.heightPoints <= 0 ||
+      !Number.isFinite(sheet.rotation)
+    ) {
+      throw new RangeError('Both drawings need a positive sheet size and a finite rotation.');
+    }
+  }
+  if (
+    !Number.isFinite(alignment.offsetX) ||
+    !Number.isFinite(alignment.offsetY) ||
+    !Number.isFinite(alignment.scale) ||
+    alignment.scale <= 0 ||
+    !Number.isFinite(alignment.rotation)
+  ) {
+    throw new RangeError('The drawing alignment needs finite offsets and a positive scale.');
+  }
   const currentRotation = (current.rotation + alignment.rotation) % 360;
   const earlierSize = drawingSize(earlier, earlier.rotation, 1);
   const currentSize = drawingSize(current, currentRotation, alignment.scale);
@@ -61,14 +83,14 @@ export function takeoffComparisonLayout(
     earlier: {
       scale: pixelsPerPoint,
       rotation: earlier.rotation,
-      x: -minX * pixelsPerPoint,
-      y: -minY * pixelsPerPoint,
+      x: -minX * pixelsPerPoint + 0,
+      y: -minY * pixelsPerPoint + 0,
     },
     current: {
       scale: pixelsPerPoint * alignment.scale,
       rotation: currentRotation,
-      x: (alignment.offsetX - minX) * pixelsPerPoint,
-      y: (alignment.offsetY - minY) * pixelsPerPoint,
+      x: (alignment.offsetX - minX) * pixelsPerPoint + 0,
+      y: (alignment.offsetY - minY) * pixelsPerPoint + 0,
     },
   };
 }

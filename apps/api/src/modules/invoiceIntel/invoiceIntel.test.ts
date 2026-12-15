@@ -81,6 +81,7 @@ describe('extraction', () => {
     expect(parseMoney('(50.00)')).toBe(-5000);
     expect(parseMoney('12.00 CR')).toBe(-1200);
     expect(parseMoney('1.234,50')).toBe(123450);
+    expect(parseMoney('1.005')).toBe(101); // exact half-up, not float 100
     expect(parseMoney('abc')).toBeNull();
     expect(parseDate('11/05/2026')).toEqual({ iso: '2026-11-05', ambiguous: true });
     expect(parseDate('25/11/2026').iso).toBe('2026-11-25');

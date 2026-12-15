@@ -83,7 +83,13 @@ describe('repairRing', () => {
   });
 
   it('refuses zero-area and non-finite rings', () => {
-    expect(repairRing([{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 10, y: 0 }]).ok).toBe(false);
+    expect(
+      repairRing([
+        { x: 0, y: 0 },
+        { x: 5, y: 0 },
+        { x: 10, y: 0 },
+      ]).ok,
+    ).toBe(false);
     expect(
       repairRing([
         { x: 0, y: 0 },
@@ -106,5 +112,19 @@ describe('repairLonLatRing', () => {
     expect(r.ok).toBe(true);
     expect(r.ring).toHaveLength(3);
     expect(r.actions.join(' ')).toMatch(/self-intersection/);
+  });
+});
+
+describe('audit fixes: crossing point at small scales', () => {
+  it('finds the crossing of very short segments', () => {
+    const p = segmentCrossingPoint(
+      { x: 0, y: 0 },
+      { x: 1e-7, y: 1e-7 },
+      { x: 0, y: 1e-7 },
+      { x: 1e-7, y: 0 },
+    );
+    expect(p).not.toBeNull();
+    expect(p!.x).toBeCloseTo(5e-8, 15);
+    expect(p!.y).toBeCloseTo(5e-8, 15);
   });
 });

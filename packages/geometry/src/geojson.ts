@@ -28,7 +28,12 @@ function parsePosition(value: unknown, label: string): LonLat {
     throw new GeometryError('invalid_argument', `${label} is not a [lon, lat] pair`);
   }
   const [lon, lat] = value as unknown[];
-  if (typeof lon !== 'number' || typeof lat !== 'number' || !isFiniteNumber(lon) || !isFiniteNumber(lat)) {
+  if (
+    typeof lon !== 'number' ||
+    typeof lat !== 'number' ||
+    !isFiniteNumber(lon) ||
+    !isFiniteNumber(lat)
+  ) {
     throw new GeometryError('invalid_argument', `${label} has non-numeric coordinates`);
   }
   if (Math.abs(lon) > 180 || Math.abs(lat) > 90) {
@@ -45,6 +50,18 @@ function parsePolygonRings(coordinates: unknown, label: string): LonLat[][] {
   if (!Array.isArray(coordinates)) {
     throw new GeometryError('invalid_argument', `${label} has no coordinate rings`);
   }
+  if (coordinates.length === 0) {
+    throw new GeometryError('invalid_argument', `${label} has no coordinate rings`);
+  }
+  if (coordinates.length > 1) {
+    // Interior rings are holes. Returning a hole as another polygon would add
+    // its area instead of subtracting it, so the feature is skipped with a
+    // recorded reason (see parseGeoJsonPolygons) rather than mismeasured.
+    throw new GeometryError(
+      'invalid_argument',
+      `${label} has interior rings (holes), which are not supported`,
+    );
+  }
   const rings: LonLat[][] = [];
   for (const [ri, rawRing] of coordinates.entries()) {
     if (!Array.isArray(rawRing) || rawRing.length < 4) {
@@ -59,7 +76,9 @@ function parsePolygonRings(coordinates: unknown, label: string): LonLat[][] {
         `${label} ring ${ri + 1} has more than ${MAX_GEOJSON_VERTICES} vertices`,
       );
     }
-    const ring = (rawRing as unknown[]).map((pos, i) => parsePosition(pos, `${label} ring ${ri + 1} vertex ${i + 1}`));
+    const ring = (rawRing as unknown[]).map((pos, i) =>
+      parsePosition(pos, `${label} ring ${ri + 1} vertex ${i + 1}`),
+    );
     const first = ring[0]!;
     const last = ring[ring.length - 1]!;
     if (first.lon !== last.lon || first.lat !== last.lat) {
@@ -147,7 +166,11 @@ export function parseGeoJsonPolygons(input: unknown): GeoJsonImport {
         polygons.push(ring);
       }
     } catch (e) {
-      errors.push(e instanceof GeometryError ? `${label}: ${e.message}` : `${label}: unreadable geometry — skipped.`);
+      errors.push(
+        e instanceof GeometryError
+          ? `${label}: ${e.message}`
+          : `${label}: unreadable geometry — skipped.`,
+      );
     }
   }
   return { polygons, errors };

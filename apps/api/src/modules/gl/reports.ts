@@ -119,8 +119,20 @@ export function balanceSheet(
   postedLines: readonly GlLineForCalc[],
 ): BalanceSheet {
   const tb = trialBalance(accounts, postedLines);
+  // Sum by account type, not by each account's normal balance: a contra
+  // account (e.g. accumulated depreciation, an asset with a credit normal
+  // balance) must subtract from its type total, not add to it.
   const sum = (type: GlAccountType) =>
-    tb.rows.filter((r) => r.type === type).reduce((s, r) => s + r.balanceMinor, 0);
+    tb.rows
+      .filter((r) => r.type === type)
+      .reduce(
+        (s, r) =>
+          s +
+          (type === 'asset' || type === 'expense'
+            ? r.totalDebitsMinor - r.totalCreditsMinor
+            : r.totalCreditsMinor - r.totalDebitsMinor),
+        0,
+      );
   const assetsMinor = sum('asset');
   const liabilitiesMinor = sum('liability');
   const equityMinor = sum('equity');
@@ -161,8 +173,9 @@ export function profitLoss(
   const tb = trialBalance(accounts, postedLines);
   const incomeRows = tb.rows.filter((r) => r.type === 'income');
   const expenseRows = tb.rows.filter((r) => r.type === 'expense');
-  const incomeMinor = incomeRows.reduce((s, r) => s + r.balanceMinor, 0);
-  const expenseMinor = expenseRows.reduce((s, r) => s + r.balanceMinor, 0);
+  // Type-signed, like the balance sheet: contra income/expense accounts subtract.
+  const incomeMinor = incomeRows.reduce((s, r) => s + r.totalCreditsMinor - r.totalDebitsMinor, 0);
+  const expenseMinor = expenseRows.reduce((s, r) => s + r.totalDebitsMinor - r.totalCreditsMinor, 0);
   return {
     incomeMinor,
     expenseMinor,

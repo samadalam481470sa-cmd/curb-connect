@@ -391,7 +391,7 @@ export async function searchPoolRadar(
       // Same permit can be published more than once in a feed or data refresh.
       const permits = [...new Map(raw.map((p) => [p.source + ':' + p.permitNumber, p])).values()];
       const poolPermits = permits.filter(isPoolPermit).length;
-      const fencePermits = permits.filter(isFencePermit).length;
+      const fencePermits = permits.filter((p) => !isPoolPermit(p) && isFencePermit(p)).length;
       const searchable = permits.filter((p) => searchableText(p).trim().length > 0).length;
       const latest =
         permits

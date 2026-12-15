@@ -23,6 +23,16 @@ export function computeTakeoffArea(
   scale: number,
   sheet: { widthPoints: number; heightPoints: number },
 ) {
+  if (
+    !Number.isFinite(scale) ||
+    scale <= 0 ||
+    !Number.isFinite(sheet.widthPoints) ||
+    sheet.widthPoints <= 0 ||
+    !Number.isFinite(sheet.heightPoints) ||
+    sheet.heightPoints <= 0
+  ) {
+    throw new RangeError('The calibrated area is out of range.');
+  }
   for (const ring of [exterior, ...holes]) {
     if (
       ring.some(({ x, y }) => x < 0 || y < 0 || x > sheet.widthPoints || y > sheet.heightPoints)

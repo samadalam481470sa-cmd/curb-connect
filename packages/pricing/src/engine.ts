@@ -21,8 +21,10 @@ import {
   dec,
   type DecimalInput,
   fmt,
+  minorDigits,
   type Money,
   money,
+  nonNegative,
   ONE,
   PricingDecimal,
   PricingError,
@@ -261,14 +263,32 @@ export function priceEstimate(input: EstimateInput): EstimateResult {
       throw new PricingError('duplicate_line', `duplicate line code ${l.code}`);
     codes.add(l.code);
   }
+  for (const sc of input.surcharges ?? []) {
+    for (const target of sc.appliesTo ?? []) {
+      if (!codes.has(target))
+        throw new PricingError(
+          'unknown_line',
+          `surcharge ${sc.code} targets unknown line ${target}`,
+        );
+    }
+  }
 
   // 1. Line extensions per scenario.
   const logs = triple(() => new RoundingLog(currency));
   let pending = false;
   let bounded = false;
   const lines: PricedLine[] = input.lines.map((l) => {
+    // firm is false whenever ANY input is bounded, including on an excluded optional line.
+    if (isBounded(l.quantity) || isBounded(l.unitRate)) bounded = true;
     const unresolved = l.quantity === null || l.unitRate === null;
     if (unresolved) {
+      // A present quantity/rate must still be a valid non-negative value in every scenario.
+      for (const s of SCENARIOS) {
+        if (l.quantity !== null)
+          nonNegative(scenarioValue(l.quantity, s, `${l.code}.quantity`), `${l.code}: quantity`);
+        if (l.unitRate !== null)
+          nonNegative(scenarioValue(l.unitRate, s, `${l.code}.unitRate`), `${l.code}: unitRate`);
+      }
       const reason =
         l.unresolvedReason ?? (l.quantity === null ? 'quantity unknown' : 'no approved unit rate');
       if (l.critical) {
@@ -310,12 +330,13 @@ export function priceEstimate(input: EstimateInput): EstimateResult {
         unresolvedReason: reason,
       };
     }
-    if (isBounded(l.quantity) || isBounded(l.unitRate)) bounded = true;
     const q = triple((s) => scenarioValue(l.quantity as ValueInput, s, `${l.code}.quantity`));
     const r = triple((s) => scenarioValue(l.unitRate as ValueInput, s, `${l.code}.unitRate`));
     for (const s of SCENARIOS) {
       if (q[s].isNegative() && !q[s].isZero())
         throw new PricingError('negative_value', `${l.code}: quantity must be >= 0`);
+      if (r[s].isNegative() && !r[s].isZero())
+        throw new PricingError('negative_value', `${l.code}: unitRate must be >= 0`);
     }
     const ext = triple((s) =>
       money(logs[s].round('line_extension', l.code, q[s].times(r[s])), currency),
@@ -339,7 +360,7 @@ export function priceEstimate(input: EstimateInput): EstimateResult {
   });
   for (const sc of input.surcharges ?? []) if (isBounded(sc.rate)) bounded = true;
 
-  const rangeDrivers = computeRangeDrivers(input);
+  const rangeDrivers = computeRangeDrivers(input, currency);
 
   if (pending) {
     return {
@@ -463,7 +484,11 @@ function breakdown(
         : dec(d.value, `${d.code}.value`);
     if (raw.isNegative())
       throw new PricingError('negative_value', `${d.code}: discount must be >= 0`);
-    const amount = PricingDecimal.min(log.round('discount', d.code, raw), running);
+    // Cap before rounding so the rounding log records the amount actually applied.
+    const amount = PricingDecimal.min(
+      log.round('discount', d.code, PricingDecimal.min(raw, running)),
+      running,
+    );
     running = running.minus(amount);
     return { code: d.code, amount: m(amount), reason: d.reason };
   });
@@ -474,7 +499,7 @@ function breakdown(
     const min = log.round(
       'minimum_charge',
       'minimum_charge',
-      dec(policy.minimumCharge, 'minimumCharge'),
+      nonNegative(policy.minimumCharge, 'minimumCharge'),
     );
     if (running.lt(min)) {
       minAdj = min.minus(running);
@@ -539,7 +564,8 @@ function breakdown(
 }
 
 /** One-at-a-time swings of each bounded input on direct cost (unrounded, then rounded for display). */
-function computeRangeDrivers(input: EstimateInput): RangeDriver[] {
+function computeRangeDrivers(input: EstimateInput, currency: Currency): RangeDriver[] {
+  const digits = minorDigits(currency);
   const drivers: { d: RangeDriver; swing: PricingDecimal }[] = [];
   for (const l of input.lines) {
     if (l.quantity === null || l.unitRate === null) continue;
@@ -557,7 +583,7 @@ function computeRangeDrivers(input: EstimateInput): RangeDriver[] {
           lineCode: l.code,
           input: which,
           reason: v.reason,
-          directCostSwing: swing.toDecimalPlaces(2).toFixed(2),
+          directCostSwing: swing.toDecimalPlaces(digits).toFixed(digits),
         },
       });
     }
@@ -589,11 +615,15 @@ function computeRangeDrivers(input: EstimateInput): RangeDriver[] {
         lineCode: sc.code,
         input: 'surcharge',
         reason: sc.rate.reason,
-        directCostSwing: swing.toDecimalPlaces(2).toFixed(2),
+        directCostSwing: swing.toDecimalPlaces(digits).toFixed(digits),
       },
     });
   }
   return drivers
-    .sort((a, b) => b.swing.comparedTo(a.swing) || (a.d.lineCode < b.d.lineCode ? -1 : 1))
+    .sort(
+      (a, b) =>
+        b.swing.comparedTo(a.swing) ||
+        (a.d.lineCode < b.d.lineCode ? -1 : a.d.lineCode > b.d.lineCode ? 1 : 0),
+    )
     .map((x) => x.d);
 }

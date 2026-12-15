@@ -240,10 +240,15 @@ export function previewReschedule(input: {
   let unchangedCount = undatedCount;
 
   for (const frame of ordered) {
-    const crewCap = frame.crewId ? input.crewCapacity.get(frame.crewId) : undefined;
-    const machineCap = frame.machineName
+    const rawCrewCap = frame.crewId ? input.crewCapacity.get(frame.crewId) : undefined;
+    const rawMachineCap = frame.machineName
       ? input.machineCapacity.get(frame.machineName)
       : undefined;
+    // A non-positive capacity is not a usable entered capacity: enforcing it
+    // would push the frame years out and still place it over capacity.
+    const crewCap = rawCrewCap !== undefined && rawCrewCap > 0 ? rawCrewCap : undefined;
+    const machineCap =
+      rawMachineCap !== undefined && rawMachineCap > 0 ? rawMachineCap : undefined;
     if (frame.crewId && crewCap === undefined) {
       missingInputs.add(
         `Crew capacity not entered for ${input.crewNames.get(frame.crewId) ?? 'a crew'} — crew limit not enforced.`,
@@ -398,6 +403,7 @@ export function buildForecastLines(input: {
       entry.count += 1;
       if (measurement.quantity === null) {
         entry.missing.add('A takeoff measurement has no quantity (sheet not calibrated).');
+        grouped.set(key, entry);
         continue;
       }
       const waste = line.wastePercent ?? input.wastePercent;

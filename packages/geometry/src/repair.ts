@@ -31,7 +31,10 @@ export function segmentCrossingPoint(a: Point, b: Point, c: Point, d: Point): Po
   const sx = d.x - c.x;
   const sy = d.y - c.y;
   const denom = rx * sy - ry * sx;
-  if (Math.abs(denom) < 1e-12) return null;
+  // Relative to the segment lengths: an absolute threshold misses crossings
+  // of very short segments and accepts near-parallel huge ones.
+  const scale = Math.hypot(rx, ry) * Math.hypot(sx, sy);
+  if (scale === 0 || Math.abs(denom) < 1e-12 * scale) return null;
   const qpx = c.x - a.x;
   const qpy = c.y - a.y;
   const t = (qpx * sy - qpy * sx) / denom;
@@ -65,7 +68,11 @@ export function repairRing(
   tolerance: Tolerance = DEFAULT_TOLERANCE,
 ): RepairResult {
   const actions: string[] = [];
-  const fail = (why: string): RepairResult => ({ ring: [...input], actions: [...actions, why], ok: false });
+  const fail = (why: string): RepairResult => ({
+    ring: [...input],
+    actions: [...actions, why],
+    ok: false,
+  });
   if (input.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) {
     return fail('Ring has non-finite coordinates — redraw the outline.');
   }
@@ -77,11 +84,15 @@ export function repairRing(
       deduped.push(p);
     }
   }
-  if (deduped.length > 1 && samePoint(deduped[0]!, deduped[deduped.length - 1]!, tolerance.length)) {
+  if (
+    deduped.length > 1 &&
+    samePoint(deduped[0]!, deduped[deduped.length - 1]!, tolerance.length)
+  ) {
     deduped.pop();
   }
   const dropped = ring.length - deduped.length;
-  if (dropped > 0) actions.push(`Removed ${dropped} duplicate ${dropped === 1 ? 'vertex' : 'vertices'}.`);
+  if (dropped > 0)
+    actions.push(`Removed ${dropped} duplicate ${dropped === 1 ? 'vertex' : 'vertices'}.`);
   ring = deduped;
   if (ring.length < 3) {
     return fail(`Too few vertices left after cleanup (${ring.length}) — redraw the outline.`);
@@ -146,7 +157,9 @@ export function repairLonLatRing(input: readonly LonLat[]): {
   } catch (e) {
     return {
       ring: [...input],
-      actions: [e instanceof GeometryError ? e.message : 'Invalid coordinates — redraw the outline.'],
+      actions: [
+        e instanceof GeometryError ? e.message : 'Invalid coordinates — redraw the outline.',
+      ],
       ok: false,
     };
   }

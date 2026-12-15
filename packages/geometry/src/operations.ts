@@ -42,15 +42,24 @@ function toCollection(rings: readonly Ring[]): FeatureCollection<Polygon | Multi
   return { type: 'FeatureCollection', features: rings.map(toFeature) };
 }
 
-/** Outer rings of a Polygon/MultiPolygon result, as open lon/lat rings (empty when no area). */
-function resultRings(
-  feature: Feature<Polygon | MultiPolygon> | null,
-): LonLat[][] {
+/**
+ * Outer rings of a Polygon/MultiPolygon result, as open lon/lat rings (empty
+ * when no area). A result with interior rings (holes) cannot be represented
+ * as a list of outer rings without misstating its area, so it is refused
+ * explicitly instead of silently dropping the hole.
+ */
+function resultRings(feature: Feature<Polygon | MultiPolygon> | null): LonLat[][] {
   if (!feature) return [];
   const geometry = feature.geometry;
   const polygons = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
   const out: LonLat[][] = [];
   for (const polygon of polygons) {
+    if (polygon.length > 1) {
+      throw new GeometryError(
+        'holes_not_representable',
+        'the result has interior rings (holes), which a list of outer rings cannot represent without misstating the area',
+      );
+    }
     const outer = polygon[0];
     if (!outer || outer.length < 4) continue;
     // Drop the closing vertex (GeoJSON closes rings; this repo's rings are open).

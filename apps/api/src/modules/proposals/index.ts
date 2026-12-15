@@ -745,8 +745,10 @@ const proposalsModule: FastifyPluginAsyncZod = async (app) => {
         if (!pkg || pkg.kind !== 'package') {
           throw problem('validation_failed', 'The selected package is not an option on this version.');
         }
+        // Each add-on counts once, even if its id is sent twice.
+        const addOnOptionIds = [...new Set(request.body.addOnOptionIds)];
         let totalMinor = pkg.amountMinor + version.taxMinor;
-        for (const id of request.body.addOnOptionIds) {
+        for (const id of addOnOptionIds) {
           const addOn = byId.get(id);
           if (!addOn || addOn.kind !== 'add_on') {
             throw problem('validation_failed', 'A selected add-on is not an option on this version.');
@@ -759,7 +761,7 @@ const proposalsModule: FastifyPluginAsyncZod = async (app) => {
             orgId: org.orgId,
             proposalVersionId: version.id,
             packageOptionId: pkg.id,
-            addOnOptionIds: request.body.addOnOptionIds,
+            addOnOptionIds,
             totalMinor,
             selectedVia: 'staff',
             selectedByContactId: proposal.contactId,
@@ -836,7 +838,7 @@ const proposalsModule: FastifyPluginAsyncZod = async (app) => {
           // revision, nothing is seeded for it — amounts are never invented.
           const acceptedOptions = [
             pkg,
-            ...request.body.addOnOptionIds
+            ...addOnOptionIds
               .map((id) => byId.get(id))
               .filter((o): o is OptionRow => Boolean(o)),
           ];

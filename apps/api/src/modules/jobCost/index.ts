@@ -27,7 +27,7 @@ import {
   UpsertJobCostBudgetRequestSchema,
   JobCostBudgetLineSchema,
 } from '@fieldline/contracts';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import {
@@ -115,6 +115,27 @@ function drawDto(row: DrawRow, previouslyPaidMinor: number) {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
+}
+
+/** Sum of earlier-numbered paid draws on the same job (all of them, not just a list page). */
+async function previouslyPaidMinor(
+  tx: Tx,
+  orgId: string,
+  jobId: string,
+  beforeNumber: number,
+): Promise<number> {
+  const [row] = await tx
+    .select({ total: sql<string>`coalesce(sum(${drawRequests.requestedMinor}), 0)::text` })
+    .from(drawRequests)
+    .where(
+      and(
+        eq(drawRequests.orgId, orgId),
+        eq(drawRequests.jobId, jobId),
+        eq(drawRequests.status, 'paid'),
+        sql`${drawRequests.number} < ${beforeNumber}`,
+      ),
+    );
+  return Number(row?.total ?? 0);
 }
 
 type MilestoneRow = typeof milestonePayments.$inferSelect;
@@ -468,14 +489,31 @@ const jobCostModule: FastifyPluginAsyncZod = async (app) => {
           )
           .orderBy(desc(drawRequests.createdAt))
           .limit(200);
-        // previouslyPaid per draw = sum of earlier-numbered paid draws on the same job.
+        // previouslyPaid per draw = sum of earlier-numbered paid draws on the
+        // same job, queried separately so a status filter or the 200-row page
+        // cannot drop paid draws from the sum.
+        const jobIds = [...new Set(rows.map((r) => r.jobId))];
+        const paidRows = jobIds.length
+          ? await tx
+              .select({
+                jobId: drawRequests.jobId,
+                number: drawRequests.number,
+                requestedMinor: drawRequests.requestedMinor,
+              })
+              .from(drawRequests)
+              .where(
+                and(
+                  eq(drawRequests.orgId, orgId),
+                  eq(drawRequests.status, 'paid'),
+                  inArray(drawRequests.jobId, jobIds),
+                ),
+              )
+          : [];
         const paidByJob = new Map<string, { number: number; requestedMinor: number }[]>();
-        for (const r of rows) {
-          if (r.status === 'paid') {
-            const list = paidByJob.get(r.jobId) ?? [];
-            list.push({ number: r.number, requestedMinor: r.requestedMinor });
-            paidByJob.set(r.jobId, list);
-          }
+        for (const r of paidRows) {
+          const list = paidByJob.get(r.jobId) ?? [];
+          list.push({ number: r.number, requestedMinor: r.requestedMinor });
+          paidByJob.set(r.jobId, list);
         }
         return {
           items: rows.map((r) =>
@@ -537,10 +575,10 @@ const jobCostModule: FastifyPluginAsyncZod = async (app) => {
           resourceId: created.id,
           after: { jobId: created.jobId, number, requestedMinor: created.requestedMinor },
         });
-        return created;
+        return { created, previouslyPaid: await previouslyPaidMinor(tx, orgId, created.jobId, created.number) };
       });
       reply.code(201);
-      return drawDto(row, 0);
+      return drawDto(row.created, row.previouslyPaid);
     },
   );
 
@@ -590,9 +628,12 @@ const jobCostModule: FastifyPluginAsyncZod = async (app) => {
           before: { status: existing.status },
           after: { status: updated.status },
         });
-        return updated;
+        return {
+          updated,
+          previouslyPaid: await previouslyPaidMinor(tx, org.orgId, updated.jobId, updated.number),
+        };
       });
-      return drawDto(row, 0);
+      return drawDto(row.updated, row.previouslyPaid);
     },
   );
 
@@ -954,8 +995,23 @@ const jobCostModule: FastifyPluginAsyncZod = async (app) => {
           dispute: 'disputed',
           record_payment: 'payment_recorded',
         } as const;
-        if (decision === 'record_payment' && existing.status !== 'approved') {
-          throw problem('conflict', 'Only an approved invoice can have payment recorded.');
+        // A recorded payment is terminal: without this guard a paid invoice
+        // could be approved again and re-recorded, booking its amount into
+        // job cost a second time.
+        const allowedFrom: Record<typeof decision, string[]> = {
+          submit_for_approval: ['captured', 'rejected', 'disputed'],
+          approve: ['captured', 'pending_approval'],
+          reject: ['captured', 'pending_approval'],
+          dispute: ['captured', 'pending_approval', 'approved'],
+          record_payment: ['approved'],
+        };
+        if (!allowedFrom[decision].includes(existing.status)) {
+          throw problem(
+            'conflict',
+            decision === 'record_payment'
+              ? 'Only an approved invoice can have payment recorded.'
+              : `A ${existing.status.replaceAll('_', ' ')} invoice cannot move to ${statusByDecision[decision].replaceAll('_', ' ')}.`,
+          );
         }
         const [updated] = await tx
           .update(apInvoices)

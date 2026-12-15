@@ -33,6 +33,60 @@ export interface LedgerLineInput {
   sortOrder: number;
 }
 
+/** Exact qty × unit price, rounded half-up; qty never floats (1.005 × 100 = 101, not 100). */
+function qtyTimesMinor(qty: number, unitPriceMinor: number): number {
+  const match = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(qty));
+  if (!match || !Number.isFinite(qty)) return Math.round(qty * unitPriceMinor);
+  const fraction = match[3] ?? '';
+  const exponent = Number(match[4] ?? 0) - fraction.length;
+  let numerator = BigInt(match[2]! + fraction) * BigInt(Math.trunc(unitPriceMinor));
+  let denominator = 1n;
+  if (exponent >= 0) numerator *= 10n ** BigInt(exponent);
+  else denominator *= 10n ** BigInt(-exponent);
+  const negative = (match[1] === '-') !== numerator < 0n;
+  const abs = numerator < 0n ? -numerator : numerator;
+  const rounded = (abs * 2n + denominator) / (denominator * 2n);
+  return Number(negative ? -rounded : rounded);
+}
+
+/** Exact (a - b) × unit price, rounded half-up, with a and b read as entered decimals. */
+function qtyDifferenceTimesMinor(a: number, b: number, unitPriceMinor: number): number {
+  const parse = (v: number): [bigint, number] => {
+    const match = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(v));
+    if (!match) return [0n, 0];
+    const fraction = match[3] ?? '';
+    const coeff = BigInt(match[2]! + fraction) * (match[1] === '-' ? -1n : 1n);
+    return [coeff, Number(match[4] ?? 0) - fraction.length];
+  };
+  const [ac, ae] = parse(a);
+  const [bc, be] = parse(b);
+  const minExp = Math.min(ae, be);
+  const diff = ac * 10n ** BigInt(ae - minExp) - bc * 10n ** BigInt(be - minExp);
+  let numerator = diff * BigInt(Math.trunc(unitPriceMinor));
+  let denominator = 1n;
+  if (minExp >= 0) numerator *= 10n ** BigInt(minExp);
+  else denominator *= 10n ** BigInt(-minExp);
+  const negative = numerator < 0n;
+  const abs = negative ? -numerator : numerator;
+  const rounded = (abs * 2n + denominator) / (denominator * 2n);
+  return Number(negative ? -rounded : rounded);
+}
+
+/** Exact decimal dollars (string or number) to minor units, rounded half-up. */
+function decimalDollarsToMinor(value: string | number): number | null {
+  const match = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(value).trim());
+  if (!match) return null;
+  const fraction = match[3] ?? '';
+  const exponent = Number(match[4] ?? 0) - fraction.length + 2;
+  let numerator = BigInt(match[2]! + fraction);
+  let denominator = 1n;
+  if (exponent >= 0) numerator *= 10n ** BigInt(exponent);
+  else denominator *= 10n ** BigInt(-exponent);
+  const abs = numerator;
+  const rounded = (abs * 2n + denominator) / (denominator * 2n);
+  return Number(match[1] === '-' ? -rounded : rounded);
+}
+
 /** quantity × unit price in minor units, rounded to the cent; null when an input is missing. */
 export function computeLineAmount(
   quantity: number | null,
@@ -40,7 +94,7 @@ export function computeLineAmount(
   lumpSumMinor: number | null,
 ): number | null {
   if (quantity !== null && unitPriceMinor !== null) {
-    return Math.round(quantity * unitPriceMinor);
+    return qtyTimesMinor(quantity, unitPriceMinor);
   }
   return lumpSumMinor;
 }
@@ -94,11 +148,19 @@ const asString = (v: unknown): string | null =>
 /** Decimal string ("3744.00") or minor units from a pricing Money-shaped value. */
 function moneyToMinor(v: unknown): number | null {
   const rec = asRecord(v);
-  if (!rec) return asNumber(v);
+  if (!rec) {
+    // Priced engine lines carry extended.base as a decimal dollar string
+    // ("1234.56"); that is dollars, so it converts ×100 to minor units.
+    if (typeof v === 'string' && v.trim() !== '') return decimalDollarsToMinor(v);
+    if (typeof v === 'number' && Number.isFinite(v)) return decimalDollarsToMinor(v);
+    return null;
+  }
   const minor = asNumber(rec['minor']);
   if (minor !== null) return Math.round(minor);
-  const amount = asNumber(rec['amount']);
-  if (amount !== null) return Math.round(amount * 100);
+  const amount = rec['amount'];
+  if (typeof amount === 'string' || typeof amount === 'number') {
+    return decimalDollarsToMinor(amount);
+  }
   return null;
 }
 
@@ -157,7 +219,7 @@ export function seedFromRevisionLines(raw: unknown): SeedResult {
     const rateMap = asRecord(rec['unitRate']);
     if (unitPriceMinor === null && rateMap) {
       const rate = asNumber(rateMap['base']);
-      if (rate !== null) unitPriceMinor = Math.round(rate * 100);
+      if (rate !== null) unitPriceMinor = decimalDollarsToMinor(rate);
     }
 
     const amount = computeLineAmount(quantity, unitPriceMinor, amountMinor);
@@ -251,7 +313,7 @@ export function applyAdjustments(
           reason: `New line ${adj.costCode} ("${label}") uses a delta but has no quantity × price or set amount to apply it to.`,
         };
       }
-      const finalAmount = amount ?? 0;
+      const finalAmount = amount;
       lines.push({
         costCode: adj.costCode,
         division: adj.division ?? null,
@@ -269,7 +331,7 @@ export function applyAdjustments(
         sortOrder: lines.length,
         createdByChangeOrder: true,
       });
-      totalDeltaMinor += finalAmount;
+      totalDeltaMinor += finalAmount ?? 0;
       continue;
     }
 
@@ -322,26 +384,82 @@ export function applyAdjustments(
   return { ok: true, lines, totalDeltaMinor };
 }
 
-/** The change-order total delta implied by adjustments against current lines (for the CO row). */
+/**
+ * The change-order total delta implied by adjustments against current lines
+ * (for the CO row). This simulates applyAdjustments sequentially, so the
+ * recorded CO amount equals the delta applying it produces: a later
+ * set-amount or quantity × price adjustment replaces an earlier delta on
+ * the same line instead of stacking on top of it, and a quantity-only or
+ * price-only adjustment recomputes from the line's stored other input.
+ */
 export function adjustmentsDelta(
-  current: readonly { costCode: string; amountMinor: number | null }[],
+  current: readonly {
+    costCode: string;
+    amountMinor: number | null;
+    quantity?: number | null;
+    unitPriceMinor?: number | null;
+  }[],
   adjustments: readonly LedgerChangeOrderAdjustment[],
 ): number {
+  interface State {
+    amountMinor: number | null;
+    quantity: number | null;
+    unitPriceMinor: number | null;
+  }
+  const states = new Map<string, State>();
+  for (const line of current) {
+    if (!states.has(line.costCode)) {
+      states.set(line.costCode, {
+        amountMinor: line.amountMinor,
+        quantity: line.quantity ?? null,
+        unitPriceMinor: line.unitPriceMinor ?? null,
+      });
+    }
+  }
   let total = 0;
   for (const adj of adjustments) {
-    const line = current.find((l) => l.costCode === adj.costCode);
-    if (adj.setAmountMinor !== undefined) {
-      total += adj.setAmountMinor - (line?.amountMinor ?? 0);
-    } else if (adj.amountDeltaMinor !== undefined) {
-      total += adj.amountDeltaMinor;
-    } else if (
-      adj.quantity !== undefined &&
-      adj.quantity !== null &&
-      adj.unitPriceMinor !== undefined &&
-      adj.unitPriceMinor !== null
-    ) {
-      total += Math.round(adj.quantity * adj.unitPriceMinor) - (line?.amountMinor ?? 0);
+    const existing = states.get(adj.costCode);
+    if (!existing) {
+      const amount = computeLineAmount(
+        adj.quantity ?? null,
+        adj.unitPriceMinor ?? null,
+        adj.setAmountMinor ?? null,
+      );
+      // A delta with nothing to apply it to is refused by applyAdjustments;
+      // the CO row still records the entered delta so it is not lost.
+      total += amount ?? adj.amountDeltaMinor ?? 0;
+      states.set(adj.costCode, {
+        amountMinor: amount,
+        quantity: adj.quantity ?? null,
+        unitPriceMinor: adj.unitPriceMinor ?? null,
+      });
+      continue;
     }
+    const before = existing.amountMinor;
+    const next: State = { ...existing };
+    if (adj.quantity !== undefined && adj.quantity !== null) next.quantity = adj.quantity;
+    if (adj.unitPriceMinor !== undefined && adj.unitPriceMinor !== null) {
+      next.unitPriceMinor = adj.unitPriceMinor;
+    }
+    if (adj.setAmountMinor !== undefined) {
+      next.amountMinor = adj.setAmountMinor;
+    } else if (
+      (adj.quantity !== undefined && adj.quantity !== null) ||
+      (adj.unitPriceMinor !== undefined && adj.unitPriceMinor !== null)
+    ) {
+      next.amountMinor = computeLineAmount(next.quantity, next.unitPriceMinor, before);
+      if (adj.amountDeltaMinor !== undefined && next.amountMinor !== null) {
+        next.amountMinor += adj.amountDeltaMinor;
+      }
+    } else if (adj.amountDeltaMinor !== undefined) {
+      next.amountMinor = before === null ? null : before + adj.amountDeltaMinor;
+      if (before === null) total += adj.amountDeltaMinor;
+    }
+    if (!(adj.amountDeltaMinor !== undefined && before === null && adj.setAmountMinor === undefined &&
+      adj.quantity == null && adj.unitPriceMinor == null)) {
+      total += (next.amountMinor ?? 0) - (before ?? 0);
+    }
+    states.set(adj.costCode, next);
   }
   return total;
 }
@@ -426,7 +544,7 @@ export function planChanges(
     if (line.quantity === null || Math.abs(m.quantity - line.quantity) > 1e-9) {
       const suggestedDeltaMinor =
         line.unitPriceMinor !== null && line.quantity !== null
-          ? Math.round((m.quantity - line.quantity) * line.unitPriceMinor)
+          ? qtyDifferenceTimesMinor(m.quantity, line.quantity, line.unitPriceMinor)
           : null;
       changes.push({
         lineId: line.id,

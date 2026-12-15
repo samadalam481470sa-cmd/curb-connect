@@ -134,6 +134,7 @@ export function commercialPad(u: CommercialPadInputs): CommercialPadResult {
     carryMonths: durationMonths,
     financing: nonNeg(u.financing),
     revenue,
+    sellingCostPct: Math.min(100, nonNeg(u.sellingCostPct)),
     // No monthly cash flow in pad mode: peak equity is taken as the full
     // all-in cost (all cash at peak). Labeled in the notes below.
     peakEquity: totalCost,

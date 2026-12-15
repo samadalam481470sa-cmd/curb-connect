@@ -58,6 +58,16 @@ describe('stage durations', () => {
     expect(waitMinutesFromStages([{ stage: 'arrival', occurredAt: t('2026-11-30T15:00:00Z') }])).toBeNull();
   });
 
+  it('wait ignores a pour recorded before arrival and uses the next pour', () => {
+    expect(
+      waitMinutesFromStages([
+        { stage: 'pour', occurredAt: t('2026-11-30T14:50:00Z') },
+        { stage: 'arrival', occurredAt: t('2026-11-30T15:00:00Z') },
+        { stage: 'pour', occurredAt: t('2026-11-30T15:40:00Z') },
+      ]),
+    ).toBe(40);
+  });
+
   it('cycle spans first to last stage event', () => {
     expect(cycleMinutesFromStages(stages)).toBe(70);
     expect(cycleMinutesFromStages([stages[0]!])).toBeNull();

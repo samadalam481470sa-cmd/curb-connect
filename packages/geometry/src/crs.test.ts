@@ -46,7 +46,11 @@ describe('reprojectPoint', () => {
 
   it('round-trips through the local tangent plane about an origin', () => {
     const origin = { lon: -96.8, lat: 32.8 };
-    const enu = reprojectPoint({ crs: 'EPSG:4326', lon: -96.79, lat: 32.81 }, 'LOCAL_ENU_M', origin);
+    const enu = reprojectPoint(
+      { crs: 'EPSG:4326', lon: -96.79, lat: 32.81 },
+      'LOCAL_ENU_M',
+      origin,
+    );
     expect(enu.crs).toBe('LOCAL_ENU_M');
     if (enu.crs !== 'LOCAL_ENU_M') throw new Error('lost CRS');
     // ~933 m east, ~1,109 m north.
@@ -69,9 +73,9 @@ describe('reprojectPoint', () => {
     expect(() =>
       reprojectPoint({ crs: 'EPSG:4326', lon: -96.8, lat: 32.8 }, 'LOCAL_ENU_M'),
     ).toThrow(/needs an origin/);
-    expect(() =>
-      reprojectPoint({ crs: 'EPSG:3857', x: 0, y: 0 }, 'LOCAL_ENU_M'),
-    ).toThrow(/needs an origin/);
+    expect(() => reprojectPoint({ crs: 'EPSG:3857', x: 0, y: 0 }, 'LOCAL_ENU_M')).toThrow(
+      /needs an origin/,
+    );
     expect(() =>
       reprojectPoint({ crs: 'EPSG:9999', lon: 0, lat: 0 } as unknown as CrsPoint, 'EPSG:4326'),
     ).toThrow(/unsupported CRS/);
@@ -97,5 +101,27 @@ describe('ring helpers', () => {
     );
     expect(ring).toHaveLength(3);
     expect(ring[0]!.crs).toBe('EPSG:3857');
+  });
+});
+
+describe('audit fixes: invalid coordinates are refused', () => {
+  it('refuses latitude beyond the Web Mercator range instead of returning NaN', () => {
+    expect(() => reprojectPoint({ crs: 'EPSG:4326', lon: 0, lat: 90 }, 'EPSG:3857')).toThrow(
+      /EPSG:3857 range/,
+    );
+    expect(() => reprojectPoint({ crs: 'EPSG:4326', lon: 0, lat: 86 }, 'EPSG:3857')).toThrow(
+      /EPSG:3857 range/,
+    );
+  });
+  it('refuses out-of-range coordinates even when already in the target CRS', () => {
+    expect(() => reprojectPoint({ crs: 'EPSG:4326', lon: 999, lat: 999 }, 'EPSG:4326')).toThrow(
+      /invalid lon\/lat/,
+    );
+    expect(() => reprojectPoint({ crs: 'EPSG:3857', x: 1e9, y: 1e9 }, 'EPSG:4326')).toThrow(
+      /invalid lon\/lat/,
+    );
+    expect(() => reprojectPoint({ crs: 'EPSG:3857', x: Number.NaN, y: 0 }, 'EPSG:3857')).toThrow(
+      /invalid/,
+    );
   });
 });

@@ -401,3 +401,93 @@ describe('snapping, structures and validation', () => {
 it('keeps vertex lookups consistent for the fixture', () => {
   expect(V.r0.id).toBe('r0');
 });
+
+describe('audit fixes: exclusions and vertex ids', () => {
+  const squareFacet = (exclusions: { x: number; y: number }[][]): FacetInput => ({
+    id: 'f',
+    vertices: [
+      { id: 'a', x: 0, y: 0 },
+      { id: 'b', x: 10, y: 0 },
+      { id: 'c', x: 10, y: 10 },
+      { id: 'd', x: 0, y: 10 },
+    ],
+    pitch: { rise: 0, run: 12 },
+    exclusions,
+  });
+  const box = (x: number, y: number, w: number, h: number) => [
+    { x, y },
+    { x: x + w, y },
+    { x: x + w, y: y + h },
+    { x, y: y + h },
+  ];
+
+  it('overlapping exclusions are invalid instead of subtracting the overlap twice', () => {
+    // Two 4x4 exclusions overlapping in 2x2: naive subtraction gives 100-32=68;
+    // the true net is 100-(16+16-4)=72. Both are flagged and neither subtracts.
+    const r = analyzeRoof({ facets: [squareFacet([box(1, 1, 4, 4), box(3, 3, 4, 4)])] });
+    expect(r.valid).toBe(false);
+    expect(r.issues.map((i) => i.code)).toEqual(['invalid_exclusion', 'invalid_exclusion']);
+    expect(r.facets[0]!.netPlanArea).toBe(100);
+    const identical = analyzeRoof({ facets: [squareFacet([box(1, 1, 4, 4), box(1, 1, 4, 4)])] });
+    expect(identical.valid).toBe(false);
+    expect(identical.facets[0]!.netPlanArea).toBe(100);
+    // Separate exclusions still subtract normally: 100 - 16 - 4 = 80.
+    const separate = analyzeRoof({ facets: [squareFacet([box(1, 1, 4, 4), box(6, 6, 2, 2)])] });
+    expect(separate.valid).toBe(true);
+    expect(separate.facets[0]!.netPlanArea).toBe(80);
+  });
+
+  it('an exclusion edge crossing a concave facet notch is invalid', () => {
+    // L facet (area 75). Triangle vertices are all inside, but its hypotenuse
+    // crosses the notch: 4.5 of its 12.5 m2 lies outside the facet.
+    const lFacet: FacetInput = {
+      id: 'L',
+      vertices: [
+        { id: 'a', x: 0, y: 0 },
+        { id: 'b', x: 10, y: 0 },
+        { id: 'c', x: 10, y: 5 },
+        { id: 'd', x: 5, y: 5 },
+        { id: 'e', x: 5, y: 10 },
+        { id: 'f', x: 0, y: 10 },
+      ],
+      pitch: { rise: 0, run: 12 },
+      exclusions: [
+        [
+          { x: 4, y: 9 },
+          { x: 9, y: 4 },
+          { x: 4, y: 4 },
+        ],
+      ],
+    };
+    const r = analyzeRoof({ facets: [lFacet] });
+    expect(r.valid).toBe(false);
+    expect(r.issues.map((i) => i.code)).toEqual(['invalid_exclusion']);
+    expect(r.facets[0]!.netPlanArea).toBe(75);
+  });
+
+  it('a vertex id reused at a different position is an error', () => {
+    const a: FacetInput = {
+      id: 'A',
+      vertices: [
+        { id: 'v1', x: 0, y: 0 },
+        { id: 'v2', x: 10, y: 0 },
+        { id: 'v3', x: 10, y: 10 },
+        { id: 'v4', x: 0, y: 10 },
+      ],
+      pitch: { rise: 0, run: 12 },
+    };
+    const b: FacetInput = {
+      id: 'B',
+      vertices: [
+        { id: 'v1', x: 100, y: 100 },
+        { id: 'w2', x: 110, y: 100 },
+        { id: 'w3', x: 110, y: 110 },
+        { id: 'w4', x: 100, y: 110 },
+      ],
+      pitch: { rise: 0, run: 12 },
+    };
+    const r = analyzeRoof({ facets: [a, b] });
+    expect(r.valid).toBe(false);
+    expect(r.issues.map((i) => i.code)).toContain('duplicate_vertex_id');
+  });
+});

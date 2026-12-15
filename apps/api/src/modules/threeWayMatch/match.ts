@@ -68,31 +68,78 @@ export interface MatchResult {
 
 const normalizeName = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 
+/** Exact billed qty × unit price, rounded half-up; qty never floats (1.005 × 100 = 101, not 100). */
+function qtyTimesMinor(qty: number, unitPriceMinor: number): number {
+  const match = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(qty));
+  if (!match || !Number.isFinite(qty)) return Math.round(qty * unitPriceMinor);
+  const fraction = match[3] ?? '';
+  const exponent = Number(match[4] ?? 0) - fraction.length;
+  let numerator = BigInt(match[2]! + fraction) * BigInt(Math.trunc(unitPriceMinor));
+  let denominator = 1n;
+  if (exponent >= 0) numerator *= 10n ** BigInt(exponent);
+  else denominator *= 10n ** BigInt(-exponent);
+  const negative = (match[1] === '-') !== numerator < 0n;
+  const abs = numerator < 0n ? -numerator : numerator;
+  const rounded = (abs * 2n + denominator) / (denominator * 2n);
+  return Number(negative ? -rounded : rounded);
+}
+
+/** Exact decimal sum as [coefficient, exponent] so 0.1 + 0.2 compares equal to 0.3. */
+function decimalSum(values: readonly number[]): [bigint, number] {
+  const parts = values.map((v) => {
+    const match = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(v));
+    if (!match) return [0n, 0] as [bigint, number];
+    const fraction = match[3] ?? '';
+    const coeff = BigInt(match[2]! + fraction) * (match[1] === '-' ? -1n : 1n);
+    return [coeff, Number(match[4] ?? 0) - fraction.length] as [bigint, number];
+  });
+  const minExp = Math.min(0, ...parts.map(([, e]) => e));
+  const total = parts.reduce((sum, [c, e]) => sum + c * 10n ** BigInt(e - minExp), 0n);
+  return [total, minExp];
+}
+
+function decimalLte(a: readonly number[], b: readonly number[]): boolean {
+  const [ac, ae] = decimalSum(a);
+  const [bc, be] = decimalSum(b);
+  const minExp = Math.min(ae, be);
+  return ac * 10n ** BigInt(ae - minExp) <= bc * 10n ** BigInt(be - minExp);
+}
+
 export function evaluateMatch(input: MatchInput): MatchResult {
   const reasons: string[] = [];
-  const receivedByLine = new Map<number, number>();
+  const receivedByLine = new Map<number, number[]>();
   for (const r of input.receipts) {
-    receivedByLine.set(r.lineIndex, (receivedByLine.get(r.lineIndex) ?? 0) + r.receivedQty);
+    const list = receivedByLine.get(r.lineIndex) ?? [];
+    list.push(r.receivedQty);
+    receivedByLine.set(r.lineIndex, list);
   }
-  const billedByLine = new Map(input.billedLines.map((b) => [b.lineIndex, b]));
+  // Duplicate billed entries for one PO line aggregate: billed quantity is
+  // their sum, and every entry's unit price must verify.
+  const billedByLine = new Map<number, BilledLineForMatch[]>();
+  for (const b of input.billedLines) {
+    const list = billedByLine.get(b.lineIndex) ?? [];
+    list.push(b);
+    billedByLine.set(b.lineIndex, list);
+  }
 
   let hasQuantityVariance = false;
   let hasPriceVariance = false;
   let hasUnverifiable = false;
 
   const lines: MatchLineResult[] = input.poLines.map((po) => {
-    const receivedQty = receivedByLine.get(po.lineIndex) ?? 0;
-    const billed = billedByLine.get(po.lineIndex);
-    const billedQty = billed?.billedQty ?? 0;
-    const billedUnitPriceMinor = billed?.billedUnitPriceMinor ?? 0;
-    const quantityOk = billedQty <= receivedQty;
+    const receivedQtys = receivedByLine.get(po.lineIndex) ?? [];
+    const receivedQty = receivedQtys.reduce((sum, q) => sum + q, 0);
+    const billed = billedByLine.get(po.lineIndex) ?? [];
+    const billedQty = billed.reduce((sum, b) => sum + b.billedQty, 0);
+    const billedUnitPriceMinor = billed[0]?.billedUnitPriceMinor ?? 0;
+    const quantityOk = decimalLte(billed.map((b) => b.billedQty), receivedQtys);
     if (!quantityOk) hasQuantityVariance = true;
     let priceOk: boolean | null;
     if (po.unitPriceMinor === null) {
       priceOk = billedQty === 0 ? true : null;
       if (priceOk === null) hasUnverifiable = true;
     } else {
-      priceOk = billedQty === 0 || billedUnitPriceMinor === po.unitPriceMinor;
+      priceOk = billed.every((b) => b.billedQty === 0 || b.billedUnitPriceMinor === po.unitPriceMinor);
       if (!priceOk) hasPriceVariance = true;
     }
     return {
@@ -118,7 +165,7 @@ export function evaluateMatch(input: MatchInput): MatchResult {
   }
 
   const computedBilledTotalMinor =
-    input.billedLines.reduce((s, b) => s + Math.round(b.billedQty * b.billedUnitPriceMinor), 0) +
+    input.billedLines.reduce((s, b) => s + qtyTimesMinor(b.billedQty, b.billedUnitPriceMinor), 0) +
     input.billedTaxMinor +
     input.billedFreightMinor;
   const amountMatchesInvoice = computedBilledTotalMinor === input.invoiceAmountMinor;

@@ -368,6 +368,22 @@ export function autoMap(headers: string[]): {
   };
 }
 
+/** Exact qty × rate in minor units, rounded half-up; qty never floats. */
+function qtyTimesMinor(qty: number, rateMinor: number): number {
+  const match = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(qty));
+  if (!match) return Math.round(qty * rateMinor);
+  const fraction = match[3] ?? '';
+  const exponent = Number(match[4] ?? 0) - fraction.length;
+  let numerator = BigInt(match[2]! + fraction) * BigInt(Math.trunc(rateMinor));
+  let denominator = 1n;
+  if (exponent >= 0) numerator *= 10n ** BigInt(exponent);
+  else denominator *= 10n ** BigInt(-exponent);
+  const negative = (match[1] === '-') !== numerator < 0n;
+  const abs = numerator < 0n ? -numerator : numerator;
+  const rounded = (abs * 2n + denominator) / (denominator * 2n);
+  return Number(negative ? -rounded : rounded);
+}
+
 /** Money text to integer cents. Handles $, commas, (negatives), trailing minus, CR. */
 export function parseMoney(raw: string | undefined | null): number | null {
   if (raw === undefined || raw === null) return null;
@@ -390,7 +406,15 @@ export function parseMoney(raw: string | undefined | null): number | null {
   if (/^\d{1,3}(\.\d{3})+,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');
   s = s.replace(/,/g, '');
   if (!/^\d+(\.\d+)?$/.test(s)) return null;
-  const cents = Math.round(Number(s) * 100);
+  // Exact decimal dollars -> cents, half-up; never through a float
+  // ("1.005" is 101 cents, where float math gives 100.4999… -> 100).
+  const [whole, fraction = ''] = s.split('.');
+  const exponent = 2 - fraction.length;
+  let numerator = BigInt(whole! + fraction);
+  let denominator = 1n;
+  if (exponent >= 0) numerator *= 10n ** BigInt(exponent);
+  else denominator *= 10n ** BigInt(-exponent);
+  const cents = Number((numerator * 2n + denominator) / (denominator * 2n));
   if (!Number.isFinite(cents) || cents > 1e13) return null;
   return neg ? -cents : cents;
 }
@@ -676,7 +700,7 @@ function buildCandidate(rows: { index: number; row: string[] }[], ctx: RowContex
     const rate = parseMoney(cell(r.row, ctx.mapping.rate));
     if (!desc && amount === null && rate === null) continue;
     const computed =
-      amount ?? (rate !== null && Number.isFinite(qty) && qty ? Math.round(rate * qty) : null);
+      amount ?? (rate !== null && Number.isFinite(qty) && qty ? qtyTimesMinor(qty, rate) : null);
     lines.push({
       description: desc.slice(0, 500),
       quantity: Number.isFinite(qty) && qty ? qty : null,

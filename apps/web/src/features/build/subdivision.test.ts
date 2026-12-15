@@ -37,6 +37,16 @@ describe('planSubdivision', () => {
     expect(plan.lots[0]!.frontageFt).toBeCloseTo(50, 0);
   });
 
+  it('net acres reserve the roads allowance even for a single row (no drawn road)', () => {
+    const plan = planSubdivision(
+      { widthFt: 200, depthFt: 150 },
+      { targetLotSqft: 6000, minLotWidthFt: 50, roadsAllowancePct: 10, roadWidthFt: 50 },
+    );
+    expect(plan.shape).toBe('single_row');
+    // 30,000 sq ft gross, 10% roads allowance -> 27,000 sq ft net.
+    expect(plan.netAcres).toBeCloseTo(27_000 / 43_560, 6);
+  });
+
   it('caps the lot count at what the net area holds', () => {
     // 200x200 ft = 40,000 sq ft; 50% roads leaves 20,000 sq ft, so at most 2 lots of 10,000.
     const plan = planSubdivision(

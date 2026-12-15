@@ -607,7 +607,11 @@ export function computeEstimate(estimate: PlumbingEstimate): PlumbingEstimateRes
 /** Human-readable feet/inches from millimetres (display only; stored measurements stay metric). */
 export function formatFeetInches(mm: number): string {
   const totalInches = mm / 25.4;
-  const feet = Math.floor(totalInches / 12);
-  const inches = totalInches - feet * 12;
+  let feet = Math.floor(totalInches / 12);
+  let inches = Math.round((totalInches - feet * 12) * 10) / 10;
+  if (inches >= 12) {
+    feet += 1;
+    inches = 0;
+  }
   return `${feet}′ ${inches.toFixed(1)}″`;
 }

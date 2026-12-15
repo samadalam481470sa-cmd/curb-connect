@@ -35,6 +35,17 @@ describe('slopeBands', () => {
     expect(g.bands.find((b) => b.id === 'over_limit')!.sharePct).toBe(0);
   });
 
+  it('counts slopes over a sub-15% building limit as over the limit, not moderate', () => {
+    // ~10% slope with a 10%... use a 12 ft rise (~12%) against a 10% limit.
+    const g = slopeBands(
+      cornerTerrain(100, 100, 112, 112, 'test'),
+      { widthFt: 100, depthFt: 100 },
+      10,
+    );
+    expect(g.bands.find((b) => b.id === 'over_limit')!.sharePct).toBeGreaterThan(90);
+    expect(g.bands.find((b) => b.id === 'moderate')!.sharePct).toBe(0);
+  });
+
   it('always labels the grading note an estimate, not engineering', () => {
     expect(gradingNote([], 25)).toMatch(/estimate/);
     expect(gradingNote([], 25)).toMatch(/civil engineer must confirm/);

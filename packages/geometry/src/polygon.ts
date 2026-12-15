@@ -136,11 +136,15 @@ export function segmentsIntersect(
   d: Point,
   tol = DEFAULT_TOLERANCE.length,
 ): boolean {
-  const scale = Math.max(distance(a, b), distance(c, d), tol);
-  const d1 = cross(c, d, a) / scale;
-  const d2 = cross(c, d, b) / scale;
-  const d3 = cross(a, b, c) / scale;
-  const d4 = cross(a, b, d) / scale;
+  // Signed distance of each endpoint from the other segment's line: cross
+  // divided by THAT segment's length. Dividing by the longer segment instead
+  // shrinks the distance and can hide a real crossing near an endpoint.
+  const lenAb = Math.max(distance(a, b), tol);
+  const lenCd = Math.max(distance(c, d), tol);
+  const d1 = cross(c, d, a) / lenCd;
+  const d2 = cross(c, d, b) / lenCd;
+  const d3 = cross(a, b, c) / lenAb;
+  const d4 = cross(a, b, d) / lenAb;
   if (
     ((d1 > tol && d2 < -tol) || (d1 < -tol && d2 > tol)) &&
     ((d3 > tol && d4 < -tol) || (d3 < -tol && d4 > tol))
@@ -163,11 +167,15 @@ export function segmentsProperlyCross(
   d: Point,
   tol = DEFAULT_TOLERANCE.length,
 ): boolean {
-  const scale = Math.max(distance(a, b), distance(c, d), tol);
-  const d1 = cross(c, d, a) / scale;
-  const d2 = cross(c, d, b) / scale;
-  const d3 = cross(a, b, c) / scale;
-  const d4 = cross(a, b, d) / scale;
+  // Signed distance of each endpoint from the other segment's line: cross
+  // divided by THAT segment's length. Dividing by the longer segment instead
+  // shrinks the distance and can hide a real crossing near an endpoint.
+  const lenAb = Math.max(distance(a, b), tol);
+  const lenCd = Math.max(distance(c, d), tol);
+  const d1 = cross(c, d, a) / lenCd;
+  const d2 = cross(c, d, b) / lenCd;
+  const d3 = cross(a, b, c) / lenAb;
+  const d4 = cross(a, b, d) / lenAb;
   return (
     ((d1 > tol && d2 < -tol) || (d1 < -tol && d2 > tol)) &&
     ((d3 > tol && d4 < -tol) || (d3 < -tol && d4 > tol))

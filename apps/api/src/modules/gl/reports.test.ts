@@ -86,6 +86,25 @@ describe('trialBalance + balanceSheet + profitLoss', () => {
     expect(checkJournalBalance(reverseLines(original)).balanced).toBe(true);
   });
 
+  it('contra accounts subtract from their type total on the balance sheet and P&L', () => {
+    const accumDep: GlAccountForCalc = {
+      id: 'ad', code: '1410', name: 'Accumulated Depreciation', type: 'asset', normalBalance: 'credit',
+    };
+    const salesReturns: GlAccountForCalc = {
+      id: 'sr', code: '4010', name: 'Sales Returns', type: 'income', normalBalance: 'debit',
+    };
+    const contraLines: GlLineForCalc[] = [
+      L('cash', 'debit', 100_000), L('eq', 'credit', 90_000), L('ad', 'credit', 10_000),
+      L('cash', 'debit', 50_000), L('rev', 'credit', 50_000),
+      L('sr', 'debit', 5_000), L('cash', 'credit', 5_000),
+    ];
+    const bs = balanceSheet([...accounts, accumDep, salesReturns], contraLines);
+    expect(bs.assetsMinor).toBe(135_000); // cash 145k - accumulated depreciation 10k
+    expect(bs.currentEarningsMinor).toBe(45_000); // revenue 50k - returns 5k
+    expect(bs.balanced).toBe(true);
+    expect(profitLoss([...accounts, accumDep, salesReturns], contraLines).incomeMinor).toBe(45_000);
+  });
+
   it('empty books report zeros, not invented numbers', () => {
     const bs = balanceSheet(accounts, []);
     expect(bs.assetsMinor).toBe(0);

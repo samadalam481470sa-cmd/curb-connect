@@ -188,7 +188,7 @@ export function paymentScheduleAmounts(
   let used = 0;
   return payments.map((payment, index) => {
     if (index === payments.length - 1) return totalMinor - used;
-    const amount = moneyRound((totalMinor * Number(payment.percent)) / 100);
+    const amount = decimalTimesMinor(payment.percent, totalMinor, 100n);
     used += amount;
     return amount;
   });
@@ -427,6 +427,24 @@ export function moneyRound(value: number): number {
 }
 
 /**
+ * Exact decimal-string × integer minor units, divided by `divisor`, rounded
+ * half-up away from zero. Decimal strings never pass through a float, so
+ * "1.005" × 100 is exactly 100.5 and rounds to 101 (float math gives
+ * 100.4999… and rounds to 100).
+ */
+function decimalTimesMinor(decimal: string, minor: number, divisor = 1n): number {
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(decimal.trim());
+  if (!match) throw new Error(`invalid decimal: ${decimal}`);
+  const fraction = match[3] ?? '';
+  const scaled = BigInt(match[2]! + fraction) * BigInt(minor);
+  const denom = 10n ** BigInt(fraction.length) * divisor;
+  const negative = (match[1] === '-') !== scaled < 0n;
+  const abs = scaled < 0n ? -scaled : scaled;
+  const rounded = (abs * 2n + denom) / (denom * 2n);
+  return Number(negative ? -rounded : rounded);
+}
+
+/**
  * Line amount in minor units. Quantity is a decimal string so 2.5 hours at $80.00 is exactly
  * 20000 cents; the fraction is rounded once, at the line, never accumulated as a float.
  */
@@ -436,7 +454,7 @@ export function lineAmountMinor(quantity: string, unitPriceMinor: number): numbe
   if (!Number.isSafeInteger(unitPriceMinor) || unitPriceMinor < 0) {
     throw new Error(`invalid unit price: ${unitPriceMinor}`);
   }
-  return moneyRound(q * unitPriceMinor);
+  return decimalTimesMinor(quantity, unitPriceMinor);
 }
 
 /** Subtotal, tax and total for a set of lines. Tax is applied to the subtotal, rounded once. */
@@ -461,12 +479,12 @@ export function invoiceTotalsWithDiscount(
     const value = Number(discount.value);
     discountMinor =
       discount.type === 'percent'
-        ? moneyRound((base.subtotalMinor * Math.min(value, 100)) / 100)
-        : moneyRound(value * 100);
+        ? decimalTimesMinor(value > 100 ? '100' : discount.value, base.subtotalMinor, 100n)
+        : decimalTimesMinor(discount.value, 100);
     discountMinor = Math.max(0, Math.min(discountMinor, base.subtotalMinor));
   }
   const taxable = base.subtotalMinor - discountMinor;
-  const taxMinor = moneyRound(taxable * Number(taxRate));
+  const taxMinor = decimalTimesMinor(taxRate, taxable);
   return {
     subtotalMinor: base.subtotalMinor,
     discountMinor,
@@ -485,7 +503,7 @@ export function invoiceTotals(
   const rate = Number(taxRate);
   if (!Number.isFinite(rate) || rate < 0 || rate >= 1)
     throw new Error(`invalid tax rate: ${taxRate}`);
-  const taxMinor = moneyRound(subtotalMinor * rate);
+  const taxMinor = decimalTimesMinor(taxRate, subtotalMinor);
   return { subtotalMinor, taxMinor, totalMinor: subtotalMinor + taxMinor, amounts };
 }
 

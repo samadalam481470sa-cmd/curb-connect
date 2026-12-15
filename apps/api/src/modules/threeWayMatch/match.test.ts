@@ -101,6 +101,39 @@ describe('evaluateMatch', () => {
     expect(r.lines[0]?.priceOk).toBeNull();
   });
 
+  it('duplicate billed entries for one line aggregate against received qty', () => {
+    // Two entries of 100 billed against 100 received is 200 billed: variance,
+    // even though each entry alone fits and the total agrees with the invoice.
+    const r = evaluateMatch({
+      ...base,
+      billedLines: [
+        { lineIndex: 0, billedQty: 100, billedUnitPriceMinor: 475 },
+        { lineIndex: 0, billedQty: 100, billedUnitPriceMinor: 475 },
+        { lineIndex: 1, billedQty: 20, billedUnitPriceMinor: 1200 },
+      ],
+      invoiceAmountMinor: 200 * 475 + 20 * 1200,
+    });
+    expect(r.status).toBe('quantity_variance');
+    expect(r.lines[0]?.billedQty).toBe(200);
+    expect(r.lines[0]?.quantityOk).toBe(false);
+  });
+
+  it('fractional quantities compare and price exactly (0.1 + 0.2 = 0.3; 1.005 x 100 = 101)', () => {
+    const r = evaluateMatch({
+      ...base,
+      poLines: [{ lineIndex: 0, label: 'Sand', orderedQty: 1.005, unitPriceMinor: 100 }],
+      receipts: [
+        { lineIndex: 0, receivedQty: 0.1 },
+        { lineIndex: 0, receivedQty: 0.2 },
+        { lineIndex: 0, receivedQty: 0.705 },
+      ],
+      billedLines: [{ lineIndex: 0, billedQty: 1.005, billedUnitPriceMinor: 100 }],
+      invoiceAmountMinor: 101,
+    });
+    expect(r.status).toBe('matched');
+    expect(r.computedBilledTotalMinor).toBe(101);
+  });
+
   it('nothing billed yet matches trivially only when amounts agree at zero', () => {
     const r = evaluateMatch({ ...base, billedLines: [], invoiceAmountMinor: 0 });
     expect(r.status).toBe('matched');

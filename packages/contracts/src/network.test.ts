@@ -5,7 +5,9 @@ import {
   CreateNetworkInvoiceRequestSchema,
   DisputeBillRequestSchema,
   invoiceTotals,
+  invoiceTotalsWithDiscount,
   lineAmountMinor,
+  paymentScheduleAmounts,
   networkInvoiceMachine,
   nextBillActions,
 } from './network';
@@ -50,6 +52,22 @@ describe('invoice money', () => {
     expect(lineAmountMinor('2.5', 8000)).toBe(20_000);
     // 0.333 roofing squares at $1.00 rounds half-up to 33 cents
     expect(lineAmountMinor('0.333', 100)).toBe(33);
+  });
+
+  it('COS-07-MONEY: decimal quantities round exactly, never through a float', () => {
+    // 1.005 x 100 cents is exactly 100.5 -> 101; float math gives 100.4999 -> 100.
+    expect(lineAmountMinor('1.005', 100)).toBe(101);
+    const totals = invoiceTotalsWithDiscount(
+      [{ quantity: '1', unitPriceMinor: 10_000 }],
+      '0.0825',
+      { type: 'flat', value: '1.005' },
+    );
+    expect(totals.discountMinor).toBe(101);
+    expect(totals.taxMinor).toBe(817); // (10000 - 101) x 0.0825 = 816.6675 -> 817
+    expect(totals.totalMinor).toBe(10_000 - 101 + 817);
+    expect(paymentScheduleAmounts(10_001, [{ percent: '33.33' }, { percent: '66.67' }])).toEqual([
+      3333, 6668,
+    ]);
   });
 
   it('COS-07-MONEY: rejects a zero quantity and a negative price', () => {

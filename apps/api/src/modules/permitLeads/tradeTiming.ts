@@ -108,6 +108,7 @@ export function deriveTradeTiming(permits: readonly RawPermit[], _now: Date): Tr
   for (const trade of OBSERVABLE_TRADES) lags.set(trade, []);
   const sequences: AddressSequence[] = [];
   let parentsConsidered = 0;
+  let addressesWithSequences = 0;
 
   for (const entries of byAddress.values()) {
     entries.sort((a, b) => a.date - b.date || a.permit.permitNumber.localeCompare(b.permit.permitNumber));
@@ -136,6 +137,7 @@ export function deriveTradeTiming(permits: readonly RawPermit[], _now: Date): Tr
         permitTradeOf(e.permit) !== null &&
         parents.some((parent) => e.permit !== parent.permit && e.date >= parent.date),
     );
+    if (hasTradeAfterParent) addressesWithSequences += 1;
     if (hasTradeAfterParent && sequences.length < MAX_SEQUENCES) {
       const first = entries[0]!.permit;
       sequences.push({
@@ -192,7 +194,7 @@ export function deriveTradeTiming(permits: readonly RawPermit[], _now: Date): Tr
   return {
     windows,
     sequences,
-    addressesWithSequences: sequences.length,
+    addressesWithSequences,
     parentsConsidered,
     caveats: [
       'Trade timing is computed only from permit sequences the cities actually published inside this scan window (parent finish-out/remodel permit, then a later trade permit at the same address). A trade shows a timing window only with at least ' +

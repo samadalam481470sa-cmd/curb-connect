@@ -38,7 +38,11 @@ describe('parseGeoJsonPolygons', () => {
     const { polygons, errors } = parseGeoJsonPolygons({
       type: 'FeatureCollection',
       features: [
-        { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [-96.8, 32.8] } },
+        {
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'Point', coordinates: [-96.8, 32.8] },
+        },
         { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } },
       ],
     });
@@ -81,5 +85,28 @@ describe('parseGeoJsonPolygons', () => {
     });
     expect(polygons).toHaveLength(0);
     expect(errors.join(' ')).toMatch(/no geometry/);
+  });
+});
+
+describe('audit fixes: holes are skipped with a reason', () => {
+  it('a Polygon with an interior ring is not returned as two polygons', () => {
+    const hole = [
+      [-96.798, 32.798],
+      [-96.798, 32.792],
+      [-96.792, 32.792],
+      [-96.792, 32.798],
+      [-96.798, 32.798],
+    ];
+    const { polygons, errors } = parseGeoJsonPolygons({
+      type: 'Polygon',
+      coordinates: [ring, hole],
+    });
+    expect(polygons).toEqual([]);
+    expect(errors.join(' ')).toMatch(/interior rings \(holes\)/);
+  });
+  it('a Polygon with no rings is an error, not a silent empty import', () => {
+    const { polygons, errors } = parseGeoJsonPolygons({ type: 'Polygon', coordinates: [] });
+    expect(polygons).toEqual([]);
+    expect(errors.length).toBeGreaterThan(0);
   });
 });

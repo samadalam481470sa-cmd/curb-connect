@@ -353,3 +353,85 @@ describe('calibration (CV-045)', () => {
     ).toEqual([1, 2]);
   });
 });
+
+describe('audit fixes: sigma, solver scale and arcs', () => {
+  it('reference-scale sigma does not vanish for a zero-length measurement', () => {
+    // 200 px = 2 m, so 0.01 m/px; click sigma alone is sqrt(2) * 1px * 0.01.
+    const cal = calibrateReferenceScale({ x: 0, y: 0 }, { x: 200, y: 0 }, 2);
+    const zero = measureLength(cal, { x: 50, y: 50 }, { x: 50, y: 50 });
+    expect(zero.state).toBe('known');
+    if (zero.state === 'known') {
+      expect(zero.value).toBe(0);
+      expect(zero.sigma).toBeCloseTo(Math.SQRT2 * 0.01, 12);
+    }
+    const onePx = measureLength(cal, { x: 50, y: 50 }, { x: 51, y: 50 });
+    if (onePx.state === 'known' && zero.state === 'known') {
+      expect(onePx.sigma).toBeGreaterThan(zero.sigma);
+    }
+  });
+  it('rejects non-finite or negative calibration options', () => {
+    expect(
+      calibrateReferenceScale({ x: 0, y: 0 }, { x: 200, y: 0 }, 2, { pixelSigma: Number.NaN }),
+    ).toMatchObject({ status: 'failed', reason: 'invalid_input' });
+    expect(
+      calibrateReferenceScale({ x: 0, y: 0 }, { x: 200, y: 0 }, 2, { minPixelSpan: -1 }),
+    ).toMatchObject({ status: 'failed', reason: 'invalid_input' });
+  });
+  it('solveLinear is scale-relative, not absolute', () => {
+    expect(
+      solveLinear(
+        [
+          [1e-13, 0],
+          [0, 1e-13],
+        ],
+        [1e-13, 2e-13],
+      ),
+    ).toEqual([1, 2]);
+    expect(
+      solveLinear(
+        [
+          [1, 1],
+          [1, 1],
+        ],
+        [1, 2],
+      ),
+    ).toBeNull();
+    expect(
+      solveLinear(
+        [
+          [0, 0],
+          [0, 0],
+        ],
+        [0, 0],
+      ),
+    ).toBeNull();
+  });
+  it('arc segment count stays finite for a tiny sagitta', () => {
+    const arc = { center: { x: 0, y: 0 }, radius: 1, startAngle: 0, sweep: 1 };
+    const n = arcSegmentCount(arc, 1e-17);
+    expect(Number.isFinite(n)).toBe(true);
+    expect(n).toBeGreaterThan(1);
+    // Sagitta per chord at the returned count is within the allowance.
+    const arc10 = { center: { x: 0, y: 0 }, radius: 10, startAngle: 0, sweep: Math.PI / 2 };
+    const n10 = arcSegmentCount(arc10, 0.005);
+    expect(10 * (1 - Math.cos(Math.PI / 2 / n10 / 2))).toBeLessThanOrEqual(0.005);
+  });
+  it('arc helpers reject an invalid arc instead of returning negative lengths', () => {
+    const bad = { center: { x: 0, y: 0 }, radius: -5, startAngle: 0, sweep: 2 };
+    expect(() => arcLength(bad)).toThrow(GeometryError);
+    expect(() => arcDeviation([{ x: 1, y: 0 }], bad)).toThrow(GeometryError);
+    const issues = validateCurbSegments([
+      {
+        id: 'c1',
+        kind: 'curved',
+        points: [
+          { x: 0, y: 0 },
+          { x: 1, y: 1 },
+          { x: 2, y: 0 },
+        ],
+        arc: bad,
+      },
+    ]);
+    expect(issues.map((i) => i.code)).toContain('invalid_arc');
+  });
+});

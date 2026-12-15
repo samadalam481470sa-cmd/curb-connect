@@ -32,10 +32,12 @@ const BANDS: { id: SlopeBandId; label: string; maxPct: (limit: number) => number
 ];
 
 function bandOf(slopePct: number, limit: number): SlopeBandId {
+  // Over the building limit wins first: with a limit under 15%, a 12% slope is
+  // over the limit, not "moderate".
+  if (slopePct > limit) return 'over_limit';
   if (slopePct < 5) return 'gentle';
   if (slopePct < 15) return 'moderate';
-  if (slopePct <= limit) return 'steep';
-  return 'over_limit';
+  return 'steep';
 }
 
 /** Share of the parcel in each slope band, sampled across the terrain grid. */

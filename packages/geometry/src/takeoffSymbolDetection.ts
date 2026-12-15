@@ -54,7 +54,7 @@ export function findSquareTakeoffSymbols(contours: readonly (readonly Point[])[]
 }
 
 function squareMarker(contour: readonly Point[]): TakeoffSquareSuggestion | null {
-  if (contour.length !== 4) return null;
+  if (contour.length !== 4 || validatePolygon(contour).length) return null;
   const edges = contour.map((point, index) => {
     const next = contour[(index + 1) % contour.length]!;
     return { x: next.x - point.x, y: next.y - point.y };

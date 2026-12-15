@@ -56,6 +56,19 @@ describe('recommendTrucks', () => {
     expect(r.ineligible).toHaveLength(0);
   });
 
+  it('never projects a batch start before now for a stale availableFrom', () => {
+    const base = input();
+    const r = recommendTrucks({
+      ...base,
+      now: at('07:30'),
+      load: { ...base.load, requestedArrivalAt: at('08:00'), windowStartAt: at('08:00') },
+      trucks: [truck({ availableFrom: at('05:00') })],
+    });
+    // Cycle is 45 min; batching at now (07:30) arrives 08:15, not in the past.
+    expect(r.eligible[0]!.projectedBatchStartAt.toISOString()).toBe(at('07:30').toISOString());
+    expect(r.eligible[0]!.projectedArrivalAt.toISOString()).toBe(at('08:15').toISOString());
+  });
+
   it('rejects a truck whose capacity is below the load yardage', () => {
     const r = recommendTrucks(input({ trucks: [truck({ capacityYards: 6 })] }));
     expect(r.eligible).toHaveLength(0);

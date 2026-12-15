@@ -37,6 +37,7 @@ describe('computeLineAmount', () => {
   it('multiplies quantity by entered unit price, rounded to the cent', () => {
     expect(computeLineAmount(42, 18_500, null)).toBe(777_000);
     expect(computeLineAmount(3.333, 100, null)).toBe(333);
+    expect(computeLineAmount(1.005, 100, null)).toBe(101); // exact, not float 100
   });
 
   it('falls back to an entered lump sum only when qty × price is unavailable', () => {
@@ -94,6 +95,13 @@ describe('seedFromRevisionLines', () => {
     expect(lines[1]?.confidence).toBe('missing');
   });
 
+  it('reads extended.base decimal dollars as dollars, not minor units', () => {
+    const { lines } = seedFromRevisionLines([
+      { code: 'SHG-01', description: 'Shingles', status: 'priced', extended: { base: '1234.56' } },
+    ]);
+    expect(lines[0]?.amountMinor).toBe(123_456);
+  });
+
   it('skips unreadable items instead of guessing', () => {
     const { lines, skipped } = seedFromRevisionLines([42, { nope: true }, { label: 'Ok', amountMinor: 5 }]);
     expect(lines).toHaveLength(1);
@@ -141,6 +149,15 @@ describe('applyAdjustments', () => {
     if (result.ok) expect(result.lines[0]?.amountMinor).toBe(1_000_000);
   });
 
+  it('a new line with no entered amount stays unpriced (null), never $0', () => {
+    const result = applyAdjustments([line()], [{ costCode: '09-900', label: 'Paint allowance' }]);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.lines[1]).toMatchObject({ amountMinor: null, confidence: 'missing' });
+      expect(result.totalDeltaMinor).toBe(0);
+    }
+  });
+
   it('refuses a delta on an unpriced line with a plain reason', () => {
     const result = applyAdjustments(
       [line({ amountMinor: null, unitPriceMinor: null, confidence: 'missing' })],
@@ -157,15 +174,30 @@ describe('applyAdjustments', () => {
 });
 
 describe('adjustmentsDelta', () => {
-  it('sums deltas, set amounts against current, and qty × price', () => {
-    const current = [{ costCode: '03-300', amountMinor: 777_000 }];
+  it('matches sequential application: a later qty × price replaces an earlier delta', () => {
+    // Applying in order: 777k + 10k = 787k, then qty × price sets 1,000k.
+    // Total delta is 223k on that line, not 10k + 223k stacked.
+    const current = [{ costCode: '03-300', amountMinor: 777_000, quantity: 42, unitPriceMinor: 18_500 }];
     expect(
       adjustmentsDelta(current, [
         { costCode: '03-300', amountDeltaMinor: 10_000 },
         { costCode: '09-900', label: 'Paint', setAmountMinor: 25_000 },
         { costCode: '03-300', quantity: 50, unitPriceMinor: 20_000 },
       ]),
-    ).toBe(10_000 + 25_000 + (1_000_000 - 777_000));
+    ).toBe(25_000 + (1_000_000 - 777_000));
+  });
+
+  it('prices quantity-only and price-only adjustments from the stored other input', () => {
+    const current = [{ costCode: '03-300', amountMinor: 777_000, quantity: 42, unitPriceMinor: 18_500 }];
+    expect(adjustmentsDelta(current, [{ costCode: '03-300', quantity: 50 }])).toBe(
+      50 * 18_500 - 777_000,
+    );
+    expect(adjustmentsDelta(current, [{ costCode: '03-300', unitPriceMinor: 20_000 }])).toBe(
+      42 * 20_000 - 777_000,
+    );
+    expect(
+      adjustmentsDelta(current, [{ costCode: '03-300', quantity: 50, amountDeltaMinor: 5_000 }]),
+    ).toBe(50 * 18_500 + 5_000 - 777_000);
   });
 });
 
