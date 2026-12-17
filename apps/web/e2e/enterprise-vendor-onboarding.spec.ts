@@ -1001,3 +1001,19 @@ test('replays a queued field action after the contractor reconnects', async ({ p
   await add.getByRole('button', { name: 'Add note' }).click();
   await expect(page.getByRole('list', { name: 'Recorded field updates' })).toContainText(note);
 });
+
+test('keeps crew field assignments out of an unrelated builder workspace', async ({ page }) => {
+  const date = process.env.E2E_DISPATCH_FIELD_DATE;
+  test.skip(!date, 'Requires an assigned crew and an unrelated synthetic builder workspace.');
+  const path = '/portal/vendor/dispatch-field';
+  await page.route('**/v1/portal/vendor/dispatch-field/today', (route) => {
+    const url = new URL(route.request().url());
+    url.searchParams.set('date', date!);
+    return route.continue({ url: url.href });
+  });
+  await page.goto('/v1/auth/login/dev?returnTo=' + encodeURIComponent(path));
+  await chooseDevIdentity(page, 'demo-curb-owner');
+  await page.waitForURL('**' + path);
+  await expect(page.getByText('No assignments for your crews today.')).toBeVisible();
+  await expect(page.getByText('Task updates', { exact: true })).toHaveCount(0);
+});
