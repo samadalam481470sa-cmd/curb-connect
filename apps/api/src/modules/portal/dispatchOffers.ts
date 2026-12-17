@@ -1,6 +1,7 @@
 import {
   DecideDispatchOffer,
   DispatchOfferDetail,
+  DispatchOfferOutcome,
   DispatchOfferResponse,
 } from '@fieldline/contracts';
 import { and, eq } from 'drizzle-orm';
@@ -12,7 +13,7 @@ import { platformTx, requireOrg } from '../../http/context';
 import { problem } from '../../http/problem';
 import { audit } from '../enterprise/access';
 import { lockRfqVendors } from '../enterprise/rfqVendors';
-import { activeDispatchOffer } from '../enterprise/dispatchOfferData';
+import { activeDispatchOffer, dispatchOfferOutcome } from '../enterprise/dispatchOfferData';
 
 const path = '/portal/vendor/dispatch/:offerId';
 const params = z.object({ offerId: z.uuid() });
@@ -76,6 +77,25 @@ const dispatchOffers: FastifyPluginAsyncZod = async (app) => {
     },
   );
 
+  app.get(
+    path + '/outcome',
+    {
+      config,
+      schema: { tags, params, response: { 200: DispatchOfferOutcome } },
+    },
+    async (request, reply) => {
+      const { offerId } = request.params;
+      const actor = requireOrg(request);
+      const result = await platformTx(
+        request,
+        'portal.dispatch_offer',
+        (tx) => dispatchOfferOutcome(tx, offerId, actor.orgId, actor.userId),
+        actor,
+      );
+      if (!result) throw problem('not_found', 'This work-order offer is unavailable.');
+      return reply.header('cache-control', 'private, no-store').send(result);
+    },
+  );
   app.get(
     path + '/work-order.pdf',
     { config, schema: { tags, params } },

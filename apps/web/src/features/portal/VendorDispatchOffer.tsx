@@ -3,6 +3,7 @@
 import {
   DecideDispatchOffer,
   DispatchOfferDetail,
+  DispatchOfferOutcome,
   DispatchOfferResponse,
 } from '@fieldline/contracts';
 import { formatMinorUnits } from '@fieldline/ui';
@@ -21,6 +22,15 @@ const decisions = {
 };
 type Decision = z.infer<typeof DecideDispatchOffer>;
 
+function WorkOrderContact({ name, phone }: { name: string; phone: string }) {
+  const number = phone.replace(/[^+0-9]/g, '');
+  return (
+    <p>
+      Work-order contact {name} · {number ? <a href={'tel:' + number}>{phone}</a> : phone}
+    </p>
+  );
+}
+
 export function VendorDispatchOffer({ offerId }: { offerId: string }) {
   const path = '/v1/portal/vendor/dispatch/' + offerId;
   const query = useQuery({
@@ -30,6 +40,14 @@ export function VendorDispatchOffer({ offerId }: { offerId: string }) {
     gcTime: 0,
   });
   const offer = query.data;
+  const outcome = useQuery({
+    queryKey: ['portal', 'dispatch-offer-outcome', offerId],
+    queryFn: () => api.get(path + '/outcome', { schema: DispatchOfferOutcome }),
+    enabled: isApiError(query.error) && query.error.status === 404,
+    retry: false,
+    gcTime: 0,
+  });
+
   const [decision, setDecision] = useState<Decision['decision'] | null>(null);
   const [error, setError] = useState('');
   const attempt = useRef<{ key: string; requestId: string } | null>(null);
@@ -86,6 +104,17 @@ export function VendorDispatchOffer({ offerId }: { offerId: string }) {
             >
               Sign in to open your work order
             </Link>
+          ) : outcome.fetchStatus === 'fetching' ? (
+            <p role="status">Checking work-order status…</p>
+          ) : outcome.data ? (
+            <section aria-label="Work-order status">
+              <p role="status">
+                {outcome.data.status === 'expired'
+                  ? 'This offer expired.'
+                  : 'A newer work-order offer replaced this one.'}
+              </p>
+              <WorkOrderContact {...outcome.data.contact} />
+            </section>
           ) : (
             <div>
               <p role="alert">This work-order offer is unavailable for your account.</p>
@@ -115,10 +144,6 @@ export function VendorDispatchOffer({ offerId }: { offerId: string }) {
             <dl>
               <dt>Work scope</dt>
               <dd>{offer.scope}</dd>
-              <dt>Site contact</dt>
-              <dd>
-                {offer.siteContact.name} · {offer.siteContact.phone}
-              </dd>
               <dt>Safety instructions</dt>
               <dd>{offer.safetyInstructions}</dd>
               {offer.compensation && (
@@ -134,6 +159,7 @@ export function VendorDispatchOffer({ offerId }: { offerId: string }) {
                 </>
               )}
             </dl>
+            <WorkOrderContact {...offer.siteContact} />
             <a href={path + '/work-order.pdf'} download>
               Download work order
             </a>

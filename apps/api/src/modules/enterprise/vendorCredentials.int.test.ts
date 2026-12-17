@@ -1507,6 +1507,28 @@ it('freezes current qualification evidence and retains it when an expired creden
   `;
   expect(deliveryRows).toEqual([{ attempt: 1 }, { attempt: 2 }]);
 
+  const offerOutcomePath = dispatchPortal + '/outcome';
+  expect((await call(context, 'GET', offerOutcomePath, { as: dispatchRecipient })).statusCode).toBe(
+    404,
+  );
+  await context.owner.client`
+    update enterprise_suite.dispatch_offer_batches
+    set issued_at = now() - interval '2 days', expires_at = now() - interval '1 day'
+    where org_id = ${buyer.orgId} and project_id = ${projectId} and id = ${issuedItem.batchId}
+  `;
+  expect((await call(context, 'GET', dispatchPortal, { as: dispatchRecipient })).statusCode).toBe(
+    404,
+  );
+  expect(
+    (await call(context, 'GET', dispatchPortal + '/work-order.pdf', { as: dispatchRecipient }))
+      .statusCode,
+  ).toBe(404);
+  const expiredOffer = await call(context, 'GET', offerOutcomePath, { as: dispatchRecipient });
+  expect(expiredOffer.statusCode, expiredOffer.body).toBe(200);
+  expect(expiredOffer.json()).toEqual({ status: 'expired', contact: dispatchInput.siteContact });
+  expect((await call(context, 'GET', offerOutcomePath, { as: foreign.owner })).statusCode).toBe(
+    404,
+  );
   await context.owner.client`
     update public.company_connections set status = 'revoked'
     where id = ${mirrorConnection} and org_id = ${dispatchCompany.orgId}
@@ -1515,6 +1537,9 @@ it('freezes current qualification evidence and retains it when an expired creden
     404,
   );
   expect((await respondToOffer(acceptOffer)).statusCode).toBe(404);
+  expect((await call(context, 'GET', offerOutcomePath, { as: dispatchRecipient })).statusCode).toBe(
+    404,
+  );
   expect((await call(context, 'GET', inboxPath, { as: dispatchRecipient })).json().items).toEqual(
     [],
   );

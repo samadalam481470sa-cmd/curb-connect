@@ -270,3 +270,8 @@ export const DispatchOfferInbox = z.object({
     }),
   ),
 });
+
+export const DispatchOfferOutcome = z.object({
+  status: z.enum(['expired', 'replaced']),
+  contact: siteContact,
+});
