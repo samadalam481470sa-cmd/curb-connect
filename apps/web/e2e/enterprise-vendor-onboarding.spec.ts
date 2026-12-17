@@ -1066,11 +1066,15 @@ test('submits the crew checklist and accepts the inspected completion in Dispatc
       'Check marked utility area · Complete',
     );
     const inspection = record.getByRole('form', { name: 'Record completion inspection' });
-    await inspection.getByLabel('Inspection result').selectOption('passed');
+    await inspection
+      .getByRole('combobox', { name: 'Inspection result', exact: true })
+      .selectOption('passed');
     await inspection.getByRole('button', { name: 'Save inspection' }).click();
     await expect(record.getByRole('status')).toHaveText('Inspection passed');
     const decision = record.getByRole('form', { name: 'Decide work-order completion' });
-    await decision.getByLabel('Decision', { exact: true }).selectOption('accepted');
+    await decision
+      .getByRole('combobox', { name: 'Decision', exact: true })
+      .selectOption('accepted');
     await decision.getByRole('button', { name: 'Save builder decision' }).click();
     await expect(record.getByRole('status')).toHaveText('Accepted by builder');
     await manager.reload();
@@ -1082,7 +1086,7 @@ test('submits the crew checklist and accepts the inspected completion in Dispatc
     );
     await chooseDevIdentity(foreignManager, 'demo-curb-owner');
     await foreignManager.waitForURL('**' + dispatch + '/completions');
-    await expect(foreignManager.getByRole('alert')).toBeVisible();
+    await expect(foreignManager.getByRole('button', { name: 'Retry completions' })).toBeVisible();
     await expect(foreignManager.getByText(summary)).toHaveCount(0);
     const foreignRead = await foreignManager.request.get('/v1' + dispatch + '-completions');
     expect(foreignRead.status()).toBe(404);
