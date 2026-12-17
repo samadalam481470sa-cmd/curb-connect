@@ -6,6 +6,7 @@ import {
   DispatchApprovalPolicyChange,
   DispatchChecklistOption,
   DispatchChecklistSnapshot,
+  DispatchQuantityBasis,
   RequestDispatchApproval,
 } from '@fieldline/contracts';
 import { and, asc, desc, eq } from 'drizzle-orm';
@@ -18,6 +19,7 @@ import {
   dispatchApprovalRequests as approvals,
   dispatchDraftRevisions as drafts,
 } from '../../db/schema/enterpriseDispatch';
+import { enterprisePurchaseOrders } from '../../db/schema/enterprisePurchasing';
 import { checklistTemplates } from '../../db/schema/projectManagement';
 import { requireOrg, tenantTx } from '../../http/context';
 import { problem } from '../../http/problem';
@@ -62,6 +64,35 @@ function policyDto(row: typeof policies.$inferSelect) {
     reason: row.reason,
     createdAt: row.createdAt.toISOString(),
   });
+}
+
+async function completionQuantityBasis(tx: Tx, draft: Draft) {
+  const order = draft.snapshot.purchaseOrder;
+  const [issued] = await tx
+    .select({ award: enterprisePurchaseOrders.awardSource })
+    .from(enterprisePurchaseOrders)
+    .where(
+      and(
+        eq(enterprisePurchaseOrders.orgId, draft.orgId),
+        eq(enterprisePurchaseOrders.projectId, draft.projectId),
+        eq(enterprisePurchaseOrders.id, order.id),
+        eq(enterprisePurchaseOrders.revision, order.revision),
+        eq(enterprisePurchaseOrders.status, 'issued'),
+      ),
+    );
+  if (!issued?.award || issued.award.totalMinor !== String(order.amountMinor)) return null;
+  const basis = DispatchQuantityBasis.safeParse({
+    purchaseOrderId: order.id,
+    purchaseOrderRevision: order.revision,
+    awardId: issued.award.awardId,
+    lines: issued.award.lines.map(({ scopeCode, label, unit, quantity }) => ({
+      scopeCode,
+      label,
+      unit,
+      quantity,
+    })),
+  });
+  return basis.success ? basis.data : null;
 }
 
 function scopeFilters(scope: Scope) {
@@ -419,6 +450,7 @@ const dispatchApprovals: FastifyPluginAsyncZod = async (app) => {
               draft.snapshot.purchaseOrder.amountMinor > rule.separateSpendAboveMinor,
             budgetSnapshot,
             completionChecklist,
+            completionQuantityBasis: await completionQuantityBasis(tx, draft),
             recipientManifest,
             pdfSha256: pdf.sha256,
             pdfBytes: pdf.buffer,

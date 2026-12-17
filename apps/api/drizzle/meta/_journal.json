@@ -1303,6 +1303,13 @@
       "when": 1796601600154,
       "tag": "0185_enterprise_dispatch_completion_reopen",
       "breakpoints": true
+    },
+    {
+      "idx": 186,
+      "version": "7",
+      "when": 1796601600155,
+      "tag": "0186_enterprise_dispatch_accepted_quantities",
+      "breakpoints": true
     }
   ]
 }

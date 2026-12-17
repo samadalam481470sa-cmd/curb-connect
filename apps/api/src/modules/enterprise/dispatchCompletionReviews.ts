@@ -9,6 +9,7 @@ import { z } from 'zod';
 import type { Tx } from '../../db/runtime';
 import { dispatchApprovalRequests as approvals } from '../../db/schema/enterpriseDispatch';
 import {
+  dispatchAcceptedQuantities as quantities,
   dispatchCompletionCorrections as corrections,
   dispatchCompletionReviews as reviews,
   dispatchCompletionSubmissions as submissions,
@@ -21,6 +22,11 @@ import {
 import { platformTx, requireOrg } from '../../http/context';
 import { problem } from '../../http/problem';
 import { audit } from './access';
+import {
+  remainingDispatchQuantities,
+  reviewAcceptedQuantities,
+  samePartialQuantities,
+} from './dispatchAcceptedQuantities';
 import { authorizedDispatchProject } from './dispatchDrafts';
 
 const path = '/enterprise/projects/:projectId/dispatch-completions';
@@ -39,6 +45,7 @@ function submissionsForProject(tx: Tx, orgId: string, projectId: string, submiss
     .select({
       submission: submissions,
       manifest: approvals.recipientManifest,
+      quantityBasis: approvals.completionQuantityBasis,
     })
     .from(submissions)
     .innerJoin(
@@ -125,19 +132,36 @@ async function currentFieldRevision(tx: Tx, { orgId, projectId, reservationId }:
   return event?.revision;
 }
 
+function acceptedQuantities(tx: Tx, submission: Submission, reviewId: string) {
+  return tx
+    .select({ scopeCode: quantities.scopeCode, quantity: quantities.quantity })
+    .from(quantities)
+    .where(
+      and(
+        eq(quantities.orgId, submission.orgId),
+        eq(quantities.projectId, submission.projectId),
+        eq(quantities.reviewId, reviewId),
+      ),
+    )
+    .orderBy(asc(quantities.scopeCode));
+}
+
 function canReopen(history: Review[]) {
   if (history.some(({ step, outcome }) => step === 'reopen' || outcome === 'accepted'))
     return false;
   return history.some(
     ({ outcome }) =>
-      outcome === 'failed' || outcome === 'rejected' || outcome === 'correction_requested',
+      outcome === 'failed' ||
+      outcome === 'rejected' ||
+      outcome === 'correction_requested' ||
+      outcome === 'partially_accepted',
   );
 }
 
 async function reviewItem(
   tx: Tx,
   actor: Actor,
-  { submission, manifest }: Packet,
+  { submission, manifest, quantityBasis }: Packet,
   history: Review[],
 ) {
   const inspection = history.find(({ step }) => step === 'inspection');
@@ -180,6 +204,10 @@ async function reviewItem(
       actor.permissions.has('enterprise_media:decide_evidence'),
     canReview: !reopened && !decision && canDecide,
     canReopen: canDecide && canReopen(history),
+    quantityLines: quantityBasis
+      ? await remainingDispatchQuantities(tx, submission, quantityBasis)
+      : [],
+    acceptedQuantities: decision ? await acceptedQuantities(tx, submission, decision.id) : [],
   });
 }
 
@@ -252,7 +280,13 @@ const dispatchCompletionReviews: FastifyPluginAsyncZod = async (app) => {
               prior.clientRequestId !== input.clientRequestId ||
               prior.reviewedByUserId !== actor.userId ||
               prior.outcome !== input.outcome ||
-              prior.findings !== input.findings
+              prior.findings !== input.findings ||
+              (input.step === 'decision' &&
+                input.outcome === 'partially_accepted' &&
+                !samePartialQuantities(
+                  await acceptedQuantities(tx, submission, prior.id),
+                  input.quantities,
+                ))
             )
               throw problem('conflict', 'This step already has a recorded review.');
             return { item: await reviewItem(tx, actor, packet, history), created: false };
@@ -266,23 +300,31 @@ const dispatchCompletionReviews: FastifyPluginAsyncZod = async (app) => {
             );
           if (input.step === 'inspection' && history.some(({ step }) => step === 'decision'))
             throw problem('conflict', 'A decision already closed this submission.');
+          const acceptance = input.outcome === 'accepted' || input.outcome === 'partially_accepted';
           if (
-            input.outcome === 'accepted' &&
+            acceptance &&
             !history.some(({ step, outcome }) => step === 'inspection' && outcome === 'passed')
           )
             throw problem('conflict', 'Pass the inspection before accepting completion.');
           if (
-            (input.outcome === 'accepted' || input.outcome === 'passed') &&
+            (acceptance || input.outcome === 'passed') &&
             (await currentFieldRevision(tx, submission)) !== submission.fieldRevision
           )
             throw problem(
               'conflict',
               'The field journal changed after this completion was submitted.',
             );
+          const measured =
+            input.step === 'decision'
+              ? await reviewAcceptedQuantities(tx, submission, packet.quantityBasis, input)
+              : [];
           const [saved] = await tx
             .insert(reviews)
             .values({
-              ...input,
+              step: input.step,
+              outcome: input.outcome,
+              findings: input.findings,
+              clientRequestId: input.clientRequestId,
               orgId: actor.orgId,
               projectId,
               submissionId,
@@ -292,9 +334,15 @@ const dispatchCompletionReviews: FastifyPluginAsyncZod = async (app) => {
             .returning();
           if (!saved)
             throw problem('conflict', 'This request already reviewed a different submission.');
+          if (measured.length)
+            await tx
+              .insert(quantities)
+              .values(measured.map((row) => ({ ...row, reviewId: saved.id })));
           if (
             input.findings &&
-            (input.outcome === 'failed' || input.outcome === 'correction_requested')
+            (input.outcome === 'failed' ||
+              input.outcome === 'correction_requested' ||
+              input.outcome === 'partially_accepted')
           ) {
             await tx
               .insert(corrections)

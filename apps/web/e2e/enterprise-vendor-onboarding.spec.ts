@@ -1099,3 +1099,102 @@ test('submits the crew checklist and accepts the inspected completion in Dispatc
     await unrelated.close();
   }
 });
+
+test('accepts measured work and reviews the remaining quantity after a correction', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const date = process.env.E2E_DISPATCH_FIELD_DATE;
+  const projectId = process.env.E2E_DISPATCH_MEASURED_PROJECT_ID;
+  test.skip(!date || !projectId, 'Requires an isolated measured work-order completion fixture.');
+  test.setTimeout(90_000);
+  const queue = '/enterprise/projects/' + projectId + '/dispatch/completions';
+  await page.goto('/v1/auth/login/dev?returnTo=' + encodeURIComponent(queue));
+  await chooseDevIdentity(page, 'demo-roof-owner');
+  await page.waitForURL('**' + queue);
+  const original = page.getByRole('region', { name: /completion$/ }).filter({
+    hasText: 'Completion revision 1',
+  });
+  const inspect = original.getByRole('form', { name: 'Record completion inspection' });
+  await inspect.getByRole('combobox', { name: 'Inspection result' }).selectOption('passed');
+  await inspect.getByRole('button', { name: 'Save inspection' }).click();
+  const partial = original.getByRole('form', { name: 'Record partial work-order acceptance' });
+  await partial.getByLabel(/Marked conduit/).fill('3.125');
+  await partial
+    .getByLabel('Remaining work')
+    .fill('Install the remaining conduit after clearing the gate.');
+  await partial.getByRole('button', { name: 'Accept measured work' }).click();
+  await expect(original.getByRole('status')).toHaveText('Partially accepted');
+  await expect(original.getByRole('list', { name: 'Accepted quantities' })).toContainText('3.125');
+
+  const contractor = await browser.newContext({ baseURL });
+  try {
+    const field = await contractor.newPage();
+    const fieldPath = '/portal/vendor/dispatch-field';
+    await field.route('**/v1/portal/vendor/dispatch-field/today', (route) => {
+      const url = new URL(route.request().url());
+      url.searchParams.set('date', date!);
+      return route.continue({ url: url.href });
+    });
+    await field.goto('/v1/auth/login/dev?returnTo=' + encodeURIComponent(fieldPath));
+    await chooseDevIdentity(field, 'demo-roof-reviewer');
+    await field.waitForURL('**' + fieldPath);
+    await field.getByText('Task updates', { exact: true }).click();
+    await field.getByRole('button', { name: 'Mark blocked', exact: true }).click();
+    const blocked = field.getByRole('form', { name: 'Mark blocked' });
+    await blocked.getByLabel('Blocker details').fill('The synthetic gate must be cleared.');
+    await blocked.getByRole('button', { name: 'Mark blocked' }).click();
+    await expect(field.getByRole('status').filter({ hasText: /^Blocked$/ })).toBeVisible();
+
+    const reopen = original.getByRole('form', { name: 'Reopen work-order completion' });
+    await reopen
+      .getByLabel('Reopening instructions')
+      .fill('Clear the gate and complete the remaining conduit.');
+    await reopen.getByRole('button', { name: 'Reopen completion' }).click();
+    await expect(original.getByRole('status')).toHaveText('Reopened for correction');
+
+    await field.reload();
+    await field.getByText('Task updates', { exact: true }).click();
+    await field.getByRole('button', { name: 'Resolve blocker', exact: true }).click();
+    const resolution = field.getByRole('form', { name: 'Resolve blocker' });
+    await resolution
+      .getByLabel('Resolution details')
+      .fill('Cleared the gate and installed the remaining conduit.');
+    await resolution.getByRole('button', { name: 'Resolve blocker' }).click();
+    const revision = field.getByRole('form', { name: 'Submit work-order completion' });
+    await revision.getByRole('checkbox', { name: /Check marked utility area/ }).check();
+    const summary = 'Verified the remaining 4.875 feet of conduit.';
+    await revision.getByLabel('Completion summary').fill(summary);
+    await revision.getByRole('button', { name: 'Submit completion' }).click();
+    await expect(
+      field.getByRole('region', { name: 'Work-order completion' }).getByRole('status'),
+    ).toHaveText('Submitted for review');
+
+    await page.reload();
+    const corrected = page
+      .getByRole('region', { name: /completion$/ })
+      .filter({ hasText: summary });
+    const correctedInspection = corrected.getByRole('form', {
+      name: 'Record completion inspection',
+    });
+    await correctedInspection
+      .getByRole('combobox', { name: 'Inspection result' })
+      .selectOption('passed');
+    await correctedInspection.getByRole('button', { name: 'Save inspection' }).click();
+    const finalDecision = corrected.getByRole('form', { name: 'Decide work-order completion' });
+    await finalDecision
+      .getByRole('combobox', { name: 'Decision', exact: true })
+      .selectOption('accepted');
+    await finalDecision.getByRole('button', { name: 'Save builder decision' }).click();
+    await expect(corrected.getByRole('status')).toHaveText('Accepted by builder');
+    await expect(corrected.getByRole('list', { name: 'Accepted quantities' })).toContainText(
+      '4.875',
+    );
+    await expect(original.getByRole('list', { name: 'Accepted quantities' })).toContainText(
+      '3.125',
+    );
+  } finally {
+    await contractor.close();
+  }
+});

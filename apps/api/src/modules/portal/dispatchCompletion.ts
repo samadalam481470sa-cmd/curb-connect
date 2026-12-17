@@ -81,6 +81,7 @@ async function completionState(tx: Tx, actor: Actor, reservationId: string) {
   const reviewStatus = reopen
     ? ('reopened' as const)
     : decision?.outcome === 'accepted' ||
+        decision?.outcome === 'partially_accepted' ||
         decision?.outcome === 'rejected' ||
         decision?.outcome === 'correction_requested'
       ? decision.outcome
@@ -97,7 +98,9 @@ async function completionState(tx: Tx, actor: Actor, reservationId: string) {
     (!submitted || (Boolean(reopen) && currentRevision > submitted.fieldRevision));
   const correctionFindings =
     reopen?.findings ??
-    (decision?.outcome === 'rejected' || decision?.outcome === 'correction_requested'
+    (decision?.outcome === 'rejected' ||
+    decision?.outcome === 'correction_requested' ||
+    decision?.outcome === 'partially_accepted'
       ? decision.findings
       : inspection?.outcome === 'failed'
         ? inspection.findings

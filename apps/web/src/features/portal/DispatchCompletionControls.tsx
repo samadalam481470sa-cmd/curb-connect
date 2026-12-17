@@ -20,6 +20,7 @@ const reviewLabels = {
   inspection_passed: 'Inspection passed',
   inspection_failed: 'Inspection failed',
   accepted: 'Accepted by builder',
+  partially_accepted: 'Partially accepted',
   rejected: 'Rejected',
   correction_requested: 'Correction requested',
   reopened: 'Reopened for correction',

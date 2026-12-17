@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PurchaseSourceLine } from './enterprisePurchaseSourceLines';
 
 const id = z.uuid();
 const revision = z.number().int().positive();
@@ -449,6 +450,7 @@ export const DispatchCompletionWorkspace = z.object({
       'inspection_passed',
       'inspection_failed',
       'accepted',
+      'partially_accepted',
       'rejected',
       'correction_requested',
       'reopened',
@@ -456,6 +458,22 @@ export const DispatchCompletionWorkspace = z.object({
     .nullable(),
   correctionFindings: z.string().nullable(),
 });
+
+const measuredQuantity = z.string().regex(/^\d{1,8}(?:\.\d{1,6})?$/);
+const workQuantity = PurchaseSourceLine.pick({ scopeCode: true, label: true, unit: true }).extend({
+  quantity: measuredQuantity.refine((value) => /[1-9]/.test(value)),
+});
+
+export const DispatchQuantityBasis = z.object({
+  purchaseOrderId: id,
+  purchaseOrderRevision: revision,
+  awardId: id,
+  lines: z.array(workQuantity).min(1).max(60),
+});
+
+const quantityDecision = workQuantity
+  .pick({ scopeCode: true })
+  .extend({ quantity: measuredQuantity });
 
 const reviewMeta = {
   findings: z.string().trim().max(3000).nullable(),
@@ -470,7 +488,8 @@ export const RecordDispatchCompletionReview = z
     }),
     z.strictObject({
       step: z.literal('decision'),
-      outcome: z.enum(['accepted', 'rejected', 'correction_requested']),
+      outcome: z.enum(['accepted', 'rejected', 'correction_requested', 'partially_accepted']),
+      quantities: z.array(quantityDecision).max(60).optional(),
       ...reviewMeta,
     }),
     z.strictObject({
@@ -482,7 +501,21 @@ export const RecordDispatchCompletionReview = z
   .refine(
     ({ outcome, findings }) =>
       outcome === 'passed' || outcome === 'accepted' || (findings?.length ?? 0) >= 5,
-    { path: ['findings'], message: 'Record the findings before returning or rejecting the work.' },
+    { path: ['findings'], message: 'Record your findings for this review.' },
+  )
+  .refine(
+    (command) => {
+      if (command.step !== 'decision') return true;
+      if (command.outcome !== 'partially_accepted') return command.quantities === undefined;
+      const lines = command.quantities ?? [];
+      return (
+        lines.length > 0 && new Set(lines.map(({ scopeCode }) => scopeCode)).size === lines.length
+      );
+    },
+    {
+      path: ['quantities'],
+      message: 'Enter distinct work-order quantities for partial acceptance.',
+    },
   );
 
 export const DispatchCompletionReviewItem = z.object({
@@ -496,6 +529,7 @@ export const DispatchCompletionReviewItem = z.object({
     'inspection_passed',
     'inspection_failed',
     'accepted',
+    'partially_accepted',
     'rejected',
     'correction_requested',
     'reopened',
@@ -507,6 +541,7 @@ export const DispatchCompletionReviewItem = z.object({
         'passed',
         'failed',
         'accepted',
+        'partially_accepted',
         'rejected',
         'correction_requested',
         'reopened',
@@ -519,6 +554,8 @@ export const DispatchCompletionReviewItem = z.object({
   canInspect: z.boolean(),
   canReview: z.boolean(),
   canReopen: z.boolean(),
+  quantityLines: z.array(workQuantity.extend({ remainingQuantity: measuredQuantity })),
+  acceptedQuantities: z.array(quantityDecision),
 });
 
 export const DispatchCompletionReviewQueue = z.object({

@@ -1,5 +1,6 @@
 import type {
   DispatchChecklistSnapshot,
+  DispatchQuantityBasis,
   DispatchDraftSnapshot,
   DispatchWorkOrderPreview,
 } from '@fieldline/contracts';
@@ -57,6 +58,9 @@ export const dispatchApprovalRequests = suite.table('dispatch_approval_requests'
   requiresSpendApproval: boolean('requires_spend_approval').notNull(),
   completionChecklist:
     jsonb('completion_checklist').$type<z.infer<typeof DispatchChecklistSnapshot>>(),
+  completionQuantityBasis: jsonb('completion_quantity_basis').$type<
+    z.infer<typeof DispatchQuantityBasis>
+  >(),
   budgetSnapshot: jsonb('budget_snapshot')
     .$type<NonNullable<z.infer<typeof DispatchDraftSnapshot>['budget']>>()
     .notNull(),

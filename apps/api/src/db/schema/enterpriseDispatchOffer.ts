@@ -4,6 +4,7 @@ import {
   boolean,
   integer,
   jsonb,
+  numeric,
   pgSchema,
   text,
   timestamp,
@@ -126,7 +127,15 @@ export const dispatchCompletionReviews = suite.table('dispatch_completion_review
   submissionId: uuid('submission_id').notNull(),
   step: text('step', { enum: ['inspection', 'decision', 'reopen'] }).notNull(),
   outcome: text('outcome', {
-    enum: ['passed', 'failed', 'accepted', 'rejected', 'correction_requested', 'reopened'],
+    enum: [
+      'passed',
+      'failed',
+      'accepted',
+      'partially_accepted',
+      'rejected',
+      'correction_requested',
+      'reopened',
+    ],
   }).notNull(),
   findings: text('findings'),
   reviewedByUserId: uuid('reviewed_by_user_id').notNull(),
@@ -142,4 +151,14 @@ export const dispatchCompletionCorrections = suite.table('dispatch_completion_co
   reviewId: uuid('review_id').notNull(),
   findings: text('findings').notNull(),
   openedAt: time('opened_at').defaultNow(),
+});
+
+export const dispatchAcceptedQuantities = suite.table('dispatch_accepted_quantities', {
+  ...scope(),
+  purchaseOrderId: uuid('purchase_order_id').notNull(),
+  purchaseOrderRevision: integer('purchase_order_revision').notNull(),
+  reviewId: uuid('review_id').notNull(),
+  scopeCode: text('scope_code').notNull(),
+  unit: text('unit').notNull(),
+  quantity: numeric('quantity', { precision: 14, scale: 6 }).notNull(),
 });

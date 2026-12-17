@@ -20,6 +20,7 @@ const statusLabels = {
   inspection_passed: 'Inspection passed',
   inspection_failed: 'Inspection failed',
   accepted: 'Accepted by builder',
+  partially_accepted: 'Partially accepted',
   rejected: 'Rejected',
   correction_requested: 'Correction requested',
   reopened: 'Reopened for correction',
@@ -96,6 +97,20 @@ export function EnterpriseDispatchCompletionReviews({ projectId }: { projectId: 
                 ))}
             </ul>
           )}
+          {item.acceptedQuantities.length > 0 && (
+            <ul aria-label="Accepted quantities">
+              {item.acceptedQuantities.map(({ scopeCode, quantity }) => {
+                const line = item.quantityLines.find(
+                  (candidate) => candidate.scopeCode === scopeCode,
+                );
+                return (
+                  <li key={scopeCode}>
+                    {line?.label ?? scopeCode} · {quantity} {line?.unit}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
           {item.correction && <p>Open correction · {item.correction.findings}</p>}
           <CompletionReviewForm
             item={item}
@@ -130,10 +145,19 @@ function CompletionReviewForm({
     if (save.isPending) return;
     const form = new FormData(event.currentTarget);
     const details = String(form.get('findings')).trim();
+    const outcome = form.get('outcome');
     const command = {
       step: form.get('step'),
-      outcome: form.get('outcome'),
+      outcome,
       findings: details || null,
+      ...(outcome === 'partially_accepted'
+        ? {
+            quantities: item.quantityLines.map(({ scopeCode }) => ({
+              scopeCode,
+              quantity: String(form.get('quantity-' + scopeCode) ?? '').trim() || '0',
+            })),
+          }
+        : {}),
     };
     const key = JSON.stringify(command);
     if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() };
@@ -198,6 +222,29 @@ function CompletionReviewForm({
           </fieldset>
         </form>
       )}
+      {item.canReview &&
+        item.status === 'inspection_passed' &&
+        item.quantityLines.some(({ remainingQuantity }) => /[1-9]/.test(remainingQuantity)) && (
+          <form aria-label="Record partial work-order acceptance" onSubmit={submit}>
+            <fieldset disabled={save.isPending} className="enterprise-stack">
+              <legend>Partial acceptance</legend>
+              <input type="hidden" name="step" value="decision" />
+              <input type="hidden" name="outcome" value="partially_accepted" />
+              {item.quantityLines
+                .filter(({ remainingQuantity }) => /[1-9]/.test(remainingQuantity))
+                .map(({ scopeCode, label, unit, remainingQuantity }) => (
+                  <label key={scopeCode}>
+                    {label} · {remainingQuantity} {unit} remaining
+                    <input name={'quantity-' + scopeCode} inputMode="decimal" maxLength={15} />
+                  </label>
+                ))}
+              <label>
+                Remaining work <textarea name="findings" minLength={5} maxLength={3000} required />
+              </label>
+              <button type="submit">Accept measured work</button>
+            </fieldset>
+          </form>
+        )}
       {item.canReopen && (
         <form aria-label="Reopen work-order completion" onSubmit={submit}>
           <fieldset disabled={save.isPending} className="enterprise-stack">

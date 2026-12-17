@@ -40,6 +40,7 @@ afterEach(async () => {
     await sql`set local session_replication_role = replica`;
     for (const table of [
       'bid_rfq_reminders',
+      'dispatch_accepted_quantities',
       'dispatch_completion_corrections',
       'dispatch_completion_reviews',
       'dispatch_completion_submissions',
@@ -270,7 +271,8 @@ it('scans and versions the private vendor credential while withholding W-9 docum
   expect((await call(context, 'GET', buyerDownload, { as: buyer.owner })).statusCode).toBe(503);
 }, 180_000);
 
-async function verifyDispatchLifecycle(inspectionOutcome: 'passed' | 'failed') {
+async function verifyDispatchLifecycle(scenario: 'passed' | 'failed' | 'partial') {
+  const inspectionOutcome = scenario === 'failed' ? 'failed' : 'passed';
   const buyer = await createCompany(context, { roles: ['reviewer', 'crew_manager', 'admin'] });
   const foreign = await createCompany(context);
   for (const as of [buyer.owner, foreign.owner]) {
@@ -1000,15 +1002,38 @@ async function verifyDispatchLifecycle(inspectionOutcome: 'passed' | 'failed') {
     },
   );
   const historicalOrderId = randomUUID();
+  const awardSource =
+    scenario === 'partial'
+      ? {
+          awardId: randomUUID(),
+          quoteRevisionId: reviewSource.quoteId,
+          approvalId: randomUUID(),
+          currency: 'USD',
+          lines: [
+            {
+              scopeCode: 'UTIL',
+              label: 'Marked conduit',
+              unit: 'ft',
+              quantity: '8',
+              unitPriceMinor: '250',
+              extendedMinor: '2000',
+              costCode: '27',
+            },
+          ],
+          baseMinor: '2000',
+          taxMinor: '0',
+          totalMinor: '2000',
+        }
+      : null;
   await context.owner.client`
     insert into enterprise_suite.purchase_orders
       (id, org_id, project_id, bid_package_id, quote_id, award_revision, title, scope, vendor_name,
        amount_minor, quote_valid_through, cost_code, delivery_address, status, issued_by_user_id,
-       issued_at, created_by_user_id)
+       issued_at, created_by_user_id, award_source_snapshot)
     values (${historicalOrderId}, ${buyer.orgId}, ${projectId}, ${rfq.packageId}, ${reviewSource.quoteId},
        ${reviewSource.packageRevision}, 'Historical utility purchase', 'Install approved utilities',
        'Utility Design Fixture', 2000, '2099-02-01', '27', 'Isolated synthetic delivery site',
-       'issued', ${buyer.owner.userId}, now(), ${buyer.owner.userId})
+       'issued', ${buyer.owner.userId}, now(), ${buyer.owner.userId}, ${awardSource ? JSON.stringify(awardSource) : null}::text::jsonb)
   `;
 
   const communityId = randomUUID();
@@ -1698,7 +1723,86 @@ async function verifyDispatchLifecycle(inspectionOutcome: 'passed' | 'failed') {
     note: 'The assigned access gate is locked.',
     clientRequestId: randomUUID(),
   };
-  if (inspectionOutcome === 'passed') {
+  if (scenario === 'partial') {
+    expect(firstInspection.quantityLines).toEqual([
+      {
+        scopeCode: 'UTIL',
+        label: 'Marked conduit',
+        unit: 'ft',
+        quantity: '8',
+        remainingQuantity: '8',
+      },
+    ]);
+    const partialDecision = {
+      ...builderDecision,
+      outcome: 'partially_accepted',
+      findings: 'Return to install the remaining conduit.',
+      quantities: [{ scopeCode: 'UTIL', quantity: '3.125' }],
+    };
+    for (const invalid of [
+      { scopeCode: 'OTHER', quantity: '1' },
+      { scopeCode: 'UTIL', quantity: '0' },
+      { scopeCode: 'UTIL', quantity: '8' },
+      { scopeCode: 'UTIL', quantity: '8.000001' },
+    ]) {
+      await buyerRun('POST', reviewPath, 400, { ...partialDecision, quantities: [invalid] });
+    }
+    const accepted = await buyerRun('POST', reviewPath, 201, partialDecision);
+    expect(accepted).toMatchObject({
+      status: 'partially_accepted',
+      correction: { findings: partialDecision.findings },
+      quantityLines: [{ scopeCode: 'UTIL', remainingQuantity: '4.875' }],
+      acceptedQuantities: [{ scopeCode: 'UTIL', quantity: '3.125000' }],
+    });
+    expect(await buyerRun('POST', reviewPath, 200, partialDecision)).toEqual(accepted);
+    await buyerRun('POST', reviewPath, 409, {
+      ...partialDecision,
+      quantities: [{ scopeCode: 'UTIL', quantity: '3.126' }],
+    });
+    expect(
+      (await call(context, 'GET', completionPath, { as: dispatchRecipient })).json(),
+    ).toMatchObject({ reviewStatus: 'partially_accepted' });
+    await buyerRun('POST', reviewPath, 201, {
+      step: 'reopen',
+      outcome: 'reopened',
+      findings: 'Finish the remaining conduit.',
+      clientRequestId: randomUUID(),
+    });
+    expect(
+      (
+        await fieldUpdate(
+          {
+            ...noteUpdate,
+            note: 'Installed the remaining 4.875 feet.',
+            clientRequestId: randomUUID(),
+          },
+          2,
+        )
+      ).statusCode,
+    ).toBe(201);
+    const resubmitted = await submitCompletion(
+      { ...submissionInput, clientRequestId: randomUUID() },
+      3,
+    );
+    expect(resubmitted.statusCode, resubmitted.body).toBe(201);
+    const remainderReview = queuePath + '/' + resubmitted.json().id + '/reviews';
+    await buyerRun('POST', remainderReview, 201, { ...inspection, clientRequestId: randomUUID() });
+    const full = await buyerRun('POST', remainderReview, 201, {
+      ...builderDecision,
+      clientRequestId: randomUUID(),
+    });
+    expect(full).toMatchObject({
+      status: 'accepted',
+      quantityLines: [{ scopeCode: 'UTIL', remainingQuantity: '0' }],
+      acceptedQuantities: [{ scopeCode: 'UTIL', quantity: '4.875000' }],
+    });
+    const measured = await context.owner.client`
+      select sum(quantity)::text as quantity, count(*)::int as rows
+      from enterprise_suite.dispatch_accepted_quantities
+      where org_id = ${buyer.orgId} and project_id = ${projectId} and purchase_order_id = ${historicalOrderId}
+    `;
+    expect(measured).toEqual([{ quantity: '8.000000', rows: 2 }]);
+  } else if (inspectionOutcome === 'passed') {
     const accepted = await buyerRun('POST', reviewPath, 201, builderDecision);
     expect(accepted).toMatchObject({ status: 'accepted', correction: null, canReview: false });
     expect(await buyerRun('POST', reviewPath, 200, builderDecision)).toEqual(accepted);
@@ -2430,7 +2534,7 @@ async function verifyDispatchLifecycle(inspectionOutcome: 'passed' | 'failed') {
   ).toContain('vendor_archived');
 }
 
-it.each(['passed', 'failed'] as const)(
+it.each(['passed', 'failed', 'partial'] as const)(
   'freezes current qualification evidence and retains it when an expired credential is renewed (%s inspection)',
   verifyDispatchLifecycle,
   180_000,
