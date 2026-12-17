@@ -1310,6 +1310,20 @@
       "when": 1796601600155,
       "tag": "0186_enterprise_dispatch_accepted_quantities",
       "breakpoints": true
+    },
+    {
+      "idx": 187,
+      "version": "7",
+      "when": 1796601600156,
+      "tag": "0187_enterprise_dispatch_photo_scope",
+      "breakpoints": true
+    },
+    {
+      "idx": 188,
+      "version": "7",
+      "when": 1796601600157,
+      "tag": "0188_enterprise_dispatch_completion_photo_evidence",
+      "breakpoints": true
     }
   ]
 }

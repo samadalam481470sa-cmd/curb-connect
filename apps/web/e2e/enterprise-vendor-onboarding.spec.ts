@@ -1198,3 +1198,57 @@ test('accepts measured work and reviews the remaining quantity after a correctio
     await contractor.close();
   }
 });
+
+test('recovers a queued dispatch photo and retries an interrupted upload', async ({
+  page,
+  context,
+}) => {
+  const date = process.env.E2E_DISPATCH_FIELD_DATE;
+  test.skip(
+    !date || process.env.E2E_DISPATCH_PHOTO !== '1',
+    'Requires an isolated field assignment with jobsite photo intake enabled.',
+  );
+  test.setTimeout(90_000);
+  const field = '/portal/vendor/dispatch-field';
+  await page.route('**/v1/portal/vendor/dispatch-field/today', (route) => {
+    const url = new URL(route.request().url());
+    url.searchParams.set('date', date!);
+    return route.continue({ url: url.href });
+  });
+  await page.goto('/v1/auth/login/dev?returnTo=' + encodeURIComponent(field));
+  await chooseDevIdentity(page, 'demo-roof-reviewer');
+  await page.waitForURL('**' + field);
+  await page.getByText('Task updates', { exact: true }).click();
+  const photo = page.getByRole('form', { name: 'Upload jobsite photo' });
+  await expect(photo).toBeVisible();
+  await context.setOffline(true);
+  const filename = 'dispatch-photo-fixture.png';
+  await photo.getByLabel('Jobsite photo', { exact: true }).setInputFiles({
+    name: filename,
+    mimeType: 'image/png',
+    buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=',
+      'base64',
+    ),
+  });
+  await expect(photo.getByRole('status').filter({ hasText: '1 photo queued' })).toBeVisible();
+  await expect(photo.getByRole('button', { name: 'Upload photo' })).toBeDisabled();
+  await context.setOffline(false);
+  await page.reload();
+  await page.getByText('Task updates', { exact: true }).click();
+  await expect(photo.getByRole('combobox').getByRole('option', { name: filename })).toHaveCount(1);
+
+  let interrupted = false;
+  await page.route('**/media/upload-sessions/*/parts/*', (route) => {
+    if (interrupted) return route.continue();
+    interrupted = true;
+    return route.abort('failed');
+  });
+  await photo.getByRole('button', { name: 'Upload photo' }).click();
+  await expect(photo.getByRole('button', { name: 'Retry upload' })).toBeVisible();
+  await photo.getByRole('button', { name: 'Retry upload' }).click();
+  await expect(
+    page.getByRole('status').filter({ hasText: filename + ' received for safety scanning.' }),
+  ).toBeVisible();
+  await expect(photo.getByRole('status').filter({ hasText: '1 photo queued' })).toHaveCount(0);
+});

@@ -18,6 +18,7 @@ import { problem } from '../../http/problem';
 import { assertRevision, parseIfMatch, setEtag } from '../../http/revision';
 import { audit } from '../enterprise/access';
 import { fieldReservations } from './dispatchFieldAccess';
+import { completionPhotos } from './dispatchCompletionPhotos';
 
 const path = '/portal/vendor/dispatch-field/:reservationId/completion';
 const params = z.object({ reservationId: z.uuid() });
@@ -125,6 +126,9 @@ const dispatchCompletion: FastifyPluginAsyncZod = async (app) => {
             await completionState(tx, actor, request.params.reservationId);
           return {
             checklist: work.checklist,
+            availablePhotos: canSubmit
+              ? await completionPhotos(tx, work, current?.revision ?? 0)
+              : [],
             fieldRevision: current?.revision ?? 0,
             canSubmit,
             submission: submitted ? record(submitted) : null,
@@ -208,6 +212,9 @@ const dispatchCompletion: FastifyPluginAsyncZod = async (app) => {
                   answer.itemNumber === answers[index]?.itemNumber &&
                   answer.done === answers[index]?.done,
               );
+            const samePhotos =
+              replayed.photos.length === input.photoIds.length &&
+              replayed.photos.every(({ id }) => input.photoIds.includes(id));
             if (
               replayed.orgId !== work.builderOrgId ||
               replayed.projectId !== work.projectId ||
@@ -215,7 +222,8 @@ const dispatchCompletion: FastifyPluginAsyncZod = async (app) => {
               replayed.fieldRevision !== expected ||
               replayed.summary !== input.summary ||
               replayed.deviceRecordedAt.getTime() !== deviceRecordedAt.getTime() ||
-              !sameAnswers
+              !sameAnswers ||
+              !samePhotos
             )
               throw problem('conflict', 'This request already recorded a different completion.');
             return { row: replayed, created: false };
@@ -228,6 +236,9 @@ const dispatchCompletion: FastifyPluginAsyncZod = async (app) => {
                 ? 'Submit a revised completion after reopening and recording the corrected work.'
                 : 'Start the work order and resolve blockers before submitting.',
             );
+          const photos = await completionPhotos(tx, work, current.revision, input.photoIds);
+          if (photos.length !== input.photoIds.length)
+            throw problem('validation_failed', 'Attach only scanned photos from this work order.');
           const [saved] = await tx
             .insert(submissions)
             .values({
@@ -239,6 +250,7 @@ const dispatchCompletion: FastifyPluginAsyncZod = async (app) => {
               fieldRevision: current.revision,
               summary: input.summary,
               answers,
+              photos,
               submittedByUserId: actor.userId,
               clientRequestId: input.clientRequestId,
               deviceRecordedAt,

@@ -15,6 +15,7 @@ const Metadata = z
     byteSize: z.number().int().positive(),
     lastModified: z.number().int().nonnegative(),
     capturedAt: z.iso.datetime({ offset: true }),
+    dispatchFieldRevision: z.number().int().positive().optional(),
     durationMs: z.number().int().min(1).max(JOBSITE_VIDEO_MAX_DURATION_MS).optional(),
   })
   .refine(
@@ -90,6 +91,9 @@ export async function saveJobsiteMediaDraft(scope: JobsiteDraftScope, draft: Job
     lastModified: draft.file.lastModified,
     capturedAt: draft.capturedAt,
     ...(draft.durationMs !== undefined && { durationMs: draft.durationMs }),
+    ...(draft.dispatchFieldRevision !== undefined && {
+      dispatchFieldRevision: draft.dispatchFieldRevision,
+    }),
   });
   const prefix = scopePrefix(scope) + metadata.id;
   const key = await getOrCreateKey(scope);
@@ -155,6 +159,9 @@ export async function readJobsiteMediaDraft(
     finalizeRequestId: metadata.finalizeRequestId,
     capturedAt: metadata.capturedAt,
     ...(metadata.durationMs !== undefined && { durationMs: metadata.durationMs }),
+    ...(metadata.dispatchFieldRevision !== undefined && {
+      dispatchFieldRevision: metadata.dispatchFieldRevision,
+    }),
     file: new File([bytes], metadata.filename, {
       type: metadata.mimeType,
       lastModified: metadata.lastModified,

@@ -44,6 +44,8 @@ export const enterpriseMediaUploadSessions = suite.table('media_upload_sessions'
   orgId: orgId(),
   projectId: projectId(),
   localCaptureId: uuid('local_capture_id').notNull(),
+  dispatchReservationId: uuid('dispatch_reservation_id'),
+  dispatchFieldRevision: integer('dispatch_field_revision'),
   uploaderUserId: uuid('uploader_user_id').notNull(),
   filename: varchar('filename', { length: 120 }).notNull(),
   mimeType: text('mime_type').$type<z.infer<typeof JobsiteMediaMime>>().notNull(),

@@ -11,6 +11,7 @@ export type JobsiteMediaDraft = {
   finalizeRequestId: string;
   capturedAt: string;
   durationMs?: number;
+  dispatchFieldRevision?: number;
 };
 
 async function hash(bytes: ArrayBuffer) {
@@ -48,7 +49,7 @@ export async function uploadJobsiteMedia(
   });
   const sessions = path + '/upload-sessions';
   let progress = await api.post(sessions, input, {
-    ifMatch: 0,
+    ifMatch: draft.dispatchFieldRevision ?? 0,
     schema: JobsitePhotoUploadProgress,
   });
   const session = sessions + '/' + progress.id;

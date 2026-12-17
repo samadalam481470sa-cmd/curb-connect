@@ -1,5 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { JOBSITE_PHOTO_CHUNK_BYTES } from '@fieldline/contracts';
 import { Logger, runOnce } from 'graphile-worker';
+import sharp from 'sharp';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import { pdfFromPages } from '../../../test/fixtures/plan-pdf';
 import {
@@ -20,6 +22,7 @@ import { createMailerClient } from '../../services/mailer-client';
 import { vendorCredentialKey } from './vendorCredentialData';
 import { onboardingToken } from './vendorOnboardingData';
 import { rfqAccessToken } from './rfqDeliveryData';
+import { sha256Hex } from '../media/processing';
 
 const event = 'vendor.credential_submitted';
 let context: TestContext;
@@ -44,6 +47,9 @@ afterEach(async () => {
       'dispatch_completion_corrections',
       'dispatch_completion_reviews',
       'dispatch_completion_submissions',
+      'media_assets',
+      'media_upload_parts',
+      'media_upload_sessions',
       'dispatch_field_events',
       'dispatch_crew_reservations',
       'dispatch_offer_responses',
@@ -1656,10 +1662,138 @@ async function verifyDispatchLifecycle(scenario: 'passed' | 'failed' | 'partial'
   expect((await fieldUpdate(noteUpdate, 0)).statusCode).toBe(412);
   expect((await fieldUpdate(noteUpdate, 1)).statusCode).toBe(201);
   const completionPath = taskPath.replace(/\/actions$/, '/completion');
+  const photoIds: string[] = [];
+  let uploadedPhoto: Record<string, unknown> | null = null;
+  if (scenario === 'passed') {
+    for (const actor of [buyer.owner, foreign.owner]) {
+      await buyerRun(
+        'PUT',
+        '/v1/flags/enterprise.jobsite_media',
+        200,
+        { enabled: true, rolloutNote: 'Enable the private dispatch upload fixture.' },
+        undefined,
+        actor,
+      );
+    }
+    const uploadPath = taskPath.replace(/\/actions$/, '/media/upload-sessions');
+    const raw = randomBytes(640 * 640 * 3);
+    const photo = await sharp(raw, { raw: { width: 640, height: 640, channels: 3 } })
+      .png()
+      .toBuffer();
+    const manifest = {
+      localCaptureId: randomUUID(),
+      filename: 'dispatch-evidence.png',
+      mimeType: 'image/png',
+      byteSize: photo.length,
+      sha256: sha256Hex(photo),
+      capturedAt: '2025-01-01T09:35:00.000Z',
+    };
+    const startPhoto = (revision: number, actor = dispatchRecipient) =>
+      call(context, 'POST', uploadPath, {
+        as: actor,
+        body: manifest,
+        headers: { 'if-match': String(revision) },
+      });
+    expect((await startPhoto(2, dispatcherSession)).statusCode).toBe(404);
+    expect((await startPhoto(1)).statusCode).toBe(412);
+    const started = await startPhoto(2);
+    expect(started.statusCode, started.body).toBe(201);
+    expect(started.json()).toMatchObject({ receivedParts: [], totalParts: 2 });
+    const sessionPath = uploadPath + '/' + started.json().id;
+    const putPhotoPart = (index: number, revision: number) => {
+      const bytes = photo.subarray(
+        index * JOBSITE_PHOTO_CHUNK_BYTES,
+        (index + 1) * JOBSITE_PHOTO_CHUNK_BYTES,
+      );
+      return call(context, 'PUT', sessionPath + '/parts/' + index, {
+        as: dispatchRecipient,
+        body: { sha256: sha256Hex(bytes), contentBase64: bytes.toString('base64') },
+        headers: { 'if-match': String(revision) },
+      });
+    };
+    const first = await putPhotoPart(0, 1);
+    expect(first.statusCode, first.body).toBe(200);
+    expect((await startPhoto(2)).json()).toMatchObject({ receivedParts: [0], revision: 2 });
+    expect((await putPhotoPart(0, 1)).json()).toEqual(first.json());
+    expect((await putPhotoPart(1, 1)).statusCode).toBe(412);
+    expect((await putPhotoPart(1, 2)).statusCode).toBe(200);
+    const finalize = { clientRequestId: randomUUID() };
+    const finishPhoto = () =>
+      call(context, 'POST', sessionPath + '/finalize', {
+        as: dispatchRecipient,
+        body: finalize,
+        headers: { 'if-match': '3' },
+      });
+    const finished = await finishPhoto();
+    expect(finished.statusCode, finished.body).toBe(201);
+    expect(finished.json()).toMatchObject({
+      id: started.json().id,
+      projectId,
+      sha256: manifest.sha256,
+      capturedAt: manifest.capturedAt,
+      scanState: 'pending',
+    });
+    expect((await finishPhoto()).json()).toEqual(finished.json());
+    expect((await call(context, 'GET', sessionPath, { as: foreign.owner })).statusCode).toBe(404);
+    const photoId = started.json().id;
+    const pendingEvidence = await call(context, 'POST', completionPath, {
+      as: dispatchRecipient,
+      body: {
+        ...fieldMeta,
+        clientRequestId: randomUUID(),
+        summary: 'Attempt to attach a photo before its scan.',
+        answers: [{ itemNumber: 1, done: true }],
+        photoIds: [photoId],
+      },
+      headers: { 'if-match': '2' },
+    });
+    expect(pendingEvidence.statusCode, pendingEvidence.body).toBe(400);
+    const scanTask = 'enterprise_media.scan';
+    const mediaTasks = buildTaskList({
+      platformDb: context.platformDb.db,
+      mail: context.mail,
+      mailer: createMailerClient(null),
+      config: context.config,
+      jobsiteMedia: {
+        storage: context.app.storage,
+        scanner: {
+          name: 'synthetic dispatch photo scanner',
+          async scan() {
+            return 'clean';
+          },
+        },
+      },
+    });
+    await runOnce({
+      connectionString: workerConnectionString(platformTestUrl()),
+      taskList: { [scanTask]: mediaTasks[scanTask]! },
+      noHandleSignals: true,
+      logger: new Logger(() => () => {}),
+      concurrency: 1,
+    });
+    const available = await call(context, 'GET', completionPath, { as: dispatchRecipient });
+    expect(available.json().availablePhotos).toMatchObject([
+      {
+        id: photoId,
+        filename: manifest.filename,
+        sha256: manifest.sha256,
+        captureFieldRevision: 2,
+        capturedAt: manifest.capturedAt,
+      },
+    ]);
+    const originalPath = enterpriseProject + '/media/' + photoId + '/original';
+    const original = await call(context, 'GET', originalPath, { as: buyer.owner });
+    expect(original.statusCode, original.body).toBe(200);
+    expect(original.rawPayload).toEqual(photo);
+    expect((await call(context, 'GET', originalPath, { as: foreign.owner })).statusCode).toBe(404);
+    photoIds.push(photoId);
+    uploadedPhoto = available.json().availablePhotos[0];
+  }
   const submissionInput = {
     ...fieldMeta,
     clientRequestId: randomUUID(),
     summary: 'Fixture work completed in the marked utility area.',
+    photoIds,
     answers: [{ itemNumber: 1, done: true }],
   };
   const submitCompletion = (body: object, revision: number, actor = dispatchRecipient) =>
@@ -1684,6 +1818,7 @@ async function verifyDispatchLifecycle(scenario: 'passed' | 'failed' | 'partial'
     revision: 1,
     fieldRevision: 2,
     summary: submissionInput.summary,
+    photos: uploadedPhoto ? [uploadedPhoto] : [],
     answers: [{ itemNumber: 1, label: 'Check marked utility area', required: true, done: true }],
   });
   const completionWorkspace = await call(context, 'GET', completionPath, { as: dispatchRecipient });

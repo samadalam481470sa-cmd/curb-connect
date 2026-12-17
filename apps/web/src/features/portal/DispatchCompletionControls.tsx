@@ -67,6 +67,7 @@ export function DispatchCompletionControls({
       actorUserId: me.user.id,
       contractorOrgId: me.activeOrgId,
       summary: form.get('summary'),
+      photoIds: form.getAll('completion-photo'),
       answers:
         workspace.checklist?.items.map(({ itemNumber }) => ({
           itemNumber,
@@ -105,6 +106,13 @@ export function DispatchCompletionControls({
         <>
           <p role="status">{reviewLabels[workspace.reviewStatus ?? 'submitted']}</p>
           <p>{workspace.submission.summary}</p>
+          {workspace.submission.photos.length > 0 && (
+            <ul aria-label="Submitted photos">
+              {workspace.submission.photos.map(({ id, filename }) => (
+                <li key={id}>{filename}</li>
+              ))}
+            </ul>
+          )}
           {workspace.correctionFindings && <p>{workspace.correctionFindings}</p>}
           {workspace.reviewStatus === 'reopened' && !workspace.canSubmit && (
             <p>Record the corrected field work before submitting another revision.</p>
@@ -130,6 +138,19 @@ export function DispatchCompletionControls({
                 ))}
               </fieldset>
             )}
+            <fieldset>
+              <legend>Scanned work-order photos</legend>
+              {workspace.availablePhotos.length === 0 && <p>No scanned photos available.</p>}
+              {workspace.availablePhotos.map(({ id, filename, capturedAt }) => (
+                <label key={id}>
+                  <input type="checkbox" name="completion-photo" value={id} /> {filename}{' '}
+                  <time dateTime={capturedAt}>{capturedAt}</time>
+                </label>
+              ))}
+              <button type="button" onClick={() => void completion.refetch()}>
+                Refresh scanned photos
+              </button>
+            </fieldset>
             <label>
               Completion summary <textarea name="summary" minLength={5} maxLength={3000} required />
             </label>

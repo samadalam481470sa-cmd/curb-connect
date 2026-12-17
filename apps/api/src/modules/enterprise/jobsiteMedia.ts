@@ -6,8 +6,9 @@ import {
   JobsitePhotoUploadProgress,
   PutJobsitePhotoUploadPart,
   StartJobsiteMediaUpload,
+  StartJobsitePhotoUpload,
 } from '@fieldline/contracts';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Tx } from '../../db/runtime';
@@ -30,6 +31,11 @@ import {
   contractorMediaPath,
   requireContractorMediaProject,
 } from '../portal/contractorMediaAccess';
+import {
+  dispatchPhotoPath,
+  dispatchPhotoTx,
+  requireDispatchPhotoScope,
+} from '../portal/dispatchPhotoAccess';
 import mediaGrantRoutes, {
   jobsiteMediaUploadLimits,
   MediaProjectParams,
@@ -54,7 +60,6 @@ type Asset = typeof assets.$inferSelect;
 type Playback = typeof derivatives.$inferSelect;
 type Caption = typeof captions.$inferSelect;
 
-const SessionParams = MediaProjectParams.extend({ sessionId: z.uuid() });
 const assetPath = mediaPath + '/:assetId';
 const AssetParams = MediaProjectParams.extend({ assetId: z.uuid() });
 const chunkBytes = JOBSITE_PHOTO_CHUNK_BYTES;
@@ -91,6 +96,7 @@ async function findUpload(
   projectId: string,
   id: string,
   lock: 'share' | 'update',
+  reservationId?: string,
 ) {
   const query = tx
     .select()
@@ -100,6 +106,9 @@ async function findUpload(
         projectScope(orgId, projectId).uploads,
         eq(uploads.id, id),
         eq(uploads.uploaderUserId, userId),
+        reservationId
+          ? eq(uploads.dispatchReservationId, reservationId)
+          : isNull(uploads.dispatchReservationId),
       ),
     );
   const [row] = await query.for(lock);
@@ -232,8 +241,24 @@ function registerJobsiteMediaUploads(
   app: JobsiteApp,
   path: string,
   tags: string[],
-  authorize: typeof requireMediaProject,
+  authorize: typeof requireMediaProject | typeof requireDispatchPhotoScope,
+  dispatch = false,
 ) {
+  const uploadTx = dispatch ? dispatchPhotoTx : tenantTx;
+  const permission = dispatch ? 'crew:read' : 'enterprise_media:upload';
+  const targetParams = dispatch ? z.object({ reservationId: z.uuid() }) : MediaProjectParams;
+  const sessionParams = targetParams.extend({ sessionId: z.uuid() });
+  const targetId = ({
+    projectId,
+    reservationId,
+  }: {
+    projectId?: string;
+    reservationId?: string;
+  }) => {
+    const id = dispatch ? reservationId : projectId;
+    if (!id) throw problem('not_found');
+    return id;
+  };
   const { maxBytes, maxVideoDurationMs } = jobsiteMediaUploadLimits(app.config);
   const sessionsPath = path + '/upload-sessions';
   const sessionPath = sessionsPath + '/:sessionId';
@@ -241,18 +266,18 @@ function registerJobsiteMediaUploads(
     sessionsPath,
     {
       config: {
-        permission: 'enterprise_media:upload',
+        permission,
         rateLimit: { max: 45, timeWindow: '1 minute' },
       },
       schema: {
         tags,
-        params: MediaProjectParams,
-        body: StartJobsiteMediaUpload,
+        params: targetParams,
+        body: dispatch ? StartJobsitePhotoUpload : StartJobsiteMediaUpload,
         response: { 200: JobsitePhotoUploadProgress, 201: JobsitePhotoUploadProgress },
       },
     },
     async (request, reply) => {
-      const { projectId } = request.params;
+      const target = targetId(request.params);
       const { byteSize, localCaptureId, sha256, mimeType } = request.body;
       const declaredDurationMs = 'durationMs' in request.body ? request.body.durationMs : null;
       const filename = safeFileName(request.body.filename);
@@ -270,11 +295,29 @@ function registerJobsiteMediaUploads(
           }),
         ),
       );
-      assertRevision(0, parseIfMatch(request));
+      const expected = parseIfMatch(request);
+      if (!dispatch) assertRevision(0, expected);
       if (byteSize > maxBytes)
         throw problem('payload_too_large', 'This file exceeds the company storage limit.');
-      const result = await tenantTx(request, async (tx) => {
-        const { org, project } = await authorize(request, tx, projectId, 'share');
+      const result = await uploadTx(request, async (tx) => {
+        const access = await authorize(request, tx, target, 'share');
+        const { org, project } = access;
+        const binding = 'dispatch' in access ? access.dispatch : null;
+        if (binding) {
+          if (expected === 0)
+            throw problem('conflict', 'Start the work order before adding photos.');
+          const [prior] = await tx
+            .select()
+            .from(uploads)
+            .where(
+              and(
+                projectScope(org.orgId, project.id).uploads,
+                eq(uploads.localCaptureId, localCaptureId),
+                eq(uploads.uploaderUserId, org.userId),
+              ),
+            );
+          if (!prior) assertRevision(binding.currentFieldRevision, expected);
+        }
         if (declaredDurationMs !== null && maxVideoDurationMs === null)
           throw problem('feature_unavailable', 'Private video processing is unavailable.');
         const [created] = await tx
@@ -288,6 +331,8 @@ function registerJobsiteMediaUploads(
             byteSize,
             sha256,
             localCaptureId,
+            dispatchReservationId: binding?.reservationId,
+            dispatchFieldRevision: binding ? expected : null,
             manifestHash,
             capturedAt,
             declaredDurationMs,
@@ -320,6 +365,8 @@ function registerJobsiteMediaUploads(
         if (
           !existing ||
           existing.projectId !== project.id ||
+          existing.dispatchReservationId !== (binding?.reservationId ?? null) ||
+          existing.dispatchFieldRevision !== (binding ? expected : null) ||
           existing.manifestHash !== manifestHash
         )
           throw problem('conflict', 'This capture already has a different upload manifest.');
@@ -333,18 +380,23 @@ function registerJobsiteMediaUploads(
   app.get(
     sessionPath,
     {
-      config: { permission: 'enterprise_media:upload' },
+      config: { permission },
       schema: {
         tags,
-        params: SessionParams,
+        params: sessionParams,
         response: { 200: JobsitePhotoUploadProgress },
       },
     },
     async (request, reply) => {
-      const { projectId, sessionId } = request.params;
-      const result = await tenantTx(request, async (tx) => {
-        const { org } = await authorize(request, tx, projectId);
-        return progress(tx, await findUpload(tx, org, projectId, sessionId, 'share'));
+      const { sessionId } = request.params;
+      const result = await uploadTx(request, async (tx) => {
+        const access = await authorize(request, tx, targetId(request.params));
+        const { org, project } = access;
+        const reservationId = 'dispatch' in access ? access.dispatch.reservationId : undefined;
+        return progress(
+          tx,
+          await findUpload(tx, org, project.id, sessionId, 'share', reservationId),
+        );
       });
       setEtag(reply, result.revision);
       return result;
@@ -356,26 +408,28 @@ function registerJobsiteMediaUploads(
     {
       bodyLimit: 4 * Math.ceil(chunkBytes / 3) + 4096,
       config: {
-        permission: 'enterprise_media:upload',
+        permission,
         rateLimit: { max: 120, timeWindow: '1 minute' },
       },
       schema: {
         tags,
-        params: SessionParams.extend({ partNumber: z.coerce.number().int().min(0).max(24) }),
+        params: sessionParams.extend({ partNumber: z.coerce.number().int().min(0).max(24) }),
         body: PutJobsitePhotoUploadPart,
         response: { 200: JobsitePhotoUploadProgress },
       },
     },
     async (request, reply) => {
-      const { projectId, sessionId, partNumber } = request.params;
+      const { sessionId, partNumber } = request.params;
       const revision = parseIfMatch(request);
       const bytes = Buffer.from(request.body.contentBase64, 'base64');
       const sha256 = sha256Hex(bytes);
       if (sha256 !== request.body.sha256)
         throw problem('validation_failed', 'This part does not match its checksum.');
-      const result = await tenantTx(request, async (tx) => {
-        const { org } = await authorize(request, tx, projectId, 'share');
-        const upload = await findUpload(tx, org, projectId, sessionId, 'update');
+      const result = await uploadTx(request, async (tx) => {
+        const access = await authorize(request, tx, targetId(request.params), 'share');
+        const { org, project } = access;
+        const reservationId = 'dispatch' in access ? access.dispatch.reservationId : undefined;
+        const upload = await findUpload(tx, org, project.id, sessionId, 'update', reservationId);
         if (bytes.length === 0 || bytes.length !== partSize(upload.byteSize, partNumber))
           throw problem('validation_failed', 'This part does not match the expected byte length.');
         const [existing] = await tx
@@ -432,23 +486,25 @@ function registerJobsiteMediaUploads(
     sessionPath + '/finalize',
     {
       config: {
-        permission: 'enterprise_media:upload',
+        permission,
         rateLimit: { max: 45, timeWindow: '1 minute' },
       },
       schema: {
         tags,
-        params: SessionParams,
+        params: sessionParams,
         body: FinalizeJobsitePhotoUpload,
         response: { 200: JobsiteMediaAsset, 201: JobsiteMediaAsset },
       },
     },
     async (request, reply) => {
-      const { projectId, sessionId } = request.params;
+      const { sessionId } = request.params;
       const { clientRequestId } = request.body;
       const revision = parseIfMatch(request);
-      const result = await tenantTx(request, async (tx) => {
-        const { org } = await authorize(request, tx, projectId, 'share');
-        const upload = await findUpload(tx, org, projectId, sessionId, 'update');
+      const result = await uploadTx(request, async (tx) => {
+        const access = await authorize(request, tx, targetId(request.params), 'share');
+        const { org, project } = access;
+        const reservationId = 'dispatch' in access ? access.dispatch.reservationId : undefined;
+        const upload = await findUpload(tx, org, project.id, sessionId, 'update', reservationId);
         if (upload.finalizedAt) {
           if (upload.finalizedRequestId !== clientRequestId || revision !== upload.revision - 1)
             throw problem('conflict', 'This upload was finalized by a different request.');
@@ -580,6 +636,31 @@ const jobsiteMedia: FastifyPluginAsyncZod = async (app) => {
 
   registerJobsiteMediaUploads(app, mediaPath, ['enterprise'], requireMediaProject);
   registerJobsiteMediaUploads(app, contractorMediaPath, ['portal'], requireContractorMediaProject);
+  registerJobsiteMediaUploads(app, dispatchPhotoPath, ['portal'], requireDispatchPhotoScope, true);
+
+  app.get(
+    dispatchPhotoPath,
+    {
+      config: { permission: 'crew:read' },
+      schema: {
+        tags: ['portal'],
+        params: z.object({ reservationId: z.uuid() }),
+        response: {
+          200: JobsiteMediaPage.pick({ canUpload: true, maxBytes: true, maxVideoDurationMs: true }),
+        },
+      },
+    },
+    async (request, reply) => {
+      const current = await dispatchPhotoTx(request, (tx) =>
+        requireDispatchPhotoScope(request, tx, request.params.reservationId),
+      );
+      return reply.header('cache-control', 'private, no-store').send({
+        canUpload: current.dispatch.currentFieldRevision > 0,
+        maxBytes: limits.maxBytes,
+        maxVideoDurationMs: null,
+      });
+    },
+  );
 
   app.get(
     assetPath + '/original',

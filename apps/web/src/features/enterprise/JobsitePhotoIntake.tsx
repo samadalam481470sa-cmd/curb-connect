@@ -33,6 +33,7 @@ export function JobsitePhotoIntake({
   maxBytes,
   maxVideoDurationMs,
   onUploaded,
+  dispatchFieldRevision,
   onAccessLost,
 }: {
   path: string;
@@ -40,6 +41,7 @@ export function JobsitePhotoIntake({
   maxBytes: number;
   maxVideoDurationMs: number | null;
   onUploaded: (filename: string) => void;
+  dispatchFieldRevision?: number;
   onAccessLost?: () => void;
 }) {
   const { api } = useApi();
@@ -151,6 +153,7 @@ export function JobsitePhotoIntake({
       localCaptureId: crypto.randomUUID(),
       finalizeRequestId: crypto.randomUUID(),
       ...(durationMs !== undefined && { durationMs }),
+      ...(dispatchFieldRevision !== undefined && { dispatchFieldRevision }),
     };
     setUnsaved(input);
     persist.mutate(input);
@@ -245,6 +248,11 @@ export function JobsitePhotoIntake({
               ))}
             </select>
           </label>
+        )}
+        {dispatchFieldRevision !== undefined && drafts.length > 0 && (
+          <p role="status">
+            {drafts.length} {drafts.length === 1 ? 'photo queued' : 'photos queued'} on this device.
+          </p>
         )}
         {draft && !online && (
           <p role="status">

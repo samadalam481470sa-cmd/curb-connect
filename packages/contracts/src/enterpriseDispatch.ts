@@ -414,7 +414,21 @@ const DispatchChecklistAnswer = z.strictObject({
   done: z.boolean(),
 });
 
+export const DispatchCompletionPhoto = z.object({
+  id,
+  filename: z.string(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  capturedAt: z.iso.datetime(),
+  receivedAt: z.iso.datetime(),
+  captureFieldRevision: revision,
+});
+
 export const SubmitDispatchCompletion = z.strictObject({
+  photoIds: z
+    .array(id)
+    .max(20)
+    .refine((photos) => new Set(photos).size === photos.length, 'Attach each photo only once.')
+    .default([]),
   contractorOrgId: id,
   actorUserId: id,
   clientRequestId: id,
@@ -430,6 +444,7 @@ export const SubmitDispatchCompletion = z.strictObject({
 });
 
 export const DispatchCompletionSubmission = z.object({
+  photos: z.array(DispatchCompletionPhoto),
   id,
   revision,
   fieldRevision: revision,
@@ -440,6 +455,7 @@ export const DispatchCompletionSubmission = z.object({
 });
 
 export const DispatchCompletionWorkspace = z.object({
+  availablePhotos: z.array(DispatchCompletionPhoto),
   checklist: DispatchChecklistSnapshot.nullable(),
   fieldRevision: z.number().int().nonnegative(),
   canSubmit: z.boolean(),

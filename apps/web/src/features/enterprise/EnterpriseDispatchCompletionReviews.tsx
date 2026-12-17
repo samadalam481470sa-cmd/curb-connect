@@ -81,6 +81,16 @@ export function EnterpriseDispatchCompletionReviews({ projectId }: { projectId: 
               ))}
             </ul>
           )}
+          {item.submission.photos.length > 0 && (
+            <ul aria-label="Submitted photos">
+              {item.submission.photos.map(({ id, filename, capturedAt }) => (
+                <li key={id}>
+                  <a href={'/v1' + project + '/media/' + id + '/original'}>{filename}</a>{' '}
+                  <time dateTime={capturedAt}>{capturedAt}</time>
+                </li>
+              ))}
+            </ul>
+          )}
           <ul aria-label="Work-order plan revisions">
             {item.plans.map(({ id, filename, revision }) => (
               <li key={id}>

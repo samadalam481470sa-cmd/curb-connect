@@ -115,6 +115,10 @@ export const dispatchCompletionSubmissions = suite.table('dispatch_completion_su
   answers: jsonb('checklist_results')
     .$type<z.infer<typeof DispatchCompletionSubmission>['answers']>()
     .notNull(),
+  photos: jsonb('photo_evidence')
+    .$type<z.infer<typeof DispatchCompletionSubmission>['photos']>()
+    .notNull()
+    .default([]),
   submittedByUserId: uuid('submitted_by_user_id').notNull(),
   clientRequestId: uuid('client_request_id').notNull(),
   deviceRecordedAt: time('device_recorded_at'),
