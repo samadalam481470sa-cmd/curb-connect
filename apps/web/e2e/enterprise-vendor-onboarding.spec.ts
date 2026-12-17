@@ -963,3 +963,41 @@ test('confirms an available crew for the accepted work window', async ({ page })
   );
   await expect(form).toHaveCount(0);
 });
+
+test('replays a queued field action after the contractor reconnects', async ({ page, context }) => {
+  const date = process.env.E2E_DISPATCH_FIELD_DATE;
+  test.skip(!date, 'Requires a synthetic reservation assigned to the signed-in crew.');
+  test.setTimeout(90_000);
+  const path = '/portal/vendor/dispatch-field';
+  await page.route('**/v1/portal/vendor/dispatch-field/today', (route) => {
+    const url = new URL(route.request().url());
+    url.searchParams.set('date', date!);
+    return route.continue({ url: url.href });
+  });
+  await page.goto('/v1/auth/login/dev?returnTo=' + encodeURIComponent(path));
+  await chooseDevIdentity(page, 'demo-roof-reviewer');
+  await page.waitForURL('**' + path);
+  await page.getByText('Task updates', { exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Ready to start' })).toBeVisible();
+
+  await context.setOffline(true);
+  await page.getByRole('button', { name: 'Start task', exact: true }).click();
+  await page
+    .getByRole('form', { name: 'Start task' })
+    .getByRole('button', { name: 'Start task' })
+    .click();
+  await expect(
+    page.getByRole('status').filter({ hasText: '1 queued on this device.' }),
+  ).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Ready to start' })).toBeVisible();
+
+  await context.setOffline(false);
+  await expect(page.getByRole('status').filter({ hasText: 'In progress' })).toBeVisible();
+  await expect(page.getByText('1 queued on this device.')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add note', exact: true }).click();
+  const note = 'Fixture note recorded after reconnecting.';
+  const add = page.getByRole('form', { name: 'Add note' });
+  await add.getByLabel('Note', { exact: true }).fill(note);
+  await add.getByRole('button', { name: 'Add note' }).click();
+  await expect(page.getByRole('list', { name: 'Recorded field updates' })).toContainText(note);
+});

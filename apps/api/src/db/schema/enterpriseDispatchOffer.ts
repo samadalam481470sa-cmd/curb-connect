@@ -76,3 +76,18 @@ export const dispatchCrewReservations = suite.table('dispatch_crew_reservations'
   confirmedAt: time('confirmed_at').defaultNow(),
   clientRequestId: uuid('client_request_id').notNull(),
 });
+
+export const dispatchFieldEvents = suite.table('dispatch_field_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ...scope(),
+  reservationId: uuid('reservation_id').notNull(),
+  contractorOrgId: uuid('contractor_org_id').notNull(),
+  revision: integer('revision').notNull(),
+  action: text('action', { enum: ['start', 'add_note', 'block'] }).notNull(),
+  status: text('status', { enum: ['in_progress', 'blocked'] }).notNull(),
+  note: text('note'),
+  actorUserId: uuid('actor_user_id').notNull(),
+  clientRequestId: uuid('client_request_id').notNull(),
+  deviceRecordedAt: time('device_recorded_at'),
+  recordedAt: time('recorded_at').defaultNow(),
+});

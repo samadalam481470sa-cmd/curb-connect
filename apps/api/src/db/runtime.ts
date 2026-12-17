@@ -118,6 +118,8 @@ export const PLATFORM_OPERATIONS = [
   'portal.dispatch_offer',
   // Read confirmed schedules for the signed-in worker's active crew memberships.
   'portal.dispatch_field_today',
+  // Write a revisioned action on an assigned crew reservation.
+  'portal.dispatch_field_execution',
   'enterprise.vendor_partner_profiles_read',
   'portal.homeowner_finance',
   'portal.homeowner_estimate_proposal',

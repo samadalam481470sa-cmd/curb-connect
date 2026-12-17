@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { createApiClient, isApiError } from '../../lib/api';
 import { useOnlineStatus } from '../../lib/offline/online';
+import { DispatchFieldJournalControls } from './DispatchFieldJournalControls';
 
 const api = createApiClient();
 const path = '/portal/vendor/dispatch-field';
@@ -77,6 +78,7 @@ export function DispatchFieldTodayView() {
                 <dt>Safety instructions</dt>
                 <dd>{item.safetyInstructions}</dd>
               </dl>
+              <DispatchFieldJournalControls reservationId={item.reservationId} />
             </article>
           ))}
       </section>

@@ -347,3 +347,40 @@ export const DispatchFieldToday = z.object({
     }),
   ),
 });
+
+const fieldActionMeta = {
+  actorUserId: id,
+  contractorOrgId: id,
+  clientRequestId: id,
+  deviceRecordedAt: z.iso.datetime({ offset: true }),
+};
+
+export const RecordDispatchFieldAction = z.discriminatedUnion('action', [
+  z.strictObject({ ...fieldActionMeta, action: z.literal('start') }),
+  z.strictObject({
+    ...fieldActionMeta,
+    action: z.literal('add_note'),
+    note: z.string().trim().min(1).max(2000),
+  }),
+  z.strictObject({
+    ...fieldActionMeta,
+    action: z.literal('block'),
+    note: z.string().trim().min(5).max(2000),
+  }),
+]);
+
+export const DispatchFieldAction = z.object({
+  id,
+  revision,
+  action: z.enum(['start', 'add_note', 'block']),
+  status: z.enum(['in_progress', 'blocked']),
+  note: z.string().nullable(),
+  deviceRecordedAt: z.iso.datetime(),
+  recordedAt: z.iso.datetime(),
+});
+
+export const DispatchFieldJournal = z.object({
+  revision: z.number().int().min(0),
+  status: z.enum(['not_started', 'in_progress', 'blocked']),
+  items: z.array(DispatchFieldAction),
+});

@@ -1268,6 +1268,13 @@
       "when": 1796601600149,
       "tag": "0180_enterprise_dispatch_crew_reservations",
       "breakpoints": true
+    },
+    {
+      "idx": 181,
+      "version": "7",
+      "when": 1796601600150,
+      "tag": "0181_enterprise_dispatch_field_events",
+      "breakpoints": true
     }
   ]
 }

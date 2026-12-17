@@ -1,22 +1,12 @@
 import { DispatchFieldToday } from '@fieldline/contracts';
-import { and, asc, eq, gt, lt, notExists, sql } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/pg-core';
+import { and, eq, gt, lt, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { dispatchApprovalRequests as approvals } from '../../db/schema/enterpriseDispatch';
-import {
-  dispatchCrewReservations as reservations,
-  dispatchOfferBatches as batches,
-  dispatchOfferGrants as grants,
-  dispatchOfferResponses as responses,
-} from '../../db/schema/enterpriseDispatchOffer';
-import { crewMembers as members } from '../../db/schema/jobs';
+import { dispatchCrewReservations as reservations } from '../../db/schema/enterpriseDispatchOffer';
 import { organizations } from '../../db/schema/orgs';
 import { platformTx, requireOrg } from '../../http/context';
 import { problem } from '../../http/problem';
-import { dispatchOfferRecipients } from '../enterprise/dispatchOfferRecipients';
-
-const laterReservation = alias(reservations, 'later_dispatch_crew_reservation');
+import { fieldReservations } from './dispatchFieldAccess';
 
 const dispatchFieldToday: FastifyPluginAsyncZod = async (app) => {
   app.get(
@@ -48,101 +38,16 @@ const dispatchFieldToday: FastifyPluginAsyncZod = async (app) => {
             .from(organizations)
             .where(eq(organizations.id, actor.orgId));
           if (!window) throw problem('not_found');
-          const rows = await tx
-            .selectDistinct({
-              reservationId: reservations.id,
-              startsAt: reservations.startsAt,
-              endsAt: reservations.endsAt,
-              crewName: reservations.crewName,
-              builderOrgId: grants.orgId,
-              connectionId: batches.connectionId,
-              vendorId: grants.vendorId,
-              recipientUserId: grants.recipientUserId,
-              recipientEmail: grants.recipientEmail,
-              manifest: approvals.recipientManifest,
-            })
-            .from(reservations)
-            .innerJoin(
-              members,
-              and(
-                eq(members.orgId, reservations.contractorOrgId),
-                eq(members.crewId, reservations.crewId),
-                eq(members.membershipId, actor.membershipId),
-                eq(members.active, true),
-              ),
-            )
-            .innerJoin(
-              responses,
-              and(
-                eq(responses.orgId, reservations.orgId),
-                eq(responses.projectId, reservations.projectId),
-                eq(responses.id, reservations.responseId),
-                eq(responses.decision, 'accepted'),
-              ),
-            )
-            .innerJoin(
-              grants,
-              and(
-                eq(grants.orgId, responses.orgId),
-                eq(grants.projectId, responses.projectId),
-                eq(grants.id, responses.grantId),
-                eq(grants.recipientOrgId, actor.orgId),
-                eq(grants.recipientUserId, responses.recipientUserId),
-              ),
-            )
-            .innerJoin(
-              batches,
-              and(
-                eq(batches.orgId, grants.orgId),
-                eq(batches.projectId, grants.projectId),
-                eq(batches.id, grants.batchId),
-              ),
-            )
-            .innerJoin(
-              approvals,
-              and(
-                eq(approvals.orgId, batches.orgId),
-                eq(approvals.projectId, batches.projectId),
-                eq(approvals.draftId, batches.draftId),
-                eq(approvals.draftRevision, batches.draftRevision),
-              ),
-            )
-            .where(
-              and(
-                eq(reservations.contractorOrgId, actor.orgId),
-                lt(reservations.startsAt, new Date(window.endsAt)),
-                gt(reservations.endsAt, new Date(window.startsAt)),
-                notExists(
-                  tx
-                    .select({ id: laterReservation.id })
-                    .from(laterReservation)
-                    .where(
-                      and(
-                        eq(laterReservation.orgId, reservations.orgId),
-                        eq(laterReservation.projectId, reservations.projectId),
-                        eq(laterReservation.responseId, reservations.responseId),
-                        gt(laterReservation.scheduleRevision, reservations.scheduleRevision),
-                      ),
-                    ),
-                ),
-              ),
-            )
-            .orderBy(asc(reservations.startsAt), asc(reservations.id))
-            .limit(100);
+          const rows = await fieldReservations(
+            tx,
+            actor,
+            and(
+              lt(reservations.startsAt, new Date(window.endsAt)),
+              gt(reservations.endsAt, new Date(window.startsAt)),
+            )!,
+          );
           const items = [];
           for (const row of rows) {
-            const [recipient] = await dispatchOfferRecipients(
-              tx,
-              row.builderOrgId,
-              row.vendorId,
-              row.connectionId,
-            );
-            if (
-              recipient?.orgId !== actor.orgId ||
-              recipient.userId !== row.recipientUserId ||
-              recipient.email !== row.recipientEmail
-            )
-              continue;
             const {
               draftId,
               revision,

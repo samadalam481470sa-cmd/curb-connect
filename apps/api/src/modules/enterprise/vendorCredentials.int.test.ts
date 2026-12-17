@@ -40,6 +40,7 @@ afterEach(async () => {
     await sql`set local session_replication_role = replica`;
     for (const table of [
       'bid_rfq_reminders',
+      'dispatch_field_events',
       'dispatch_crew_reservations',
       'dispatch_offer_responses',
       'dispatch_offer_deliveries',
@@ -1559,6 +1560,69 @@ it('freezes current qualification evidence and retains it when an expired creden
   expect(
     (await buyerRun('GET', workTodayPath, 200, undefined, undefined, foreign.owner)).items,
   ).toEqual([]);
+  const taskPath = '/v1/portal/vendor/dispatch-field/' + confirmedCrew[0]!.json().id + '/actions';
+  expect((await call(context, 'GET', taskPath, { as: dispatcherSession })).statusCode).toBe(404);
+  expect((await call(context, 'GET', taskPath, { as: dispatchRecipient })).json()).toEqual({
+    revision: 0,
+    status: 'not_started',
+    items: [],
+  });
+  const fieldUpdate = (body: object, revision: number) =>
+    call(context, 'POST', taskPath, {
+      as: dispatchRecipient,
+      body,
+      headers: { 'if-match': String(revision) },
+    });
+  const fieldMeta = {
+    actorUserId: applicant.userId,
+    contractorOrgId: dispatchCompany.orgId,
+    deviceRecordedAt: '2025-01-01T09:30:00.000Z',
+  };
+  const noteUpdate = {
+    ...fieldMeta,
+    action: 'add_note',
+    note: 'Verified the marked work area.',
+    clientRequestId: randomUUID(),
+  };
+  expect((await fieldUpdate(noteUpdate, 0)).statusCode).toBe(409);
+  const startWork = { ...fieldMeta, action: 'start', clientRequestId: randomUUID() };
+  expect((await fieldUpdate({ ...startWork, actorUserId: dispatcher.userId }, 0)).statusCode).toBe(
+    403,
+  );
+  const startResults = await Promise.all([fieldUpdate(startWork, 0), fieldUpdate(startWork, 0)]);
+  expect(
+    startResults.map(({ statusCode }) => statusCode).sort(),
+    startResults.map(({ body }) => body).join(' '),
+  ).toEqual([200, 201]);
+  expect(startResults[0]!.json()).toEqual(startResults[1]!.json());
+  expect(startResults[0]!.json()).toMatchObject({
+    revision: 1,
+    status: 'in_progress',
+    deviceRecordedAt: fieldMeta.deviceRecordedAt,
+  });
+  expect(startResults[0]!.json().recordedAt).not.toBe(fieldMeta.deviceRecordedAt);
+  expect((await fieldUpdate(noteUpdate, 0)).statusCode).toBe(412);
+  expect((await fieldUpdate(noteUpdate, 1)).statusCode).toBe(201);
+  const blockedWork = await fieldUpdate(
+    {
+      ...fieldMeta,
+      action: 'block',
+      note: 'The assigned access gate is locked.',
+      clientRequestId: randomUUID(),
+    },
+    2,
+  );
+  expect(blockedWork.statusCode, blockedWork.body).toBe(201);
+  const task = await call(context, 'GET', taskPath, { as: dispatchRecipient });
+  expect(task.json()).toMatchObject({
+    revision: 3,
+    status: 'blocked',
+    items: [
+      { revision: 3, action: 'block', status: 'blocked' },
+      { revision: 2, action: 'add_note', note: noteUpdate.note },
+      { revision: 1, action: 'start' },
+    ],
+  });
   const crewTask = 'dispatch.crew_confirmed';
   await runOnce({
     connectionString: workerConnectionString(platformTestUrl()),
@@ -1687,6 +1751,7 @@ it('freezes current qualification evidence and retains it when an expired creden
   expect((await call(context, 'GET', inboxPath, { as: dispatchRecipient })).json().items).toEqual(
     [],
   );
+  expect((await fieldUpdate(startWork, 0)).statusCode).toBe(404);
   expect(
     (await call(context, 'GET', workTodayPath, { as: dispatchRecipient })).json().items,
   ).toEqual([]);
