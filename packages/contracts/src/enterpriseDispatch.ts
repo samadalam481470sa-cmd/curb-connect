@@ -329,6 +329,9 @@ export const ProjectDispatchSchedule = z.object({
 
 export const DispatchFieldToday = z.object({
   date: z.iso.date(),
+  userId: id,
+  orgId: id,
+  expiresAt: z.iso.datetime(),
   items: z.array(
     z.object({
       reservationId: id,

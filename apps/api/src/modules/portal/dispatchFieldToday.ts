@@ -75,7 +75,15 @@ const dispatchFieldToday: FastifyPluginAsyncZod = async (app) => {
               safetyInstructions,
             });
           }
-          return { date: window.date, items };
+          return {
+            date: window.date,
+            userId: actor.userId,
+            orgId: actor.orgId,
+            expiresAt: new Date(
+              Math.min(Date.now() + 4 * 60 * 60 * 1000, Date.parse(window.endsAt)),
+            ).toISOString(),
+            items,
+          };
         },
         actor,
       );
