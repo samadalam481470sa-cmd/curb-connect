@@ -52,6 +52,7 @@ export function EstablishedVendorProfiles() {
     <main id="fl-main" className="js-public" tabIndex={-1}>
       <section className="js-public__card">
         <h1>Vendor profile</h1>
+        <Link href="/portal/vendor/dispatch">Work-order inbox</Link>
         {directory.isPending && <p role="status">Loading profiles…</p>}
         {directory.isError &&
           (isApiError(directory.error) && directory.error.status === 401 ? (
@@ -141,7 +142,10 @@ export function EstablishedVendorProfiles() {
               vendorId={profile.vendorId}
             />
             {profile.status !== 'archived' && (
-              <VendorPartnerSharing key={profile.vendorId + ':sharing'} vendorId={profile.vendorId} />
+              <VendorPartnerSharing
+                key={profile.vendorId + ':sharing'}
+                vendorId={profile.vendorId}
+              />
             )}
           </section>
         )}

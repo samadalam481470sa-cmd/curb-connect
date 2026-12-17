@@ -1361,6 +1361,25 @@ it('freezes current qualification evidence and retains it when an expired creden
     select id from enterprise_suite.dispatch_offer_grants where org_id = ${buyer.orgId}
       and project_id = ${projectId} and batch_id = ${issuedItem.batchId}
   `;
+  const inboxPath = '/v1/portal/vendor/dispatch';
+  const inboxBefore = await call(context, 'GET', inboxPath, { as: dispatchRecipient });
+  expect(inboxBefore.statusCode, inboxBefore.body).toBe(200);
+  expect(inboxBefore.json().items).toMatchObject([
+    {
+      offerId: offer!.id,
+      draftId: savedDraft.draftId,
+      revision: 2,
+      status: 'awaiting_response',
+      builderName: buyer.displayName,
+    },
+  ]);
+  expect(inboxBefore.body).not.toMatch(/example.test|Isolated synthetic delivery site/);
+  expect(
+    (await buyerRun('GET', inboxPath, 200, undefined, undefined, foreign.owner)).items,
+  ).toEqual([]);
+  expect(
+    (await call(context, 'GET', inboxPath, { as: unrelatedContractorSession })).statusCode,
+  ).toBe(403);
   const dispatchPortal = '/v1/portal/vendor/dispatch/' + offer!.id;
   const openedOffer = await call(context, 'GET', dispatchPortal, { as: dispatchRecipient });
   expect(openedOffer.statusCode, openedOffer.body).toBe(200);
@@ -1412,6 +1431,8 @@ it('freezes current qualification evidence and retains it when an expired creden
   expect((await buyerRun('GET', issuePath, 200)).receipt.contractorResponse).toEqual(
     responses[0]!.json(),
   );
+  const inboxAfter = await call(context, 'GET', inboxPath, { as: dispatchRecipient });
+  expect(inboxAfter.json().items).toMatchObject([{ offerId: offer!.id, status: 'accepted' }]);
   const currentOfferPdf = await call(context, 'GET', dispatchPortal + '/work-order.pdf', {
     as: dispatchRecipient,
   });
@@ -1494,6 +1515,9 @@ it('freezes current qualification evidence and retains it when an expired creden
     404,
   );
   expect((await respondToOffer(acceptOffer)).statusCode).toBe(404);
+  expect((await call(context, 'GET', inboxPath, { as: dispatchRecipient })).json().items).toEqual(
+    [],
+  );
   const nextDraft = await editDraft(2, { ...draftRevision, clientRequestId: randomUUID() });
   expect(nextDraft.statusCode, nextDraft.body).toBe(201);
   expect((await requester(3)).statusCode).toBe(409);

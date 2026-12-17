@@ -77,6 +77,7 @@ export function VendorDispatchOffer({ offerId }: { offerId: string }) {
     <main id="fl-main" className="js-public" tabIndex={-1}>
       <section className="js-public__card">
         <h1>Work-order offer</h1>
+        <Link href="/portal/vendor/dispatch">Work-order inbox</Link>
         {query.isPending && <p role="status">Loading work order…</p>}
         {query.isError &&
           (isApiError(query.error) && query.error.status === 401 ? (

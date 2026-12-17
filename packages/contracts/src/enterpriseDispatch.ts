@@ -254,3 +254,19 @@ export const DispatchOfferDetail = DispatchWorkOrderPreview.omit({
 export const ResendDispatchWorkOrder = z.strictObject({
   reason: z.string().trim().min(5).max(500),
 });
+
+export const DispatchOfferInbox = z.object({
+  items: z.array(
+    z.object({
+      offerId: id,
+      draftId: id,
+      revision,
+      status: z.enum(['awaiting_response', 'accepted', 'declined', 'change_requested']),
+      builderName: z.string(),
+      projectName: z.string(),
+      tradeName: z.string(),
+      requestedStartAt: z.iso.datetime(),
+      requestedEndAt: z.iso.datetime(),
+    }),
+  ),
+});

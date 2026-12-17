@@ -1,4 +1,5 @@
 import dispatchOffers from './dispatchOffers';
+import dispatchInbox from './dispatchInbox';
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -306,6 +307,7 @@ const portalModule: FastifyPluginAsyncZod = async (app) => {
   await app.register(vendorProfileDetails);
   await app.register(vendorProfileSharing);
   await app.register(dispatchOffers);
+  await app.register(dispatchInbox);
   await app.register(homeownerFinancePortal);
   await app.register(homeownerEstimateQuestionnaires);
   await app.register(homeownerEstimateProposals);

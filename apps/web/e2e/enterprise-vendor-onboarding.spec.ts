@@ -924,3 +924,18 @@ test('accepts the exact contractor offer after reviewing the terms', async ({ pa
   await expect(response.getByRole('status')).toHaveText('Accepted');
   await expect(choices).toHaveCount(0);
 });
+
+test('lists only the contractor workspace work order in the inbox', async ({ page }) => {
+  const offerId = process.env.E2E_DISPATCH_RESPONSE_OFFER_ID;
+  test.skip(!offerId, 'Requires a synthetic issued work-order offer.');
+  const inbox = '/portal/vendor/dispatch';
+  await page.goto('/v1/auth/login/dev?returnTo=' + encodeURIComponent(inbox));
+  await chooseDevIdentity(page, 'demo-roof-reviewer');
+  await page.waitForURL('**' + inbox);
+  const orders = page.getByRole('list', { name: 'Available work orders' });
+  await expect(orders.getByRole('listitem')).toHaveCount(1);
+  await expect(orders).toContainText('Accepted');
+  await orders.getByRole('link').click();
+  await page.waitForURL('**' + inbox + '/' + offerId);
+  await expect(page.getByRole('region', { name: 'Work-order response' })).toContainText('Accepted');
+});
