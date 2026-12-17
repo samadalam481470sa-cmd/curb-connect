@@ -1740,6 +1740,68 @@ async function verifyDispatchLifecycle(inspectionOutcome: 'passed' | 'failed') {
         { revision: 1, action: 'start' },
       ],
     });
+    const reopen = {
+      step: 'reopen',
+      outcome: 'reopened',
+      findings: 'Clear the access gate and send updated completion evidence.',
+      clientRequestId: randomUUID(),
+    };
+    await buyerRun('POST', reviewPath, 403, reopen, undefined, review);
+    const reopened = await buyerRun('POST', reviewPath, 201, reopen);
+    expect(reopened).toMatchObject({
+      status: 'reopened',
+      canInspect: false,
+      canReview: false,
+      canReopen: false,
+      correction: firstInspection.correction,
+    });
+    expect(await buyerRun('POST', reviewPath, 200, reopen)).toEqual(reopened);
+    await buyerRun('POST', reviewPath, 409, { ...reopen, clientRequestId: randomUUID() });
+    const revisionInput = {
+      ...submissionInput,
+      clientRequestId: randomUUID(),
+      summary: 'The access gate was cleared and the assigned work was rechecked.',
+    };
+    expect((await submitCompletion(revisionInput, 3)).statusCode).toBe(409);
+    const resolutionInput = {
+      ...fieldMeta,
+      action: 'resolve_blocker',
+      note: 'Cleared the gate obstruction and tested the access.',
+      clientRequestId: randomUUID(),
+    };
+    expect((await fieldUpdate(resolutionInput, 2)).statusCode).toBe(412);
+    const resolved = await fieldUpdate(resolutionInput, 3);
+    expect(resolved.statusCode, resolved.body).toBe(201);
+    expect(resolved.json()).toMatchObject({ revision: 4, status: 'in_progress' });
+    expect((await fieldUpdate(resolutionInput, 3)).json()).toEqual(resolved.json());
+    expect(
+      (await fieldUpdate({ ...resolutionInput, clientRequestId: randomUUID() }, 4)).statusCode,
+    ).toBe(409);
+    const ready = await call(context, 'GET', completionPath, { as: dispatchRecipient });
+    expect(ready.json()).toMatchObject({
+      canSubmit: true,
+      reviewStatus: 'reopened',
+      correctionFindings: reopen.findings,
+      submission,
+    });
+    const revisionResults = await Promise.all([
+      submitCompletion(revisionInput, 4),
+      submitCompletion(revisionInput, 4),
+    ]);
+    expect(revisionResults.map(({ statusCode }) => statusCode).sort()).toEqual([200, 201]);
+    const revised = revisionResults[0]!.json();
+    expect(revised).toMatchObject({
+      revision: 2,
+      fieldRevision: 4,
+      summary: revisionInput.summary,
+    });
+    expect(revisionResults[1]!.json()).toEqual(revised);
+    expect((await submitCompletion(submissionInput, 2)).json()).toEqual(submission);
+    const revisionQueue = await buyerRun('GET', queuePath, 200);
+    expect(revisionQueue.items).toMatchObject([
+      { status: 'submitted', submission: revised },
+      { status: 'reopened', submission, correction: firstInspection.correction },
+    ]);
   }
   const crewTask = 'dispatch.crew_confirmed';
   await runOnce({

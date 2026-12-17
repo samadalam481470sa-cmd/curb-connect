@@ -385,12 +385,17 @@ export const RecordDispatchFieldAction = z.discriminatedUnion('action', [
     action: z.literal('block'),
     note: z.string().trim().min(5).max(2000),
   }),
+  z.strictObject({
+    ...fieldActionMeta,
+    action: z.literal('resolve_blocker'),
+    note: z.string().trim().min(5).max(2000),
+  }),
 ]);
 
 export const DispatchFieldAction = z.object({
   id,
   revision,
-  action: z.enum(['start', 'add_note', 'block']),
+  action: z.enum(['start', 'add_note', 'block', 'resolve_blocker']),
   status: z.enum(['in_progress', 'blocked']),
   note: z.string().nullable(),
   deviceRecordedAt: z.iso.datetime(),
@@ -446,8 +451,10 @@ export const DispatchCompletionWorkspace = z.object({
       'accepted',
       'rejected',
       'correction_requested',
+      'reopened',
     ])
     .nullable(),
+  correctionFindings: z.string().nullable(),
 });
 
 const reviewMeta = {
@@ -464,6 +471,11 @@ export const RecordDispatchCompletionReview = z
     z.strictObject({
       step: z.literal('decision'),
       outcome: z.enum(['accepted', 'rejected', 'correction_requested']),
+      ...reviewMeta,
+    }),
+    z.strictObject({
+      step: z.literal('reopen'),
+      outcome: z.literal('reopened'),
       ...reviewMeta,
     }),
   ])
@@ -486,11 +498,19 @@ export const DispatchCompletionReviewItem = z.object({
     'accepted',
     'rejected',
     'correction_requested',
+    'reopened',
   ]),
   history: z.array(
     z.object({
-      step: z.enum(['inspection', 'decision']),
-      outcome: z.enum(['passed', 'failed', 'accepted', 'rejected', 'correction_requested']),
+      step: z.enum(['inspection', 'decision', 'reopen']),
+      outcome: z.enum([
+        'passed',
+        'failed',
+        'accepted',
+        'rejected',
+        'correction_requested',
+        'reopened',
+      ]),
       findings: z.string().nullable(),
       recordedAt: z.iso.datetime(),
     }),
@@ -498,6 +518,7 @@ export const DispatchCompletionReviewItem = z.object({
   correction: z.object({ id, findings: z.string(), openedAt: z.iso.datetime() }).nullable(),
   canInspect: z.boolean(),
   canReview: z.boolean(),
+  canReopen: z.boolean(),
 });
 
 export const DispatchCompletionReviewQueue = z.object({

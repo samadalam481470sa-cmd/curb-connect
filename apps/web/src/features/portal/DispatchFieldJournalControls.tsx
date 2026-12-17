@@ -17,7 +17,17 @@ import { DispatchCompletionControls } from './DispatchCompletionControls';
 
 const api = createApiClient();
 type FieldAction = z.infer<typeof RecordDispatchFieldAction>['action'];
-const titles = { start: 'Start task', add_note: 'Add note', block: 'Mark blocked' };
+const titles = {
+  start: 'Start task',
+  add_note: 'Add note',
+  block: 'Mark blocked',
+  resolve_blocker: 'Resolve blocker',
+};
+const detailLabels = {
+  add_note: 'Note',
+  block: 'Blocker details',
+  resolve_blocker: 'Resolution details',
+};
 const statuses = { not_started: 'Ready to start', in_progress: 'In progress', blocked: 'Blocked' };
 
 export function DispatchFieldJournalControls({ reservationId }: { reservationId: string }) {
@@ -136,11 +146,11 @@ export function DispatchFieldJournalControls({ reservationId }: { reservationId:
               <fieldset disabled={pending}>
                 {action !== 'start' && (
                   <label>
-                    {action === 'block' ? 'Blocker details' : 'Note'}{' '}
+                    {detailLabels[action]}{' '}
                     <textarea
                       name="note"
                       required
-                      minLength={action === 'block' ? 5 : 1}
+                      minLength={action === 'add_note' ? 1 : 5}
                       maxLength={2000}
                     />
                   </label>
@@ -167,6 +177,11 @@ export function DispatchFieldJournalControls({ reservationId }: { reservationId:
               {query.data.status === 'in_progress' && (
                 <button type="button" onClick={() => setAction('block')}>
                   Mark blocked
+                </button>
+              )}
+              {query.data.status === 'blocked' && (
+                <button type="button" onClick={() => setAction('resolve_blocker')}>
+                  Resolve blocker
                 </button>
               )}
             </fieldset>

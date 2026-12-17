@@ -77,10 +77,12 @@ async function completionState(tx: Tx, actor: Actor, reservationId: string) {
     : [];
   const decision = review.find(({ step }) => step === 'decision');
   const inspection = review.find(({ step }) => step === 'inspection');
-  const reviewStatus =
-    decision?.outcome === 'accepted' ||
-    decision?.outcome === 'rejected' ||
-    decision?.outcome === 'correction_requested'
+  const reopen = review.find(({ step }) => step === 'reopen');
+  const reviewStatus = reopen
+    ? ('reopened' as const)
+    : decision?.outcome === 'accepted' ||
+        decision?.outcome === 'rejected' ||
+        decision?.outcome === 'correction_requested'
       ? decision.outcome
       : inspection?.outcome === 'passed'
         ? ('inspection_passed' as const)
@@ -89,7 +91,18 @@ async function completionState(tx: Tx, actor: Actor, reservationId: string) {
           : submitted
             ? ('submitted' as const)
             : null;
-  return { work, current, submitted, reviewStatus };
+  const currentRevision = current?.revision ?? 0;
+  const canSubmit =
+    current?.status === 'in_progress' &&
+    (!submitted || (Boolean(reopen) && currentRevision > submitted.fieldRevision));
+  const correctionFindings =
+    reopen?.findings ??
+    (decision?.outcome === 'rejected' || decision?.outcome === 'correction_requested'
+      ? decision.findings
+      : inspection?.outcome === 'failed'
+        ? inspection.findings
+        : null);
+  return { work, current, submitted, reviewStatus, canSubmit, correctionFindings };
 }
 
 const dispatchCompletion: FastifyPluginAsyncZod = async (app) => {
@@ -105,17 +118,15 @@ const dispatchCompletion: FastifyPluginAsyncZod = async (app) => {
         request,
         'portal.dispatch_field_execution',
         async (tx) => {
-          const { work, current, submitted, reviewStatus } = await completionState(
-            tx,
-            actor,
-            request.params.reservationId,
-          );
+          const { work, current, submitted, reviewStatus, canSubmit, correctionFindings } =
+            await completionState(tx, actor, request.params.reservationId);
           return {
             checklist: work.checklist,
             fieldRevision: current?.revision ?? 0,
-            canSubmit: current?.status === 'in_progress' && !submitted,
+            canSubmit,
             submission: submitted ? record(submitted) : null,
             reviewStatus,
+            correctionFindings,
           };
         },
         actor,
@@ -154,7 +165,11 @@ const dispatchCompletion: FastifyPluginAsyncZod = async (app) => {
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtextextended(${'dispatch-field:' + reservationId}, 0))`,
           );
-          const { work, current, submitted } = await completionState(tx, actor, reservationId);
+          const { work, current, submitted, canSubmit } = await completionState(
+            tx,
+            actor,
+            reservationId,
+          );
           const picked = new Map(input.answers.map(({ itemNumber, done }) => [itemNumber, done]));
           const source = work.checklist?.items ?? [];
           if (
@@ -172,30 +187,43 @@ const dispatchCompletion: FastifyPluginAsyncZod = async (app) => {
               'validation_failed',
               'Complete all required checklist items before submitting.',
             );
-          if (submitted) {
+          const [replayed] = await tx
+            .select()
+            .from(submissions)
+            .where(
+              and(
+                eq(submissions.contractorOrgId, actor.orgId),
+                eq(submissions.submittedByUserId, actor.userId),
+                eq(submissions.clientRequestId, input.clientRequestId),
+              ),
+            );
+          if (replayed) {
             const sameAnswers =
-              submitted.answers.length === answers.length &&
-              submitted.answers.every(
+              replayed.answers.length === answers.length &&
+              replayed.answers.every(
                 (answer, index) =>
                   answer.itemNumber === answers[index]?.itemNumber &&
                   answer.done === answers[index]?.done,
               );
             if (
-              submitted.clientRequestId !== input.clientRequestId ||
-              submitted.submittedByUserId !== actor.userId ||
-              submitted.fieldRevision !== expected ||
-              submitted.summary !== input.summary ||
-              submitted.deviceRecordedAt.getTime() !== deviceRecordedAt.getTime() ||
+              replayed.orgId !== work.builderOrgId ||
+              replayed.projectId !== work.projectId ||
+              replayed.reservationId !== reservationId ||
+              replayed.fieldRevision !== expected ||
+              replayed.summary !== input.summary ||
+              replayed.deviceRecordedAt.getTime() !== deviceRecordedAt.getTime() ||
               !sameAnswers
             )
-              throw problem('conflict', 'This work order already has a submitted completion.');
-            return { row: submitted, created: false };
+              throw problem('conflict', 'This request already recorded a different completion.');
+            return { row: replayed, created: false };
           }
           assertRevision(current?.revision ?? 0, expected);
-          if (current?.status !== 'in_progress')
+          if (!current || !canSubmit)
             throw problem(
               'conflict',
-              'Start the work order and resolve blockers before submitting.',
+              submitted
+                ? 'Submit a revised completion after reopening and recording the corrected work.'
+                : 'Start the work order and resolve blockers before submitting.',
             );
           const [saved] = await tx
             .insert(submissions)
@@ -204,7 +232,7 @@ const dispatchCompletion: FastifyPluginAsyncZod = async (app) => {
               projectId: work.projectId,
               reservationId,
               contractorOrgId: actor.orgId,
-              revision: 1,
+              revision: (submitted?.revision ?? 0) + 1,
               fieldRevision: current.revision,
               summary: input.summary,
               answers,

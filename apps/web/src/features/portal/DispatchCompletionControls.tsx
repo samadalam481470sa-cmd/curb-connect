@@ -22,6 +22,7 @@ const reviewLabels = {
   accepted: 'Accepted by builder',
   rejected: 'Rejected',
   correction_requested: 'Correction requested',
+  reopened: 'Reopened for correction',
 };
 
 export function DispatchCompletionControls({
@@ -103,6 +104,10 @@ export function DispatchCompletionControls({
         <>
           <p role="status">{reviewLabels[workspace.reviewStatus ?? 'submitted']}</p>
           <p>{workspace.submission.summary}</p>
+          {workspace.correctionFindings && <p>{workspace.correctionFindings}</p>}
+          {workspace.reviewStatus === 'reopened' && !workspace.canSubmit && (
+            <p>Record the corrected field work before submitting another revision.</p>
+          )}
           <p>
             <time>{workspace.submission.submittedAt}</time>
           </p>

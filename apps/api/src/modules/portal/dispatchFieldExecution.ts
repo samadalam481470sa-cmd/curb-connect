@@ -162,6 +162,12 @@ const dispatchFieldExecution: FastifyPluginAsyncZod = async (app) => {
             throw problem('conflict', 'Start the work order first.');
           if (action === 'block' && prior?.status === 'blocked')
             throw problem('conflict', 'The work order already has an open blocker.');
+          if (action === 'resolve_blocker' && prior?.status !== 'blocked')
+            throw problem('conflict', 'This work order has no open blocker.');
+          const status =
+            action === 'block' || (action === 'add_note' && prior?.status === 'blocked')
+              ? 'blocked'
+              : 'in_progress';
           const [saved] = await tx
             .insert(events)
             .values({
@@ -171,7 +177,7 @@ const dispatchFieldExecution: FastifyPluginAsyncZod = async (app) => {
               contractorOrgId: actor.orgId,
               revision: expected + 1,
               action,
-              status: action === 'block' ? 'blocked' : (prior?.status ?? 'in_progress'),
+              status,
               note,
               actorUserId: actor.userId,
               clientRequestId,

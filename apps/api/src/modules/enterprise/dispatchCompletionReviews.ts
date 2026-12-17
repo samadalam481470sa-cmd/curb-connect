@@ -125,6 +125,15 @@ async function currentFieldRevision(tx: Tx, { orgId, projectId, reservationId }:
   return event?.revision;
 }
 
+function canReopen(history: Review[]) {
+  if (history.some(({ step, outcome }) => step === 'reopen' || outcome === 'accepted'))
+    return false;
+  return history.some(
+    ({ outcome }) =>
+      outcome === 'failed' || outcome === 'rejected' || outcome === 'correction_requested',
+  );
+}
+
 async function reviewItem(
   tx: Tx,
   actor: Actor,
@@ -133,6 +142,8 @@ async function reviewItem(
 ) {
   const inspection = history.find(({ step }) => step === 'inspection');
   const decision = history.find(({ step }) => step === 'decision');
+  const reopened = history.some(({ step }) => step === 'reopen');
+  const canDecide = actor.permissions.has('org:settings_update');
   const [correction] = await tx
     .select()
     .from(corrections)
@@ -154,7 +165,7 @@ async function reviewItem(
     vendorName: manifest.vendorName,
     plans: manifest.attachments,
     status:
-      decision?.outcome ??
+      (reopened ? 'reopened' : decision?.outcome) ??
       (inspection?.outcome === 'passed'
         ? 'inspection_passed'
         : inspection?.outcome === 'failed'
@@ -163,8 +174,12 @@ async function reviewItem(
     history: history.map((row) => ({ ...row, recordedAt: row.recordedAt.toISOString() })),
     correction: correction ? { ...correction, openedAt: correction.openedAt.toISOString() } : null,
     canInspect:
-      !inspection && !decision && actor.permissions.has('enterprise_media:decide_evidence'),
-    canReview: !decision && actor.permissions.has('org:settings_update'),
+      !reopened &&
+      !inspection &&
+      !decision &&
+      actor.permissions.has('enterprise_media:decide_evidence'),
+    canReview: !reopened && !decision && canDecide,
+    canReopen: canDecide && canReopen(history),
   });
 }
 
@@ -242,6 +257,13 @@ const dispatchCompletionReviews: FastifyPluginAsyncZod = async (app) => {
               throw problem('conflict', 'This step already has a recorded review.');
             return { item: await reviewItem(tx, actor, packet, history), created: false };
           }
+          if (history.some(({ step }) => step === 'reopen'))
+            throw problem('conflict', 'Review the next completion revision after reopening.');
+          if (input.step === 'reopen' && !canReopen(history))
+            throw problem(
+              'conflict',
+              'Only a failed, rejected or returned completion can be reopened.',
+            );
           if (input.step === 'inspection' && history.some(({ step }) => step === 'decision'))
             throw problem('conflict', 'A decision already closed this submission.');
           if (

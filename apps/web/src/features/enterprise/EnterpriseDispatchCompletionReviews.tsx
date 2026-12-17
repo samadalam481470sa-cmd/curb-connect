@@ -22,6 +22,7 @@ const statusLabels = {
   accepted: 'Accepted by builder',
   rejected: 'Rejected',
   correction_requested: 'Correction requested',
+  reopened: 'Reopened for correction',
 };
 
 export function EnterpriseDispatchCompletionReviews({ projectId }: { projectId: string }) {
@@ -65,6 +66,7 @@ export function EnterpriseDispatchCompletionReviews({ projectId }: { projectId: 
           <p>
             Work order {item.draftId} · Revision {item.draftRevision}
           </p>
+          <p>Completion revision {item.submission.revision}</p>
           <p>
             Submitted <time>{item.submission.submittedAt}</time>
           </p>
@@ -193,6 +195,20 @@ function CompletionReviewForm({
               Review findings <textarea name="findings" maxLength={3000} />
             </label>
             <button type="submit">Save builder decision</button>
+          </fieldset>
+        </form>
+      )}
+      {item.canReopen && (
+        <form aria-label="Reopen work-order completion" onSubmit={submit}>
+          <fieldset disabled={save.isPending} className="enterprise-stack">
+            <legend>Reopen for correction</legend>
+            <input type="hidden" name="step" value="reopen" />
+            <input type="hidden" name="outcome" value="reopened" />
+            <label>
+              Reopening instructions{' '}
+              <textarea name="findings" minLength={5} maxLength={3000} required />
+            </label>
+            <button type="submit">Reopen completion</button>
           </fieldset>
         </form>
       )}
