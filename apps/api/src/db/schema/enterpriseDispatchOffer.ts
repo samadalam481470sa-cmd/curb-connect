@@ -1,4 +1,15 @@
-import { boolean, integer, pgSchema, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
+import type { DispatchCompletionSubmission } from '@fieldline/contracts';
+import type { z } from 'zod';
+import {
+  boolean,
+  integer,
+  jsonb,
+  pgSchema,
+  text,
+  timestamp,
+  uuid,
+  varchar,
+} from 'drizzle-orm/pg-core';
 
 const suite = pgSchema('enterprise_suite');
 const scope = () => ({ orgId: uuid('org_id').notNull(), projectId: uuid('project_id').notNull() });
@@ -90,4 +101,21 @@ export const dispatchFieldEvents = suite.table('dispatch_field_events', {
   clientRequestId: uuid('client_request_id').notNull(),
   deviceRecordedAt: time('device_recorded_at'),
   recordedAt: time('recorded_at').defaultNow(),
+});
+
+export const dispatchCompletionSubmissions = suite.table('dispatch_completion_submissions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ...scope(),
+  reservationId: uuid('reservation_id').notNull(),
+  contractorOrgId: uuid('contractor_org_id').notNull(),
+  revision: integer('revision').notNull(),
+  fieldRevision: integer('field_revision').notNull(),
+  summary: text('summary').notNull(),
+  answers: jsonb('checklist_results')
+    .$type<z.infer<typeof DispatchCompletionSubmission>['answers']>()
+    .notNull(),
+  submittedByUserId: uuid('submitted_by_user_id').notNull(),
+  clientRequestId: uuid('client_request_id').notNull(),
+  deviceRecordedAt: time('device_recorded_at'),
+  submittedAt: time('submitted_at').defaultNow(),
 });

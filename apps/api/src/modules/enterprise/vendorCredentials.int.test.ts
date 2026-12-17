@@ -40,6 +40,7 @@ afterEach(async () => {
     await sql`set local session_replication_role = replica`;
     for (const table of [
       'bid_rfq_reminders',
+      'dispatch_completion_submissions',
       'dispatch_field_events',
       'dispatch_crew_reservations',
       'dispatch_offer_responses',
@@ -1218,7 +1219,16 @@ it('freezes current qualification evidence and retains it when an expired creden
 
   const approvalPath = (revision: number) =>
     dispatchPath + '/' + savedDraft.draftId + '/revisions/' + revision + '/approval';
-  const approvalInput = { clientRequestId: randomUUID(), includeCompensation: false };
+  const siteChecklist = await buyerRun('POST', '/v1/pm/checklist-templates', 201, {
+    name: 'Fixture work-order checklist',
+    kind: 'quality',
+    items: [{ label: 'Check marked utility area', required: true }],
+  });
+  const approvalInput = {
+    clientRequestId: randomUUID(),
+    includeCompensation: false,
+    completionChecklist: { templateId: siteChecklist.id, revision: siteChecklist.revision },
+  };
   const requester = (revision: number) =>
     call(context, 'POST', approvalPath(revision), {
       as: review,
@@ -1245,6 +1255,17 @@ it('freezes current qualification evidence and retains it when an expired creden
       values (${buyer.orgId}, ${projectId}, ${historicalOrderId}, ${commitmentId},
        'approved', 1, 'Fixture opening commitment', ${buyer.owner.userId})`;
   });
+  const staleChecklist = await call(context, 'POST', approvalPath(2), {
+    as: review,
+    body: {
+      ...approvalInput,
+      completionChecklist: {
+        ...approvalInput.completionChecklist,
+        revision: siteChecklist.revision + 1,
+      },
+    },
+  });
+  expect(staleChecklist.statusCode).toBe(412);
   const requested = await Promise.all([requester(2), requester(2)]);
   expect(
     requested.map(({ statusCode }) => statusCode).sort(),
@@ -1255,6 +1276,10 @@ it('freezes current qualification evidence and retains it when an expired creden
   expect(requestReceipt).toMatchObject({
     draftRevision: 2,
     requiresSpendApproval: true,
+    completionChecklist: {
+      templateId: siteChecklist.id,
+      items: [{ itemNumber: 1, label: 'Check marked utility area', required: true }],
+    },
     status: 'pending_work_order',
     includeCompensation: false,
     amountMinor: 2000,
@@ -1603,6 +1628,42 @@ it('freezes current qualification evidence and retains it when an expired creden
   expect(startResults[0]!.json().recordedAt).not.toBe(fieldMeta.deviceRecordedAt);
   expect((await fieldUpdate(noteUpdate, 0)).statusCode).toBe(412);
   expect((await fieldUpdate(noteUpdate, 1)).statusCode).toBe(201);
+  const completionPath = taskPath.replace(/\/actions$/, '/completion');
+  const submissionInput = {
+    ...fieldMeta,
+    clientRequestId: randomUUID(),
+    summary: 'Fixture work completed in the marked utility area.',
+    answers: [{ itemNumber: 1, done: true }],
+  };
+  const submitCompletion = (body: object, revision: number, actor = dispatchRecipient) =>
+    call(context, 'POST', completionPath, {
+      as: actor,
+      body,
+      headers: { 'if-match': String(revision) },
+    });
+  expect((await submitCompletion({ ...submissionInput, answers: [] }, 2)).statusCode).toBe(400);
+  expect((await submitCompletion(submissionInput, 1)).statusCode).toBe(412);
+  expect((await submitCompletion(submissionInput, 2, dispatcherSession)).statusCode).toBe(403);
+  const completionResults = await Promise.all([
+    submitCompletion(submissionInput, 2),
+    submitCompletion(submissionInput, 2),
+  ]);
+  expect(
+    completionResults.map(({ statusCode }) => statusCode).sort(),
+    completionResults.map(({ body }) => body).join(' '),
+  ).toEqual([200, 201]);
+  expect(completionResults[0]!.json()).toEqual(completionResults[1]!.json());
+  expect(completionResults[0]!.json()).toMatchObject({
+    revision: 1,
+    fieldRevision: 2,
+    summary: submissionInput.summary,
+    answers: [{ itemNumber: 1, label: 'Check marked utility area', required: true, done: true }],
+  });
+  const completionWorkspace = await call(context, 'GET', completionPath, { as: dispatchRecipient });
+  expect(completionWorkspace.json()).toMatchObject({
+    canSubmit: false,
+    submission: completionResults[0]!.json(),
+  });
   const blockedWork = await fieldUpdate(
     {
       ...fieldMeta,

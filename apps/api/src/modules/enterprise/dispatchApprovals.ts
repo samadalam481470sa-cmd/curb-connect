@@ -4,6 +4,8 @@ import {
   DispatchApprovalPolicies,
   DispatchApprovalPolicy,
   DispatchApprovalPolicyChange,
+  DispatchChecklistOption,
+  DispatchChecklistSnapshot,
   RequestDispatchApproval,
 } from '@fieldline/contracts';
 import { and, asc, desc, eq } from 'drizzle-orm';
@@ -16,6 +18,7 @@ import {
   dispatchApprovalRequests as approvals,
   dispatchDraftRevisions as drafts,
 } from '../../db/schema/enterpriseDispatch';
+import { checklistTemplates } from '../../db/schema/projectManagement';
 import { requireOrg, tenantTx } from '../../http/context';
 import { problem } from '../../http/problem';
 import { assertRevision, parseIfMatch, setEtag } from '../../http/revision';
@@ -81,6 +84,51 @@ function scopeFilters(scope: Scope) {
       eq(decisions.draftRevision, scope.draftRevision),
     ),
   };
+}
+
+function availableChecklists(tx: Tx, orgId: string, templateId?: string) {
+  return tx
+    .select({
+      templateId: checklistTemplates.id,
+      revision: checklistTemplates.revision,
+      name: checklistTemplates.name,
+      items: checklistTemplates.items,
+    })
+    .from(checklistTemplates)
+    .where(
+      and(
+        eq(checklistTemplates.orgId, orgId),
+        eq(checklistTemplates.active, true),
+        templateId ? eq(checklistTemplates.id, templateId) : undefined,
+      ),
+    )
+    .orderBy(asc(checklistTemplates.name), asc(checklistTemplates.id));
+}
+
+async function loadCompletionChecklist(
+  tx: Tx,
+  orgId: string,
+  input: z.infer<typeof RequestDispatchApproval>['completionChecklist'],
+) {
+  if (!input) return null;
+  const [template] = await availableChecklists(tx, orgId, input.templateId);
+  if (!template) throw problem('not_found', 'Choose an active company checklist.');
+  assertRevision(template.revision, input.revision);
+  const items = z
+    .array(
+      z.object({
+        label: z.string().trim().min(1).max(300),
+        required: z.boolean(),
+      }),
+    )
+    .min(1)
+    .max(100)
+    .safeParse(template.items);
+  if (!items.success) throw problem('conflict', 'This checklist has no usable items.');
+  return DispatchChecklistSnapshot.parse({
+    ...template,
+    items: items.data.map((item, index) => ({ ...item, itemNumber: index + 1 })),
+  });
 }
 
 async function readDraft(tx: Tx, scope: Scope) {
@@ -270,19 +318,28 @@ const dispatchApprovals: FastifyPluginAsyncZod = async (app) => {
       schema: {
         tags,
         params,
-        response: { 200: z.object({ approval: DispatchApproval.nullable() }) },
+        response: {
+          200: z.object({
+            approval: DispatchApproval.nullable(),
+            checklists: z.array(DispatchChecklistOption),
+          }),
+        },
       },
     },
     async (request, reply) => {
       const actor = requireOrg(request);
       const scope = { ...request.params, orgId: actor.orgId };
-      const approval = await tenantTx(request, async (tx) => {
+      const workspace = await tenantTx(request, async (tx) => {
         await authorizedDispatchProject(tx, actor, scope.projectId);
         const draft = await readDraft(tx, scope);
         const frozen = await readFrozen(tx, scope);
-        return frozen ? dto(actor, draft, frozen, await readDecisions(tx, scope)) : null;
+        const checklists = frozen ? [] : await availableChecklists(tx, actor.orgId).limit(100);
+        return {
+          approval: frozen ? dto(actor, draft, frozen, await readDecisions(tx, scope)) : null,
+          checklists: checklists.map((item) => DispatchChecklistOption.parse(item)),
+        };
       });
-      return reply.header('cache-control', cache).send({ approval });
+      return reply.header('cache-control', cache).send(workspace);
     },
   );
 
@@ -311,7 +368,9 @@ const dispatchApprovals: FastifyPluginAsyncZod = async (app) => {
           if (
             existing.clientRequestId !== input.clientRequestId ||
             existing.requestedByUserId !== actor.userId ||
-            (existing.recipientManifest.compensation !== null) !== input.includeCompensation
+            (existing.recipientManifest.compensation !== null) !== input.includeCompensation ||
+            existing.completionChecklist?.templateId !== input.completionChecklist?.templateId ||
+            existing.completionChecklist?.revision !== input.completionChecklist?.revision
           ) {
             throw problem(
               'conflict',
@@ -339,6 +398,11 @@ const dispatchApprovals: FastifyPluginAsyncZod = async (app) => {
         if (!rule)
           throw problem('conflict', 'Set the organization work-order approval policy first.');
         const budgetSnapshot = await currentDispatchApprovalBasis(tx, draft, policy.marketRegion);
+        const completionChecklist = await loadCompletionChecklist(
+          tx,
+          actor.orgId,
+          input.completionChecklist,
+        );
         const recipientManifest = dispatchPreview(draft, input.includeCompensation);
         const pdf = await renderDispatchPreview(recipientManifest, draft.createdAt.toISOString());
         if (pdf.buffer.length > 4 * 1024 * 1024)
@@ -354,6 +418,7 @@ const dispatchApprovals: FastifyPluginAsyncZod = async (app) => {
             requiresSpendApproval:
               draft.snapshot.purchaseOrder.amountMinor > rule.separateSpendAboveMinor,
             budgetSnapshot,
+            completionChecklist,
             recipientManifest,
             pdfSha256: pdf.sha256,
             pdfBytes: pdf.buffer,

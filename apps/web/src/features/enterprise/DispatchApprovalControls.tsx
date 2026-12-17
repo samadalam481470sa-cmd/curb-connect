@@ -6,6 +6,8 @@ import {
   DispatchApprovalPolicies,
   DispatchApprovalPolicy,
   DispatchApprovalPolicyChange,
+  DispatchChecklistOption,
+  type RequestDispatchApproval,
   type DispatchDraft,
 } from '@fieldline/contracts';
 import { formatMinorUnits } from '@fieldline/ui';
@@ -17,7 +19,10 @@ import { useApi, useSession } from '../../lib/session';
 import { DispatchIssueControls } from './DispatchIssueControls';
 
 const policyPath = '/v1/enterprise/dispatch-approval-policy';
-const approvalResponse = z.object({ approval: DispatchApproval.nullable() });
+const approvalResponse = z.object({
+  approval: DispatchApproval.nullable(),
+  checklists: z.array(DispatchChecklistOption),
+});
 type Decision = z.infer<typeof DecideDispatchApproval>;
 type Draft = z.infer<typeof DispatchDraft>;
 type PolicyChange = z.infer<typeof DispatchApprovalPolicyChange>;
@@ -41,6 +46,7 @@ export function DispatchApprovalControls({
   const { api } = useApi();
   const { me, orgId } = useSession();
   const [error, setError] = useState('');
+  const [checklistTemplateId, setChecklistTemplateId] = useState('');
   const attempt = useRef<{ key: string; id: string } | null>(null);
   const query = useQuery({
     queryKey: ['enterprise', orgId, 'dispatch-approval', path],
@@ -48,7 +54,7 @@ export function DispatchApprovalControls({
   });
   const review = query.data?.approval;
   const request = useMutation({
-    mutationFn: (input: { includeCompensation: boolean; clientRequestId: string }) =>
+    mutationFn: (input: z.infer<typeof RequestDispatchApproval>) =>
       api.post(path, input, { schema: DispatchApproval }),
     onSuccess: () => query.refetch(),
   });
@@ -73,7 +79,15 @@ export function DispatchApprovalControls({
   async function requestReview() {
     if (request.isPending) return;
     setError('');
-    const input = { includeCompensation };
+    const chosen = query.data?.checklists.find(
+      ({ templateId }) => templateId === checklistTemplateId,
+    );
+    const input = {
+      includeCompensation,
+      completionChecklist: chosen
+        ? { templateId: chosen.templateId, revision: chosen.revision }
+        : null,
+    };
     try {
       await request.mutateAsync({ ...input, clientRequestId: requestIdentifier(input) });
     } catch (cause) {
@@ -136,9 +150,31 @@ export function DispatchApprovalControls({
             </dd>
           </dl>
           {!review && (
-            <button type="button" disabled={request.isPending} onClick={() => void requestReview()}>
-              {request.isPending ? 'Requesting approval…' : 'Request approval'}
-            </button>
+            <>
+              {query.data.checklists.length > 0 && (
+                <label>
+                  Completion checklist{' '}
+                  <select
+                    value={checklistTemplateId}
+                    onChange={(event) => setChecklistTemplateId(event.target.value)}
+                  >
+                    <option value="">No checklist</option>
+                    {query.data.checklists.map(({ templateId, name, revision }) => (
+                      <option key={templateId} value={templateId}>
+                        {name} · Revision {revision}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <button
+                type="button"
+                disabled={request.isPending}
+                onClick={() => void requestReview()}
+              >
+                {request.isPending ? 'Requesting approval…' : 'Request approval'}
+              </button>
+            </>
           )}
           {review && (
             <>
@@ -149,6 +185,12 @@ export function DispatchApprovalControls({
                   ? 'Contractor compensation included'
                   : 'Contractor compensation omitted'}
               </p>
+              {review.completionChecklist && (
+                <p>
+                  Completion checklist {review.completionChecklist.name} · Revision{' '}
+                  {review.completionChecklist.revision}
+                </p>
+              )}
               <a href={path + '/artifact.pdf'} target="_blank" rel="noopener noreferrer">
                 Open the PDF saved for approval
               </a>

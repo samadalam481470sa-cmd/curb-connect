@@ -127,7 +127,21 @@ export const DispatchApprovalPolicy = DispatchApprovalPolicyChange.extend({
 
 export const DispatchApprovalPolicies = z.object({ revisions: z.array(DispatchApprovalPolicy) });
 
+export const DispatchChecklistItem = z.object({
+  itemNumber: z.number().int().positive(),
+  label: z.string().trim().min(1).max(300),
+  required: z.boolean(),
+});
+export const DispatchChecklistSnapshot = z.object({
+  templateId: id,
+  revision,
+  name: z.string(),
+  items: z.array(DispatchChecklistItem).min(1).max(100),
+});
+export const DispatchChecklistOption = DispatchChecklistSnapshot.omit({ items: true });
+
 export const RequestDispatchApproval = z.strictObject({
+  completionChecklist: z.strictObject({ templateId: id, revision }).nullish(),
   includeCompensation: z.boolean().default(true),
   clientRequestId: id,
 });
@@ -147,6 +161,7 @@ export const DispatchApproval = z.object({
   draftRevision: revision,
   status: z.enum(['pending_work_order', 'pending_spend', 'approved', 'returned']),
   policyRevision: revision,
+  completionChecklist: DispatchChecklistSnapshot.nullable(),
   requiresSpendApproval: z.boolean(),
   includeCompensation: z.boolean(),
   amountMinor: z.number().int().nonnegative(),
@@ -386,4 +401,41 @@ export const DispatchFieldJournal = z.object({
   revision: z.number().int().min(0),
   status: z.enum(['not_started', 'in_progress', 'blocked']),
   items: z.array(DispatchFieldAction),
+});
+
+const DispatchChecklistAnswer = z.strictObject({
+  itemNumber: z.number().int().positive(),
+  done: z.boolean(),
+});
+
+export const SubmitDispatchCompletion = z.strictObject({
+  contractorOrgId: id,
+  actorUserId: id,
+  clientRequestId: id,
+  deviceRecordedAt: z.iso.datetime({ offset: true }),
+  summary: z.string().trim().min(5).max(3000),
+  answers: z
+    .array(DispatchChecklistAnswer)
+    .max(100)
+    .refine(
+      (answers) => new Set(answers.map(({ itemNumber }) => itemNumber)).size === answers.length,
+      'Select one answer for each checklist item.',
+    ),
+});
+
+export const DispatchCompletionSubmission = z.object({
+  id,
+  revision,
+  fieldRevision: revision,
+  summary: z.string(),
+  answers: z.array(DispatchChecklistItem.extend({ done: z.boolean() })),
+  deviceRecordedAt: z.iso.datetime(),
+  submittedAt: z.iso.datetime(),
+});
+
+export const DispatchCompletionWorkspace = z.object({
+  checklist: DispatchChecklistSnapshot.nullable(),
+  fieldRevision: z.number().int().nonnegative(),
+  canSubmit: z.boolean(),
+  submission: DispatchCompletionSubmission.nullable(),
 });

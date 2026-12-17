@@ -13,6 +13,7 @@ import { fieldSender, submitOrQueue } from '../../lib/offline/fieldWrites';
 import { useOnlineStatus } from '../../lib/offline/online';
 import { getOutbox } from '../../lib/offline/outbox';
 import { useMe } from '../../lib/session';
+import { DispatchCompletionControls } from './DispatchCompletionControls';
 
 const api = createApiClient();
 type FieldAction = z.infer<typeof RecordDispatchFieldAction>['action'];
@@ -171,6 +172,12 @@ export function DispatchFieldJournalControls({ reservationId }: { reservationId:
             </fieldset>
           )}
         </>
+      )}
+      {query.data && query.data.status !== 'not_started' && (
+        <DispatchCompletionControls
+          reservationId={reservationId}
+          journalRevision={query.data.revision}
+        />
       )}
       {error && <p role="alert">{error}</p>}
     </details>

@@ -31,6 +31,7 @@ export async function fieldReservations(
       recipientUserId: grants.recipientUserId,
       recipientEmail: grants.recipientEmail,
       manifest: approvals.recipientManifest,
+      checklist: approvals.completionChecklist,
     })
     .from(reservations)
     .innerJoin(

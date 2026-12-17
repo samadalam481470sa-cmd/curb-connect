@@ -1275,6 +1275,13 @@
       "when": 1796601600150,
       "tag": "0181_enterprise_dispatch_field_events",
       "breakpoints": true
+    },
+    {
+      "idx": 182,
+      "version": "7",
+      "when": 1796601600151,
+      "tag": "0182_enterprise_dispatch_completion_submissions",
+      "breakpoints": true
     }
   ]
 }
