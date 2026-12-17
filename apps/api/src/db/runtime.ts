@@ -116,6 +116,8 @@ export const PLATFORM_OPERATIONS = [
   'enterprise.dispatch_issue',
   // Read one exact offer after authenticating its named contractor recipient and organization.
   'portal.dispatch_offer',
+  // Read confirmed schedules for the signed-in worker's active crew memberships.
+  'portal.dispatch_field_today',
   'enterprise.vendor_partner_profiles_read',
   'portal.homeowner_finance',
   'portal.homeowner_estimate_proposal',

@@ -326,3 +326,24 @@ export const ProjectDispatchSchedule = z.object({
     }),
   ),
 });
+
+export const DispatchFieldToday = z.object({
+  date: z.iso.date(),
+  items: z.array(
+    z.object({
+      reservationId: id,
+      draftId: id,
+      draftRevision: revision,
+      crewName: z.string(),
+      builderName: z.string(),
+      projectName: z.string(),
+      tradeName: z.string(),
+      address: z.string(),
+      startsAt: z.iso.datetime(),
+      endsAt: z.iso.datetime(),
+      siteContact,
+      scope: z.string(),
+      safetyInstructions: z.string(),
+    }),
+  ),
+});

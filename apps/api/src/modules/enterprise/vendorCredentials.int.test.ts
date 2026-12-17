@@ -1539,6 +1539,26 @@ it('freezes current qualification evidence and retains it when an expired creden
   expect((await call(context, 'GET', builderSchedulePath, { as: foreign.owner })).statusCode).toBe(
     404,
   );
+  const workTodayPath =
+    '/v1/portal/vendor/dispatch-field/today?date=' + dispatchInput.requestedStartAt.slice(0, 10);
+  const workToday = await call(context, 'GET', workTodayPath, { as: dispatchRecipient });
+  expect(workToday.statusCode, workToday.body).toBe(200);
+  expect(workToday.json().items).toMatchObject([
+    {
+      reservationId: confirmedCrew[0]!.json().id,
+      crewName: 'Available fixture crew',
+      builderName: buyer.displayName,
+      draftRevision: 2,
+      address: 'Isolated synthetic delivery site',
+    },
+  ]);
+  expect(workToday.body).not.toMatch(/compensation|recipientEmail|budget|approval/i);
+  expect(
+    (await call(context, 'GET', workTodayPath, { as: dispatcherSession })).json().items,
+  ).toEqual([]);
+  expect(
+    (await buyerRun('GET', workTodayPath, 200, undefined, undefined, foreign.owner)).items,
+  ).toEqual([]);
   const crewTask = 'dispatch.crew_confirmed';
   await runOnce({
     connectionString: workerConnectionString(platformTestUrl()),
@@ -1667,6 +1687,9 @@ it('freezes current qualification evidence and retains it when an expired creden
   expect((await call(context, 'GET', inboxPath, { as: dispatchRecipient })).json().items).toEqual(
     [],
   );
+  expect(
+    (await call(context, 'GET', workTodayPath, { as: dispatchRecipient })).json().items,
+  ).toEqual([]);
   const nextDraft = await editDraft(2, { ...draftRevision, clientRequestId: randomUUID() });
   expect(nextDraft.statusCode, nextDraft.body).toBe(201);
   expect((await requester(3)).statusCode).toBe(409);

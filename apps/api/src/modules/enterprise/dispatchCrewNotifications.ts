@@ -45,6 +45,7 @@ export async function notifyDispatchCrew(
       orgId,
       recipientMembershipId: member.memberId,
       category: 'system',
+      link: '/portal/vendor/dispatch-field',
       title: 'Your crew has a confirmed work order',
       body:
         member.crewName +
