@@ -2,14 +2,16 @@ import {
   DispatchIssuePreview,
   DispatchIssueReceipt,
   IssueDispatchWorkOrder,
+  ProjectDispatchSchedule,
   ResendDispatchWorkOrder,
 } from '@fieldline/contracts';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Tx } from '../../db/runtime';
 import {
   dispatchOfferBatches as batches,
+  dispatchCrewReservations as reservations,
   dispatchOfferDeliveries as deliveries,
   dispatchOfferGrants as grants,
   dispatchOfferResponses as responses,
@@ -96,6 +98,22 @@ async function receipt(tx: Tx, batch: Offer) {
         eq(responses.grantId, row.grant.id),
       ),
     );
+  const schedule = response
+    ? (
+        await tx
+          .select()
+          .from(reservations)
+          .where(
+            and(
+              eq(reservations.orgId, batch.orgId),
+              eq(reservations.projectId, batch.projectId),
+              eq(reservations.responseId, response.id),
+            ),
+          )
+          .orderBy(desc(reservations.scheduleRevision))
+          .limit(1)
+      )[0]
+    : undefined;
   return DispatchIssueReceipt.parse({
     batchId: batch.id,
     draftId: batch.draftId,
@@ -105,6 +123,14 @@ async function receipt(tx: Tx, batch: Offer) {
     expiresAt: batch.expiresAt.toISOString(),
     delivery: row.delivery.status,
     attempt: row.delivery.attempt,
+    contractorSchedule: schedule
+      ? {
+          crewName: schedule.crewName,
+          startsAt: schedule.startsAt.toISOString(),
+          endsAt: schedule.endsAt.toISOString(),
+        }
+      : null,
+
     contractorResponse: response
       ? {
           id: response.id,
@@ -164,6 +190,72 @@ async function queueDispatchDelivery(
 }
 
 const dispatchIssues: FastifyPluginAsyncZod = async (app) => {
+  app.get(
+    '/enterprise/projects/:projectId/dispatch-schedule',
+    {
+      config,
+      schema: {
+        params: params.pick({ projectId: true }),
+        tags,
+        response: { 200: ProjectDispatchSchedule },
+      },
+    },
+    async (request, reply) => {
+      const actor = requireOrg(request);
+      const { projectId } = request.params;
+      const items = await platformTx(
+        request,
+        'enterprise.dispatch_issue',
+        async (tx) => {
+          await authorizedDispatchProject(tx, actor, projectId);
+          const confirmed = await tx
+            .select({
+              reservationId: reservations.id,
+              draftId: batches.draftId,
+              draftRevision: batches.draftRevision,
+              scheduleRevision: reservations.scheduleRevision,
+              crewName: reservations.crewName,
+              startsAt: reservations.startsAt,
+              endsAt: reservations.endsAt,
+            })
+            .from(reservations)
+            .innerJoin(
+              responses,
+              and(
+                eq(reservations.orgId, responses.orgId),
+                eq(reservations.projectId, responses.projectId),
+                eq(reservations.responseId, responses.id),
+              ),
+            )
+            .innerJoin(
+              grants,
+              and(
+                eq(responses.orgId, grants.orgId),
+                eq(responses.projectId, grants.projectId),
+                eq(responses.grantId, grants.id),
+              ),
+            )
+            .innerJoin(
+              batches,
+              and(
+                eq(grants.orgId, batches.orgId),
+                eq(grants.projectId, batches.projectId),
+                eq(grants.batchId, batches.id),
+              ),
+            )
+            .where(and(eq(reservations.orgId, actor.orgId), eq(reservations.projectId, projectId)))
+            .orderBy(asc(reservations.startsAt), asc(reservations.id));
+          return confirmed.map((row) => ({
+            ...row,
+            startsAt: row.startsAt.toISOString(),
+            endsAt: row.endsAt.toISOString(),
+          }));
+        },
+        actor,
+      );
+      return reply.header('cache-control', cache).send({ items });
+    },
+  );
   app.get(
     path,
     { config, schema: { tags, params, response: { 200: DispatchIssuePreview } } },

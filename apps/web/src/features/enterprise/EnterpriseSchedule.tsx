@@ -11,6 +11,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { z } from 'zod';
 import { errorHint, isApiError } from '../../lib/api';
 import { orgKey, useApi, useSession } from '../../lib/session';
+import { EnterpriseDispatchSchedule } from './EnterpriseDispatchSchedule';
 import { EnterpriseScheduleTemplates } from './EnterpriseScheduleTemplates';
 
 const savedItem = z.object({ id: z.uuid() });
@@ -102,6 +103,9 @@ export function EnterpriseSchedule({ projectId }: { projectId: string }) {
           </button>
         )}
       </header>
+      {session.can('vendor_assignment:manage') && (
+        <EnterpriseDispatchSchedule projectId={projectId} />
+      )}
       {schedule.isPending && <p role="status">Loading schedule…</p>}
       {schedule.isError && (
         <p role="alert" className="enterprise-error">

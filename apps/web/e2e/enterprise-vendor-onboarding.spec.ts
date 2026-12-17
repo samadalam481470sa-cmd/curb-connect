@@ -939,3 +939,27 @@ test('lists only the contractor workspace work order in the inbox', async ({ pag
   await page.waitForURL('**' + inbox + '/' + offerId);
   await expect(page.getByRole('region', { name: 'Work-order response' })).toContainText('Accepted');
 });
+
+test('confirms an available crew for the accepted work window', async ({ page }) => {
+  const offerId = process.env.E2E_DISPATCH_RESPONSE_OFFER_ID;
+  test.skip(!offerId, 'Requires an accepted synthetic work order and an active contractor crew.');
+  const path = '/portal/vendor/dispatch/' + offerId;
+  await page.goto('/v1/auth/login/dev?returnTo=' + encodeURIComponent(path));
+  await chooseDevIdentity(page, 'demo-roof-reviewer');
+  await page.waitForURL('**' + path);
+  const schedule = page.getByRole('region', { name: 'Crew schedule' });
+  const form = schedule.getByRole('form', { name: 'Confirm crew schedule' });
+  await form
+    .getByLabel('Crew', { exact: true })
+    .selectOption({ label: 'Dispatch browser fixture crew' });
+  await form.getByLabel('Crew notes').fill('Bring the fixture safety materials.');
+  await form.getByRole('button', { name: 'Confirm schedule' }).click();
+  await expect(schedule.getByRole('status')).toContainText(
+    'Dispatch browser fixture crew confirmed',
+  );
+  await page.reload();
+  await expect(schedule.getByRole('status')).toContainText(
+    'Dispatch browser fixture crew confirmed',
+  );
+  await expect(form).toHaveCount(0);
+});

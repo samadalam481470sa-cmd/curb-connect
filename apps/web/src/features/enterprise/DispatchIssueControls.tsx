@@ -136,6 +136,15 @@ export function DispatchIssueControls({ path }: { path: string }) {
           {receipt.contractorResponse.reason && <p>{receipt.contractorResponse.reason}</p>}
         </section>
       )}
+      {receipt?.contractorSchedule && (
+        <section aria-label="Confirmed contractor schedule">
+          <p>
+            {receipt.contractorSchedule.crewName} confirmed for{' '}
+            <time>{receipt.contractorSchedule.startsAt}</time> to{' '}
+            <time>{receipt.contractorSchedule.endsAt}</time>
+          </p>
+        </section>
+      )}
       {preview && !receipt && (
         <form className="enterprise-stack" aria-label="Confirm work-order send" onSubmit={submit}>
           <fieldset disabled={issue.isPending} className="enterprise-stack">

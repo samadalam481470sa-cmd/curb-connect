@@ -68,6 +68,7 @@ export const JOB_TASKS = {
   'bid.vendor_response_received': { maxAttempts: 4 },
   'bid.rfq_delivery_queued': { maxAttempts: 4 },
   'dispatch.offer_queued': { maxAttempts: 4 },
+  'dispatch.crew_confirmed': { maxAttempts: 4 },
   'bid.rfq_outcome_notice': { maxAttempts: 4 },
   'bid.rfq_site_visit_waived': { maxAttempts: 4 },
   'bid.rfq_reminder_due': { maxAttempts: 4 },

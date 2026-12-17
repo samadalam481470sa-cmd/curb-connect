@@ -60,3 +60,19 @@ export const dispatchOfferResponses = suite.table('dispatch_offer_responses', {
   clientRequestId: uuid('client_request_id').notNull(),
   recordedAt: time('recorded_at').defaultNow(),
 });
+
+export const dispatchCrewReservations = suite.table('dispatch_crew_reservations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ...scope(),
+  responseId: uuid('response_id').notNull(),
+  contractorOrgId: uuid('contractor_org_id').notNull(),
+  crewId: uuid('crew_id').notNull(),
+  scheduleRevision: integer('schedule_revision').notNull(),
+  startsAt: time('starts_at'),
+  endsAt: time('ends_at'),
+  crewName: text('crew_name').notNull(),
+  notes: text('notes'),
+  confirmedByUserId: uuid('confirmed_by_user_id').notNull(),
+  confirmedAt: time('confirmed_at').defaultNow(),
+  clientRequestId: uuid('client_request_id').notNull(),
+});

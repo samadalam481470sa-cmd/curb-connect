@@ -12,6 +12,7 @@ import Link from 'next/link';
 import { useRef, useState, type FormEvent } from 'react';
 import type { z } from 'zod';
 import { createApiClient, errorHint, isApiError } from '../../lib/api';
+import { DispatchCrewControls } from './DispatchCrewControls';
 
 const api = createApiClient();
 
@@ -229,6 +230,7 @@ export function VendorDispatchOffer({ offerId }: { offerId: string }) {
               </section>
             )}
             {error && <p role="alert">{error}</p>}
+            {offer.response?.decision === 'accepted' && <DispatchCrewControls offerId={offerId} />}
           </>
         )}
       </section>

@@ -204,6 +204,13 @@ export const DispatchIssueReceipt = z.object({
   attempt: revision,
   recipient: dispatchRecipient,
   contractorResponse: DispatchOfferResponse.nullable(),
+  contractorSchedule: z
+    .object({
+      crewName: z.string(),
+      startsAt: z.iso.datetime(),
+      endsAt: z.iso.datetime(),
+    })
+    .nullable(),
 });
 
 export const DispatchIssuePreview = z.object({
@@ -274,4 +281,48 @@ export const DispatchOfferInbox = z.object({
 export const DispatchOfferOutcome = z.object({
   status: z.enum(['expired', 'replaced']),
   contact: siteContact,
+});
+
+export const ConfirmDispatchCrew = z.strictObject({
+  crewId: id,
+  notes: z.string().trim().max(2000).nullable(),
+  clientRequestId: id,
+});
+
+export const DispatchCrewReservation = z.object({
+  id,
+  crewId: id,
+  crewName: z.string(),
+  scheduleRevision: revision,
+  startsAt: z.iso.datetime(),
+  endsAt: z.iso.datetime(),
+  notes: z.string().nullable(),
+  confirmedAt: z.iso.datetime(),
+});
+
+export const DispatchCrewSchedule = z.object({
+  startsAt: z.iso.datetime(),
+  endsAt: z.iso.datetime(),
+  crews: z.array(
+    z.object({
+      id,
+      name: z.string(),
+      conflicts: z.array(z.object({ startsAt: z.iso.datetime(), endsAt: z.iso.datetime() })),
+    }),
+  ),
+  reservation: DispatchCrewReservation.nullable(),
+});
+
+export const ProjectDispatchSchedule = z.object({
+  items: z.array(
+    z.object({
+      reservationId: id,
+      draftId: id,
+      draftRevision: revision,
+      scheduleRevision: revision,
+      crewName: z.string(),
+      startsAt: z.iso.datetime(),
+      endsAt: z.iso.datetime(),
+    }),
+  ),
 });

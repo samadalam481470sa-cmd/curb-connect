@@ -3,6 +3,7 @@ import { Logger, runOnce } from 'graphile-worker';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import { pdfFromPages } from '../../../test/fixtures/plan-pdf';
 import {
+  addMember,
   call,
   createCompany,
   createOrg,
@@ -39,6 +40,7 @@ afterEach(async () => {
     await sql`set local session_replication_role = replica`;
     for (const table of [
       'bid_rfq_reminders',
+      'dispatch_crew_reservations',
       'dispatch_offer_responses',
       'dispatch_offer_deliveries',
       'dispatch_offer_grants',
@@ -1433,6 +1435,128 @@ it('freezes current qualification evidence and retains it when an expired creden
   );
   const inboxAfter = await call(context, 'GET', inboxPath, { as: dispatchRecipient });
   expect(inboxAfter.json().items).toMatchObject([{ offerId: offer!.id, status: 'accepted' }]);
+  const crewPath = dispatchPortal + '/crew-schedule';
+  const openCrewId = randomUUID();
+  const bookedCrewId = randomUUID();
+  const wrongCrewId = randomUUID();
+  const existingJobId = randomUUID();
+  await context.owner.client.begin(async (tx) => {
+    await tx`
+      insert into public.crews (id, org_id, name, trade) values
+        (${openCrewId}, ${dispatchCompany.orgId}, 'Available fixture crew', 'general'),
+        (${bookedCrewId}, ${dispatchCompany.orgId}, 'Booked fixture crew', 'general'),
+        (${wrongCrewId}, ${foreign.orgId}, 'Unrelated company crew', 'general')
+    `;
+    await tx`
+      insert into public.crew_members (org_id, crew_id, membership_id, display_name)
+      values (${dispatchCompany.orgId}, ${openCrewId}, ${dispatchCompany.ownerMembershipId}, 'Crew member fixture')
+    `;
+
+    await tx`
+      insert into public.jobs (id, org_id, number, title, product_line, stage_key)
+      values (${existingJobId}, ${dispatchCompany.orgId}, 'fixture-schedule', 'Private Contractor Booking', 'roof', 'new')
+    `;
+    await tx`
+      insert into public.schedules (org_id, job_id, crew_id, status, starts_at, ends_at)
+      values (${dispatchCompany.orgId}, ${existingJobId}, ${bookedCrewId}, 'confirmed',
+        ${dispatchInput.requestedStartAt}, ${dispatchInput.requestedEndAt})
+    `;
+  });
+  const crewSchedule = await call(context, 'GET', crewPath, { as: dispatchRecipient });
+  expect(crewSchedule.statusCode, crewSchedule.body).toBe(200);
+  expect(crewSchedule.json()).toMatchObject({
+    reservation: null,
+    crews: [
+      { id: openCrewId, conflicts: [] },
+      {
+        id: bookedCrewId,
+        conflicts: [
+          {
+            startsAt: dispatchInput.requestedStartAt,
+            endsAt: dispatchInput.requestedEndAt,
+          },
+        ],
+      },
+    ],
+  });
+  expect(crewSchedule.body).not.toMatch(/Private Contractor Booking|Unrelated company crew/);
+  const dispatcher = await createUser(context, { email: 'dispatch-crew-manager@example.test' });
+  await addMember(context, {
+    orgId: dispatchCompany.orgId,
+    userId: dispatcher.userId,
+    role: 'crew_manager',
+  });
+  const dispatcherSession = await signIn(context, dispatcher.userId, dispatchCompany.orgId);
+  expect((await call(context, 'GET', dispatchPortal, { as: dispatcherSession })).statusCode).toBe(
+    404,
+  );
+  expect((await call(context, 'GET', crewPath, { as: dispatcherSession })).statusCode).toBe(200);
+  const confirmCrew = (crewId: string, clientRequestId = randomUUID()) =>
+    call(context, 'POST', crewPath, {
+      as: dispatcherSession,
+      body: { crewId, notes: null, clientRequestId },
+    });
+  const crewConflict = await confirmCrew(bookedCrewId);
+  expect(crewConflict.statusCode).toBe(409);
+  expect(crewConflict.body).toContain(dispatchInput.requestedStartAt);
+  expect(crewConflict.body).not.toContain('Private Contractor Booking');
+  expect((await confirmCrew(wrongCrewId)).statusCode).toBe(404);
+  const crewRequestId = randomUUID();
+  const confirmedCrew = await Promise.all([
+    confirmCrew(openCrewId, crewRequestId),
+    confirmCrew(openCrewId, crewRequestId),
+  ]);
+  expect(
+    confirmedCrew.map(({ statusCode }) => statusCode).sort(),
+    confirmedCrew.map(({ body }) => body).join(' '),
+  ).toEqual([200, 201]);
+  expect(confirmedCrew[0]!.json()).toEqual(confirmedCrew[1]!.json());
+  expect(confirmedCrew[0]!.json()).toMatchObject({
+    crewId: openCrewId,
+    scheduleRevision: 1,
+    startsAt: dispatchInput.requestedStartAt,
+    endsAt: dispatchInput.requestedEndAt,
+  });
+  expect((await call(context, 'GET', crewPath, { as: foreign.owner })).statusCode).toBe(404);
+  expect((await buyerRun('GET', issuePath, 200)).receipt.contractorSchedule).toEqual({
+    crewName: 'Available fixture crew',
+    startsAt: dispatchInput.requestedStartAt,
+    endsAt: dispatchInput.requestedEndAt,
+  });
+
+  const builderSchedulePath = enterpriseProject + '/dispatch-schedule';
+  expect((await buyerRun('GET', builderSchedulePath, 200)).items).toEqual([
+    {
+      reservationId: confirmedCrew[0]!.json().id,
+      draftId: savedDraft.draftId,
+      draftRevision: 2,
+      scheduleRevision: 1,
+      crewName: 'Available fixture crew',
+      startsAt: dispatchInput.requestedStartAt,
+      endsAt: dispatchInput.requestedEndAt,
+    },
+  ]);
+  expect((await call(context, 'GET', builderSchedulePath, { as: foreign.owner })).statusCode).toBe(
+    404,
+  );
+  const crewTask = 'dispatch.crew_confirmed';
+  await runOnce({
+    connectionString: workerConnectionString(platformTestUrl()),
+    taskList: { [crewTask]: tasks[crewTask]! },
+    noHandleSignals: true,
+    logger: new Logger(() => () => {}),
+    concurrency: 1,
+  });
+  const crewNotices = await context.owner.client`
+    select recipient_membership_id, body from public.notifications
+    where org_id = ${dispatchCompany.orgId} and title = 'Your crew has a confirmed work order'
+  `;
+  expect(crewNotices).toHaveLength(1);
+  expect(crewNotices[0]).toMatchObject({
+    recipient_membership_id: dispatchCompany.ownerMembershipId,
+    body: expect.stringContaining(dispatchInput.requestedStartAt),
+  });
+  expect(crewNotices[0]!.body).not.toMatch(/USD|2000|Private Contractor Booking/);
   const currentOfferPdf = await call(context, 'GET', dispatchPortal + '/work-order.pdf', {
     as: dispatchRecipient,
   });
