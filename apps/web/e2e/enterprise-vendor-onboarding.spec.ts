@@ -950,7 +950,7 @@ test('confirms an available crew for the accepted work window', async ({ page })
   const schedule = page.getByRole('region', { name: 'Crew schedule' });
   const form = schedule.getByRole('form', { name: 'Confirm crew schedule' });
   await form
-    .getByLabel('Crew', { exact: true })
+    .getByRole('combobox', { name: 'Crew', exact: true })
     .selectOption({ label: 'Dispatch browser fixture crew' });
   await form.getByLabel('Crew notes').fill('Bring the fixture safety materials.');
   await form.getByRole('button', { name: 'Confirm schedule' }).click();
