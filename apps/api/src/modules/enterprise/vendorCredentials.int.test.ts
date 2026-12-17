@@ -39,6 +39,7 @@ afterEach(async () => {
     await sql`set local session_replication_role = replica`;
     for (const table of [
       'bid_rfq_reminders',
+      'dispatch_offer_responses',
       'dispatch_offer_deliveries',
       'dispatch_offer_grants',
       'dispatch_offer_batches',
@@ -1374,6 +1375,43 @@ it('freezes current qualification evidence and retains it when an expired creden
     (await call(context, 'GET', dispatchPortal, { as: unrelatedContractorSession })).statusCode,
   ).toBe(403);
   expect((await call(context, 'GET', dispatchPortal)).statusCode).toBe(401);
+  const respondToOffer = (body: object, actor = dispatchRecipient) =>
+    call(context, 'POST', dispatchPortal + '/response', { as: actor, body });
+  const acceptOffer = {
+    decision: 'accepted',
+    acknowledgedScope: true,
+    acknowledgedSchedule: true,
+    acknowledgedCompensation: true,
+    clientRequestId: randomUUID(),
+  };
+  expect((await respondToOffer({ ...acceptOffer, acknowledgedSchedule: false })).statusCode).toBe(
+    400,
+  );
+  expect((await respondToOffer(acceptOffer, unrelatedContractorSession)).statusCode).toBe(403);
+  const responses = await Promise.all([respondToOffer(acceptOffer), respondToOffer(acceptOffer)]);
+  expect(
+    responses.map(({ statusCode }) => statusCode).sort(),
+    responses.map(({ body }) => body).join(' '),
+  ).toEqual([200, 201]);
+  expect(responses[0]!.json()).toEqual(responses[1]!.json());
+  expect(responses[0]!.json()).toMatchObject({
+    offerId: offer!.id,
+    draftRevision: 2,
+    decision: 'accepted',
+    reason: null,
+  });
+  expect(
+    (
+      await respondToOffer({
+        decision: 'declined',
+        reason: 'Dates are unavailable.',
+        clientRequestId: randomUUID(),
+      })
+    ).statusCode,
+  ).toBe(409);
+  expect((await buyerRun('GET', issuePath, 200)).receipt.contractorResponse).toEqual(
+    responses[0]!.json(),
+  );
   const currentOfferPdf = await call(context, 'GET', dispatchPortal + '/work-order.pdf', {
     as: dispatchRecipient,
   });
@@ -1455,6 +1493,7 @@ it('freezes current qualification evidence and retains it when an expired creden
   expect((await call(context, 'GET', dispatchPortal, { as: dispatchRecipient })).statusCode).toBe(
     404,
   );
+  expect((await respondToOffer(acceptOffer)).statusCode).toBe(404);
   const nextDraft = await editDraft(2, { ...draftRevision, clientRequestId: randomUUID() });
   expect(nextDraft.statusCode, nextDraft.body).toBe(201);
   expect((await requester(3)).statusCode).toBe(409);

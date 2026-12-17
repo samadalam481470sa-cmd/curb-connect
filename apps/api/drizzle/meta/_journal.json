@@ -1254,6 +1254,13 @@
       "when": 1796601600147,
       "tag": "0178_enterprise_dispatch_offers",
       "breakpoints": true
+    },
+    {
+      "idx": 179,
+      "version": "7",
+      "when": 1796601600148,
+      "tag": "0179_enterprise_dispatch_offer_responses",
+      "breakpoints": true
     }
   ]
 }

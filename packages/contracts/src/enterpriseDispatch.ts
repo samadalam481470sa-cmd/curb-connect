@@ -183,6 +183,16 @@ const deliveryStatus = z.enum([
   'not_connected',
 ]);
 
+export const DispatchOfferResponse = z.object({
+  id,
+  offerId: id,
+  draftId: id,
+  draftRevision: revision,
+  decision: z.enum(['accepted', 'declined', 'change_requested']),
+  reason: z.string().nullable(),
+  recordedAt: z.iso.datetime(),
+});
+
 export const DispatchIssueReceipt = z.object({
   batchId: id,
   draftId: id,
@@ -193,6 +203,7 @@ export const DispatchIssueReceipt = z.object({
   delivery: deliveryStatus,
   attempt: revision,
   recipient: dispatchRecipient,
+  contractorResponse: DispatchOfferResponse.nullable(),
 });
 
 export const DispatchIssuePreview = z.object({
@@ -215,6 +226,21 @@ export const IssueDispatchWorkOrder = z.strictObject({
   templateRevision: revision,
 });
 
+export const DecideDispatchOffer = z.discriminatedUnion('decision', [
+  z.strictObject({
+    decision: z.literal('accepted'),
+    acknowledgedScope: z.literal(true),
+    acknowledgedSchedule: z.literal(true),
+    acknowledgedCompensation: z.literal(true),
+    clientRequestId: id,
+  }),
+  z.strictObject({
+    decision: z.enum(['declined', 'change_requested']),
+    reason: z.string().trim().min(5).max(2000),
+    clientRequestId: id,
+  }),
+]);
+
 export const DispatchOfferDetail = DispatchWorkOrderPreview.omit({
   recipientEmail: true,
   subject: true,
@@ -222,6 +248,7 @@ export const DispatchOfferDetail = DispatchWorkOrderPreview.omit({
 }).extend({
   offerId: id,
   expiresAt: z.iso.datetime(),
+  response: DispatchOfferResponse.nullable(),
 });
 
 export const ResendDispatchWorkOrder = z.strictObject({

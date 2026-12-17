@@ -122,6 +122,20 @@ export function DispatchIssueControls({ path }: { path: string }) {
           {deliveryStatus[receipt.delivery]}
         </p>
       )}
+      {receipt?.contractorResponse && (
+        <section aria-label="Contractor response">
+          <p>
+            {
+              {
+                accepted: 'Contractor accepted',
+                declined: 'Contractor declined',
+                change_requested: 'Contractor requested a change',
+              }[receipt.contractorResponse.decision]
+            }
+          </p>
+          {receipt.contractorResponse.reason && <p>{receipt.contractorResponse.reason}</p>}
+        </section>
+      )}
       {preview && !receipt && (
         <form className="enterprise-stack" aria-label="Confirm work-order send" onSubmit={submit}>
           <fieldset disabled={issue.isPending} className="enterprise-stack">

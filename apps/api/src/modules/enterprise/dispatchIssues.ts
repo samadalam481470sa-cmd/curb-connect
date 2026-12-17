@@ -12,6 +12,7 @@ import {
   dispatchOfferBatches as batches,
   dispatchOfferDeliveries as deliveries,
   dispatchOfferGrants as grants,
+  dispatchOfferResponses as responses,
 } from '../../db/schema/enterpriseDispatchOffer';
 import { platformTx, requireOrg } from '../../http/context';
 import { readIdempotencyKey, requestFingerprint } from '../../http/idempotency';
@@ -85,6 +86,16 @@ async function receipt(tx: Tx, batch: Offer) {
     .orderBy(desc(deliveries.attempt))
     .limit(1);
   if (!row) throw problem('internal');
+  const [response] = await tx
+    .select()
+    .from(responses)
+    .where(
+      and(
+        eq(responses.orgId, batch.orgId),
+        eq(responses.projectId, batch.projectId),
+        eq(responses.grantId, row.grant.id),
+      ),
+    );
   return DispatchIssueReceipt.parse({
     batchId: batch.id,
     draftId: batch.draftId,
@@ -94,6 +105,18 @@ async function receipt(tx: Tx, batch: Offer) {
     expiresAt: batch.expiresAt.toISOString(),
     delivery: row.delivery.status,
     attempt: row.delivery.attempt,
+    contractorResponse: response
+      ? {
+          id: response.id,
+          offerId: row.grant.id,
+          draftId: batch.draftId,
+          draftRevision: batch.draftRevision,
+          decision: response.decision,
+          reason: response.reason,
+          recordedAt: response.recordedAt.toISOString(),
+        }
+      : null,
+
     recipient: {
       connectionId: batch.connectionId,
       companyName: row.grant.recipientCompanyName,
@@ -246,6 +269,11 @@ const dispatchIssues: FastifyPluginAsyncZod = async (app) => {
             throw problem(
               'conflict',
               'Open the work order already issued for this purchase order.',
+            );
+          if (latest && (await receipt(tx, latest)).contractorResponse?.decision === 'accepted')
+            throw problem(
+              'conflict',
+              'The contractor accepted the current work order. Use a separate agreed change.',
             );
           const [recipient] = await dispatchOfferRecipients(
             tx,

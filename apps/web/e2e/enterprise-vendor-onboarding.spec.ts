@@ -898,3 +898,29 @@ test('issues an approved work order to the verified contractor', async ({ page }
   await expect(confirmation.getByRole('status')).toContainText('Work order issued');
   await expect(form).toHaveCount(0);
 });
+
+test('accepts the exact contractor offer after reviewing the terms', async ({ page }) => {
+  const offerId = process.env.E2E_DISPATCH_RESPONSE_OFFER_ID;
+  test.skip(!offerId, 'Requires a synthetic issued work-order offer.');
+  const path = '/portal/vendor/dispatch/' + offerId;
+  await page.goto('/v1/auth/login/dev?returnTo=' + encodeURIComponent(path));
+  await chooseDevIdentity(page, 'demo-roof-reviewer');
+  await page.waitForURL('**' + path);
+
+  await expect(page.getByRole('heading', { name: 'Work-order offer' })).toBeVisible();
+  const choices = page.getByRole('region', { name: 'Respond to work order' });
+  await choices.getByRole('button', { name: 'Accept', exact: true }).click();
+  const form = choices.getByRole('form', { name: 'Confirm work-order response' });
+  await form.getByRole('checkbox', { name: 'I reviewed the work scope' }).check();
+  await form.getByRole('checkbox', { name: 'I reviewed the requested dates' }).check();
+  await form.getByRole('button', { name: 'Record response' }).click();
+  await expect(form).toBeVisible();
+  await form.getByRole('checkbox', { name: /I reviewed the .*compensation/ }).check();
+  await form.getByRole('button', { name: 'Record response' }).click();
+
+  const response = page.getByRole('region', { name: 'Work-order response' });
+  await expect(response.getByRole('status')).toHaveText('Accepted');
+  await page.reload();
+  await expect(response.getByRole('status')).toHaveText('Accepted');
+  await expect(choices).toHaveCount(0);
+});

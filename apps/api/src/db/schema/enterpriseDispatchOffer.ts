@@ -1,4 +1,4 @@
-import { integer, pgSchema, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
+import { boolean, integer, pgSchema, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
 
 const suite = pgSchema('enterprise_suite');
 const scope = () => ({ orgId: uuid('org_id').notNull(), projectId: uuid('project_id').notNull() });
@@ -44,4 +44,19 @@ export const dispatchOfferDeliveries = suite.table('dispatch_offer_deliveries', 
   reason: text('reason'),
   queuedAt: time('queued_at').defaultNow(),
   updatedAt: time('updated_at').defaultNow(),
+});
+
+export const dispatchOfferResponses = suite.table('dispatch_offer_responses', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ...scope(),
+  grantId: uuid('grant_id').notNull(),
+  recipientOrgId: uuid('recipient_org_id').notNull(),
+  recipientUserId: uuid('recipient_user_id').notNull(),
+  decision: text('decision', { enum: ['accepted', 'declined', 'change_requested'] }).notNull(),
+  reason: text('reason'),
+  acknowledgedScope: boolean('acknowledged_scope').notNull(),
+  acknowledgedSchedule: boolean('acknowledged_schedule').notNull(),
+  acknowledgedCompensation: boolean('acknowledged_compensation').notNull(),
+  clientRequestId: uuid('client_request_id').notNull(),
+  recordedAt: time('recorded_at').defaultNow(),
 });
