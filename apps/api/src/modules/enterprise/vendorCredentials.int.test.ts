@@ -40,6 +40,8 @@ afterEach(async () => {
     await sql`set local session_replication_role = replica`;
     for (const table of [
       'bid_rfq_reminders',
+      'dispatch_completion_corrections',
+      'dispatch_completion_reviews',
       'dispatch_completion_submissions',
       'dispatch_field_events',
       'dispatch_crew_reservations',
@@ -268,7 +270,7 @@ it('scans and versions the private vendor credential while withholding W-9 docum
   expect((await call(context, 'GET', buyerDownload, { as: buyer.owner })).statusCode).toBe(503);
 }, 180_000);
 
-it('freezes current qualification evidence and retains it when an expired credential is renewed', async () => {
+async function verifyDispatchLifecycle(inspectionOutcome: 'passed' | 'failed') {
   const buyer = await createCompany(context, { roles: ['reviewer', 'crew_manager', 'admin'] });
   const foreign = await createCompany(context);
   for (const as of [buyer.owner, foreign.owner]) {
@@ -1664,26 +1666,81 @@ it('freezes current qualification evidence and retains it when an expired creden
     canSubmit: false,
     submission: completionResults[0]!.json(),
   });
-  const blockedWork = await fieldUpdate(
-    {
-      ...fieldMeta,
-      action: 'block',
-      note: 'The assigned access gate is locked.',
-      clientRequestId: randomUUID(),
-    },
-    2,
-  );
-  expect(blockedWork.statusCode, blockedWork.body).toBe(201);
-  const task = await call(context, 'GET', taskPath, { as: dispatchRecipient });
-  expect(task.json()).toMatchObject({
-    revision: 3,
-    status: 'blocked',
-    items: [
-      { revision: 3, action: 'block', status: 'blocked' },
-      { revision: 2, action: 'add_note', note: noteUpdate.note },
-      { revision: 1, action: 'start' },
-    ],
-  });
+  const queuePath = enterpriseProject + '/dispatch-completions';
+  const submission = completionResults[0]!.json();
+  const reviewPath = queuePath + '/' + submission.id + '/reviews';
+  const builderDecision = {
+    step: 'decision',
+    outcome: 'accepted',
+    findings: null,
+    clientRequestId: randomUUID(),
+  };
+  const reviewQueue = await buyerRun('GET', queuePath, 200);
+  expect(reviewQueue.items).toMatchObject([{ submission, status: 'submitted', correction: null }]);
+  await buyerRun('GET', queuePath, 404, undefined, undefined, foreign.owner);
+  await buyerRun('POST', reviewPath, 409, builderDecision);
+  await buyerRun('POST', reviewPath, 403, builderDecision, undefined, review);
+  const inspection = {
+    step: 'inspection',
+    outcome: inspectionOutcome,
+    findings:
+      inspectionOutcome === 'failed' ? 'Remove the obstruction from the access gate.' : null,
+    clientRequestId: randomUUID(),
+  };
+  await buyerRun('POST', reviewPath, 400, { ...inspection, outcome: 'failed', findings: null });
+  const firstInspection = await buyerRun('POST', reviewPath, 201, inspection);
+  const replayedInspection = await buyerRun('POST', reviewPath, 200, inspection);
+  expect(firstInspection).toEqual(replayedInspection);
+  expect(firstInspection).toMatchObject({ status: 'inspection_' + inspectionOutcome, submission });
+  const blockInput = {
+    ...fieldMeta,
+    action: 'block',
+    note: 'The assigned access gate is locked.',
+    clientRequestId: randomUUID(),
+  };
+  if (inspectionOutcome === 'passed') {
+    const accepted = await buyerRun('POST', reviewPath, 201, builderDecision);
+    expect(accepted).toMatchObject({ status: 'accepted', correction: null, canReview: false });
+    expect(await buyerRun('POST', reviewPath, 200, builderDecision)).toEqual(accepted);
+    expect(
+      (await call(context, 'GET', completionPath, { as: dispatchRecipient })).json(),
+    ).toMatchObject({ reviewStatus: 'accepted', submission });
+    expect((await fieldUpdate(blockInput, 2)).statusCode).toBe(409);
+    expect((await call(context, 'GET', taskPath, { as: dispatchRecipient })).json()).toMatchObject({
+      revision: 2,
+      items: [
+        { revision: 2, action: 'add_note' },
+        { revision: 1, action: 'start' },
+      ],
+    });
+  } else {
+    expect(firstInspection.correction).toMatchObject({ findings: inspection.findings });
+    await buyerRun('POST', reviewPath, 409, builderDecision);
+    const returned = await buyerRun('POST', reviewPath, 201, {
+      ...builderDecision,
+      outcome: 'correction_requested',
+      findings: 'Return the work order to the crew.',
+    });
+    expect(returned).toMatchObject({
+      status: 'correction_requested',
+      correction: firstInspection.correction,
+    });
+    expect(
+      (await call(context, 'GET', completionPath, { as: dispatchRecipient })).json(),
+    ).toMatchObject({ reviewStatus: 'correction_requested', submission });
+    const blockedWork = await fieldUpdate(blockInput, 2);
+    expect(blockedWork.statusCode, blockedWork.body).toBe(201);
+    const task = await call(context, 'GET', taskPath, { as: dispatchRecipient });
+    expect(task.json()).toMatchObject({
+      revision: 3,
+      status: 'blocked',
+      items: [
+        { revision: 3, action: 'block', status: 'blocked' },
+        { revision: 2, action: 'add_note', note: noteUpdate.note },
+        { revision: 1, action: 'start' },
+      ],
+    });
+  }
   const crewTask = 'dispatch.crew_confirmed';
   await runOnce({
     connectionString: workerConnectionString(platformTestUrl()),
@@ -1742,7 +1799,10 @@ it('freezes current qualification evidence and retains it when an expired creden
   const delivered = await buyerRun('GET', issuePath, 200);
   expect(delivered.receipt).toMatchObject({ delivery: 'confirmed', attempt: 1 });
   const messages = () =>
-    context.mail.sent.filter(({ subject }) => subject.startsWith('Work order '));
+    context.mail.sent.filter(
+      ({ subject, text }) =>
+        subject.startsWith('Work order ') && text.includes(dispatchPortal.replace('/v1', '')),
+    );
   expect(messages()).toHaveLength(1);
   expect(messages()[0]).toMatchObject({
     to: email,
@@ -2306,4 +2366,10 @@ it('freezes current qualification evidence and retains it when an expired creden
       (candidate: { vendorId: string }) => candidate.vendorId === vendorId,
     ).eligibilityReasons,
   ).toContain('vendor_archived');
-}, 180_000);
+}
+
+it.each(['passed', 'failed'] as const)(
+  'freezes current qualification evidence and retains it when an expired credential is renewed (%s inspection)',
+  verifyDispatchLifecycle,
+  180_000,
+);

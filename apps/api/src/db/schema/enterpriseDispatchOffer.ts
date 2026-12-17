@@ -119,3 +119,27 @@ export const dispatchCompletionSubmissions = suite.table('dispatch_completion_su
   deviceRecordedAt: time('device_recorded_at'),
   submittedAt: time('submitted_at').defaultNow(),
 });
+
+export const dispatchCompletionReviews = suite.table('dispatch_completion_reviews', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ...scope(),
+  submissionId: uuid('submission_id').notNull(),
+  step: text('step', { enum: ['inspection', 'decision'] }).notNull(),
+  outcome: text('outcome', {
+    enum: ['passed', 'failed', 'accepted', 'rejected', 'correction_requested'],
+  }).notNull(),
+  findings: text('findings'),
+  reviewedByUserId: uuid('reviewed_by_user_id').notNull(),
+  clientRequestId: uuid('client_request_id').notNull(),
+  recordedAt: time('recorded_at').defaultNow(),
+});
+
+export const dispatchCompletionCorrections = suite.table('dispatch_completion_corrections', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ...scope(),
+  submissionId: uuid('submission_id').notNull(),
+  reservationId: uuid('reservation_id').notNull(),
+  reviewId: uuid('review_id').notNull(),
+  findings: text('findings').notNull(),
+  openedAt: time('opened_at').defaultNow(),
+});

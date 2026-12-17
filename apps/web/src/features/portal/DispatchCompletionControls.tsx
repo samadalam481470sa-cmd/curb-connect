@@ -15,6 +15,15 @@ import { useMe } from '../../lib/session';
 const api = createApiClient();
 type Submission = z.infer<typeof SubmitDispatchCompletion>;
 
+const reviewLabels = {
+  submitted: 'Submitted for review',
+  inspection_passed: 'Inspection passed',
+  inspection_failed: 'Inspection failed',
+  accepted: 'Accepted by builder',
+  rejected: 'Rejected',
+  correction_requested: 'Correction requested',
+};
+
 export function DispatchCompletionControls({
   reservationId,
   journalRevision,
@@ -92,7 +101,7 @@ export function DispatchCompletionControls({
       {completion.isError && <p role="alert">{errorHint(completion.error)}</p>}
       {workspace?.submission && (
         <>
-          <p role="status">Submitted for review</p>
+          <p role="status">{reviewLabels[workspace.reviewStatus ?? 'submitted']}</p>
           <p>{workspace.submission.summary}</p>
           <p>
             <time>{workspace.submission.submittedAt}</time>

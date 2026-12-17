@@ -9,6 +9,7 @@ import { z } from 'zod';
 import type { Tx } from '../../db/runtime';
 import {
   dispatchCompletionSubmissions as submissions,
+  dispatchCompletionReviews as reviews,
   dispatchCrewReservations as reservations,
   dispatchFieldEvents as events,
 } from '../../db/schema/enterpriseDispatchOffer';
@@ -62,7 +63,33 @@ async function completionState(tx: Tx, actor: Actor, reservationId: string) {
     )
     .orderBy(desc(submissions.revision))
     .limit(1);
-  return { work, current, submitted };
+  const review = submitted
+    ? await tx
+        .select()
+        .from(reviews)
+        .where(
+          and(
+            eq(reviews.orgId, work.builderOrgId),
+            eq(reviews.projectId, work.projectId),
+            eq(reviews.submissionId, submitted.id),
+          ),
+        )
+    : [];
+  const decision = review.find(({ step }) => step === 'decision');
+  const inspection = review.find(({ step }) => step === 'inspection');
+  const reviewStatus =
+    decision?.outcome === 'accepted' ||
+    decision?.outcome === 'rejected' ||
+    decision?.outcome === 'correction_requested'
+      ? decision.outcome
+      : inspection?.outcome === 'passed'
+        ? ('inspection_passed' as const)
+        : inspection?.outcome === 'failed'
+          ? ('inspection_failed' as const)
+          : submitted
+            ? ('submitted' as const)
+            : null;
+  return { work, current, submitted, reviewStatus };
 }
 
 const dispatchCompletion: FastifyPluginAsyncZod = async (app) => {
@@ -78,7 +105,7 @@ const dispatchCompletion: FastifyPluginAsyncZod = async (app) => {
         request,
         'portal.dispatch_field_execution',
         async (tx) => {
-          const { work, current, submitted } = await completionState(
+          const { work, current, submitted, reviewStatus } = await completionState(
             tx,
             actor,
             request.params.reservationId,
@@ -88,6 +115,7 @@ const dispatchCompletion: FastifyPluginAsyncZod = async (app) => {
             fieldRevision: current?.revision ?? 0,
             canSubmit: current?.status === 'in_progress' && !submitted,
             submission: submitted ? record(submitted) : null,
+            reviewStatus,
           };
         },
         actor,

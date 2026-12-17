@@ -438,4 +438,68 @@ export const DispatchCompletionWorkspace = z.object({
   fieldRevision: z.number().int().nonnegative(),
   canSubmit: z.boolean(),
   submission: DispatchCompletionSubmission.nullable(),
+  reviewStatus: z
+    .enum([
+      'submitted',
+      'inspection_passed',
+      'inspection_failed',
+      'accepted',
+      'rejected',
+      'correction_requested',
+    ])
+    .nullable(),
+});
+
+const reviewMeta = {
+  findings: z.string().trim().max(3000).nullable(),
+  clientRequestId: id,
+};
+export const RecordDispatchCompletionReview = z
+  .discriminatedUnion('step', [
+    z.strictObject({
+      step: z.literal('inspection'),
+      outcome: z.enum(['passed', 'failed']),
+      ...reviewMeta,
+    }),
+    z.strictObject({
+      step: z.literal('decision'),
+      outcome: z.enum(['accepted', 'rejected', 'correction_requested']),
+      ...reviewMeta,
+    }),
+  ])
+  .refine(
+    ({ outcome, findings }) =>
+      outcome === 'passed' || outcome === 'accepted' || (findings?.length ?? 0) >= 5,
+    { path: ['findings'], message: 'Record the findings before returning or rejecting the work.' },
+  );
+
+export const DispatchCompletionReviewItem = z.object({
+  submission: DispatchCompletionSubmission,
+  draftId: id,
+  draftRevision: revision,
+  vendorName: z.string(),
+  plans: z.array(plan),
+  status: z.enum([
+    'submitted',
+    'inspection_passed',
+    'inspection_failed',
+    'accepted',
+    'rejected',
+    'correction_requested',
+  ]),
+  history: z.array(
+    z.object({
+      step: z.enum(['inspection', 'decision']),
+      outcome: z.enum(['passed', 'failed', 'accepted', 'rejected', 'correction_requested']),
+      findings: z.string().nullable(),
+      recordedAt: z.iso.datetime(),
+    }),
+  ),
+  correction: z.object({ id, findings: z.string(), openedAt: z.iso.datetime() }).nullable(),
+  canInspect: z.boolean(),
+  canReview: z.boolean(),
+});
+
+export const DispatchCompletionReviewQueue = z.object({
+  items: z.array(DispatchCompletionReviewItem),
 });

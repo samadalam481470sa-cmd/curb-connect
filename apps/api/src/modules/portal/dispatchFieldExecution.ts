@@ -9,6 +9,8 @@ import { z } from 'zod';
 import type { Tx } from '../../db/runtime';
 import {
   dispatchCrewReservations as reservations,
+  dispatchCompletionReviews as completionReviews,
+  dispatchCompletionSubmissions as completions,
   dispatchFieldEvents as events,
 } from '../../db/schema/enterpriseDispatchOffer';
 import { platformTx, requireOrg } from '../../http/context';
@@ -130,6 +132,28 @@ const dispatchFieldExecution: FastifyPluginAsyncZod = async (app) => {
               throw problem('conflict', 'This request already recorded a different field action.');
             return { row: replayed, created: false };
           }
+          const [accepted] = await tx
+            .select({ id: completionReviews.id })
+            .from(completions)
+            .innerJoin(
+              completionReviews,
+              and(
+                eq(completionReviews.orgId, completions.orgId),
+                eq(completionReviews.projectId, completions.projectId),
+                eq(completionReviews.submissionId, completions.id),
+                eq(completionReviews.outcome, 'accepted'),
+              ),
+            )
+            .where(
+              and(
+                eq(completions.orgId, reservation.builderOrgId),
+                eq(completions.projectId, reservation.projectId),
+                eq(completions.reservationId, reservationId),
+                eq(completions.contractorOrgId, actor.orgId),
+              ),
+            )
+            .limit(1);
+          if (accepted) throw problem('conflict', 'The builder accepted this work order.');
           const [prior] = await journal(tx, actor.orgId, reservation).limit(1);
           assertRevision(prior?.revision ?? 0, expected);
           if (action === 'start' && prior)

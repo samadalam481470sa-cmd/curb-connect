@@ -53,6 +53,9 @@ export function EnterpriseDispatchDrafts({ projectId }: { projectId: string }) {
       </header>
       <nav className="enterprise-projectbar" aria-label="Dispatch navigation">
         <Link href="/enterprise/bids">Project bidding</Link>
+        <Link href={'/enterprise/projects/' + projectId + '/dispatch/completions'}>
+          Review completions
+        </Link>
       </nav>
       {session.orgId && session.can('org:settings_update') && (
         <DispatchApprovalPolicyControls orgId={session.orgId} />

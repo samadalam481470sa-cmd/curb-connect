@@ -1017,3 +1017,81 @@ test('keeps crew field assignments out of an unrelated builder workspace', async
   await expect(page.getByText('No assignments for your crews today.')).toBeVisible();
   await expect(page.getByText('Task updates', { exact: true })).toHaveCount(0);
 });
+
+test('submits the crew checklist and accepts the inspected completion in Dispatch', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const date = process.env.E2E_DISPATCH_FIELD_DATE;
+  const projectId = process.env.E2E_DISPATCH_COMPLETION_PROJECT_ID;
+  test.skip(
+    !date || !projectId,
+    'Requires a started synthetic assignment with an approved checklist.',
+  );
+  test.setTimeout(90_000);
+  const fieldPath = '/portal/vendor/dispatch-field';
+  await page.route('**/v1/portal/vendor/dispatch-field/today', (route) => {
+    const url = new URL(route.request().url());
+    url.searchParams.set('date', date!);
+    return route.continue({ url: url.href });
+  });
+  await page.goto('/v1/auth/login/dev?returnTo=' + encodeURIComponent(fieldPath));
+  await chooseDevIdentity(page, 'demo-roof-reviewer');
+  await page.waitForURL('**' + fieldPath);
+  await page.getByText('Task updates', { exact: true }).click();
+  const completion = page.getByRole('region', { name: 'Work-order completion' });
+  const form = completion.getByRole('form', { name: 'Submit work-order completion' });
+  const summary = 'Completed the fixture utility work and cleared the scheduled work area.';
+  await form.getByLabel('Completion summary').fill(summary);
+  await form.getByRole('button', { name: 'Submit completion' }).click();
+  await expect(form).toBeVisible();
+  await form.getByRole('checkbox', { name: /Check marked utility area/ }).check();
+  await form.getByRole('button', { name: 'Submit completion' }).click();
+  await expect(completion.getByRole('status')).toHaveText('Submitted for review');
+
+  const dispatch = '/enterprise/projects/' + projectId + '/dispatch';
+  const builder = await browser.newContext({ baseURL });
+  const unrelated = await browser.newContext({ baseURL });
+  try {
+    const manager = await builder.newPage();
+    await manager.goto('/v1/auth/login/dev?returnTo=' + encodeURIComponent(dispatch));
+    await chooseDevIdentity(manager, 'demo-roof-owner');
+    await manager.waitForURL('**' + dispatch);
+    await manager.getByRole('link', { name: 'Review completions' }).click();
+    const record = manager
+      .getByRole('region', { name: /completion$/ })
+      .filter({ hasText: summary });
+    await expect(record.getByRole('list', { name: 'Submitted checklist' })).toContainText(
+      'Check marked utility area · Complete',
+    );
+    const inspection = record.getByRole('form', { name: 'Record completion inspection' });
+    await inspection.getByLabel('Inspection result').selectOption('passed');
+    await inspection.getByRole('button', { name: 'Save inspection' }).click();
+    await expect(record.getByRole('status')).toHaveText('Inspection passed');
+    const decision = record.getByRole('form', { name: 'Decide work-order completion' });
+    await decision.getByLabel('Decision', { exact: true }).selectOption('accepted');
+    await decision.getByRole('button', { name: 'Save builder decision' }).click();
+    await expect(record.getByRole('status')).toHaveText('Accepted by builder');
+    await manager.reload();
+    await expect(record.getByRole('status')).toHaveText('Accepted by builder');
+
+    const foreignManager = await unrelated.newPage();
+    await foreignManager.goto(
+      '/v1/auth/login/dev?returnTo=' + encodeURIComponent(dispatch + '/completions'),
+    );
+    await chooseDevIdentity(foreignManager, 'demo-curb-owner');
+    await foreignManager.waitForURL('**' + dispatch + '/completions');
+    await expect(foreignManager.getByRole('alert')).toBeVisible();
+    await expect(foreignManager.getByText(summary)).toHaveCount(0);
+    const foreignRead = await foreignManager.request.get('/v1' + dispatch + '-completions');
+    expect(foreignRead.status()).toBe(404);
+
+    await page.reload();
+    await page.getByText('Task updates', { exact: true }).click();
+    await expect(completion.getByRole('status')).toHaveText('Accepted by builder');
+  } finally {
+    await builder.close();
+    await unrelated.close();
+  }
+});
