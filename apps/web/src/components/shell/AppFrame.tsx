@@ -235,6 +235,9 @@ function SignedInShell({ children }: { children: ReactNode }) {
             }
             end={
               <>
+                {session.can('search:read') && (
+                  <a href="/ask" className="web-brand" aria-label="Open FieldPro chat">Chat</a>
+                )}
                 <CommandStatus orgName={membership?.orgDisplayName} />
                 <span className="web-desktop-only">
                   <SearchBox />

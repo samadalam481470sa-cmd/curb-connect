@@ -14,6 +14,7 @@ export const AssistantTurnSchema = z.object({
 export const AssistantAskRequestSchema = z.object({
   question: z.string().trim().min(2).max(2000),
   mode: AssistantModeSchema.default('general'),
+  engine: z.enum(['standard', 'qwen']).optional(),
   /** Earlier turns of this chat, oldest first. Only the last 8 are used. */
   history: z.array(AssistantTurnSchema).max(20).default([]),
   /**
@@ -27,7 +28,7 @@ export const AssistantAskResponseSchema = z.object({
   answer: z.string(),
   mode: AssistantModeSchema,
   /** Which AI answered: the always-on home server or the backup model. */
-  source: z.enum(['home_server', 'backup_model']),
+  source: z.enum(['home_server', 'backup_model', 'qwen']),
   model: z.string(),
   /** True when the safety rules asked the reader to confirm with a licensed professional. */
   professionalAdvised: z.boolean(),
@@ -40,6 +41,7 @@ export const AssistantStatusResponseSchema = z.object({
   backupModel: z.enum(['configured', 'not_configured']),
   /** False when neither AI can answer. */
   available: z.boolean(),
+  qwenConfigured: z.boolean().optional(),
 });
 
 export type AssistantMode = z.infer<typeof AssistantModeSchema>;

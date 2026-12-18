@@ -19,6 +19,7 @@ import { createDatabase } from './db/client';
 import { assertRestrictedRuntimeRole } from './db/runtime';
 import { workerConnectionString } from './jobs/install';
 import { vercelCrontab } from './jobs/crontab';
+import { shouldDrainAfterRequest } from './jobs/opportunistic-drain';
 import { buildTaskList } from './jobs/tasks';
 import { createMailAdapter } from './services/mail';
 import { createMailerClient } from './services/mailer-client';
@@ -176,7 +177,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   }
 
   const app = await getApp();
-  if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+  if (shouldDrainAfterRequest(req.method, path ?? '/')) {
     waitUntil(new Promise((resolve) => res.once('finish', resolve)).then(drainJobs));
   }
   app.server.emit('request', req, res);

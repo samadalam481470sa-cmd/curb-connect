@@ -39,6 +39,17 @@ describe('loadConfig', () => {
     expect(local.openModel?.apiKey).toBeUndefined();
   });
 
+  it('configures Qwen separately from other AI features', () => {
+    expect(unitTestConfig().qwenChat).toBeNull();
+    expect(unitTestConfig({ HOME_AI_BASE_URL: 'http://localhost:11434/v1' }).qwenChat).toBeNull();
+    const cfg = unitTestConfig({ QWEN_CHAT_BASE_URL: 'http://127.0.0.1:11434/v1' });
+    expect(cfg.qwenChat).toEqual({
+      baseUrl: 'http://127.0.0.1:11434/v1', apiKey: undefined, model: 'qwen2.5:7b-instruct',
+    });
+    expect(cfg.openModel).toBeNull();
+    expect(() => unitTestConfig({ QWEN_CHAT_BASE_URL: 'file:///tmp/socket' })).toThrow(/QWEN_CHAT_BASE_URL/);
+  });
+
   it('treats empty optional values as unset', () => {
     const config = unitTestConfig({ MICROSOFT_CLIENT_ID: '', S3_ENDPOINT: '  ' });
     expect(config.oidc.microsoft).toBeNull();

@@ -151,6 +151,9 @@ export const EnvSchema = z
     HOME_AI_BASE_URL: optionalString,
     HOME_AI_API_KEY: optionalString,
     HOME_AI_MODEL: optionalString,
+    QWEN_CHAT_BASE_URL: z.preprocess(emptyToUndefined, z.url({ protocol: /^https?$/ }).optional()),
+    QWEN_CHAT_API_KEY: optionalString,
+    QWEN_CHAT_MODEL: optionalString,
 
     // House Studio prices. BLS_API_KEY (free registration) raises the official index API limits;
     // without it the keyless public endpoint is used. SERPAPI_API_KEY turns on live store listings.
@@ -318,6 +321,7 @@ export interface AppConfig {
   openModel: { baseUrl: string; apiKey: string | undefined; model: string } | null;
   /** The always-on home AI server. Null when HOME_AI_BASE_URL is not set. */
   homeAi: { baseUrl: string; apiKey: string | undefined; model: string } | null;
+  qwenChat: { baseUrl: string; apiKey: string | undefined; model: string } | null;
   market: {
     blsApiKey: string | undefined;
     serpApiKey: string | undefined;
@@ -489,6 +493,9 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
           apiKey: env.HOME_AI_API_KEY,
           model: env.HOME_AI_MODEL ?? 'qwen2.5:14b-instruct',
         }
+      : null,
+    qwenChat: env.QWEN_CHAT_BASE_URL
+      ? { baseUrl: env.QWEN_CHAT_BASE_URL, apiKey: env.QWEN_CHAT_API_KEY, model: env.QWEN_CHAT_MODEL ?? 'qwen2.5:7b-instruct' }
       : null,
     market: {
       blsApiKey: env.BLS_API_KEY,

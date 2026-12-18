@@ -15,7 +15,7 @@ import {
 } from '@fieldline/contracts';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { requireOrg, tenantTx } from '../../http/context';
+import { assertCan, requireOrg, tenantTx } from '../../http/context';
 import { problem } from '../../http/problem';
 import { chatOpenModel } from '../../services/open-model';
 import { answerQuestion, AssistantUnavailable, DISCLAIMER, probeModelServer } from './assistant';
@@ -70,23 +70,30 @@ const assistantModule: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (request) => {
-      requireOrg(request);
-      const { homeAi, openModel } = request.server.config;
-      const { question, mode, history, context } = request.body;
+      assertCan(request, 'search:read');
+      const { homeAi, openModel, qwenChat } = request.server.config;
+      const { question, mode, history, context, engine } = request.body;
+      const qwen = engine === 'qwen';
+      if (qwen && !qwenChat) {
+        throw problem('dependency_unavailable', 'Qwen chat is not connected on this server. App controls still work.');
+      }
       try {
         const result = await answerQuestion(
-          { home: homeAi, backup: openModel },
-          { question, mode, history, ...(context !== undefined && { context }) },
-          (settings, messages) => chatOpenModel(settings, { messages }),
-          (error) =>
-            request.log.warn({ err: error }, 'assistant model failed, trying the next one'),
+          qwen ? { home: qwenChat, backup: null } : { home: homeAi, backup: openModel },
+          { question, mode, history, ...(!qwen && context !== undefined && { context }) },
+          (settings, messages) => chatOpenModel(settings, { messages, ...(qwen && { maxTokens: 700, timeoutMs: 45_000 }) }),
+          (error) => {
+            if (qwen) request.log.warn('Qwen model did not answer');
+            else request.log.warn({ err: error }, 'assistant model failed, trying the next one');
+          },
         );
-        return { ...result, mode, disclaimer: DISCLAIMER };
+        return { ...result, source: qwen ? ('qwen' as const) : result.source, mode, disclaimer: DISCLAIMER };
       } catch (error) {
         if (error instanceof AssistantUnavailable) {
           throw problem(
             'dependency_unavailable',
-            'The AI is not reachable right now. If the home server is off, start it and try again.',
+            qwen ? 'Qwen did not answer. Try again when the model is online.' :
+              'The AI is not reachable right now. If the home server is off, start it and try again.',
             { retryable: true },
           );
         }
@@ -188,6 +195,7 @@ const assistantModule: FastifyPluginAsyncZod = async (app) => {
         homeServer,
         backupModel: openModel ? ('configured' as const) : ('not_configured' as const),
         available: homeServer === 'online' || openModel !== null,
+        qwenConfigured: request.server.config.qwenChat != null,
       };
     },
   );

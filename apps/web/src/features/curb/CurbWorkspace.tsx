@@ -28,15 +28,16 @@ const range = (t: Triple | null, digits = 1, unit = '') =>
       ? `${num(t.base, digits)}${unit}`
       : `${num(t.low, digits)}–${num(t.high, digits)}${unit}`;
 
-export function CurbWorkspace() {
+export function CurbWorkspace({ chatCutLength }: { chatCutLength?: number | undefined } = {}) {
   return (
     <RouteGate routeId="curb">
-      <Workspace />
+      <Workspace chatCutLength={chatCutLength} />
     </RouteGate>
   );
 }
 
-function Workspace() {
+function Workspace({ chatCutLength }: { chatCutLength: number | undefined }) {
+  const [chatLengthReviewed, setChatLengthReviewed] = useState(false);
   const [input, setInput] = useState<CurbInputs>(DEFAULT_CURB_INPUTS);
   const [rates, setRates] = useState<CurbRates>(SAMPLE_CURB_RATES);
   const [ratesEdited, setRatesEdited] = useState(false);
@@ -247,6 +248,21 @@ function Workspace() {
           </Panel>
 
           <Panel title="Job measurements" id="curb-inputs">
+            {chatCutLength !== undefined && !chatLengthReviewed && (
+              <section aria-label="Review proposed curb length">
+                <p>Current length: {input.cutLengthFt} ft. Proposed length: {chatCutLength} ft.</p>
+                {readings.length > 0 && <p>This draft has depth readings. Review the path manually so existing evidence is not reassigned.</p>}
+                <button
+                  type="button"
+                  disabled={!cloudDraft.ready || cloudDraft.status !== 'saved' || readings.length > 0}
+                  onClick={() => {
+                    set('cutLengthFt', chatCutLength);
+                    setChatLengthReviewed(true);
+                  }}
+                >Apply to draft</button>{' '}
+                <button type="button" onClick={() => setChatLengthReviewed(true)}>Dismiss</button>
+              </section>
+            )}
             <div className="cc-form-grid">
               <NumberField
                 label="Cut length"

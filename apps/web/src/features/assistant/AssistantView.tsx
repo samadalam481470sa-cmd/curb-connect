@@ -11,6 +11,7 @@ import { ErrorNotice, PageHeader } from '../../components/common';
 import { RouteGate } from '../../components/RouteGate';
 import { orgKey, useApi, useSession } from '../../lib/session';
 import { BusinessSearchPanel } from './BusinessSearchPanel';
+import { controlLink, proposeControl } from './controls';
 
 const MODES: { id: AssistantMode; label: string; hint: string }[] = [
   { id: 'general', label: 'Any question', hint: 'Ask anything about work, trades or business.' },
@@ -35,19 +36,27 @@ interface Turn {
   role: 'user' | 'assistant';
   content: string;
   meta?: AssistantAskResponse;
+  control?: { href: string; label: string };
+  local?: boolean;
 }
 
 export function AssistantView() {
   return (
     <RouteGate routeId="assistant">
-      <AssistantContent />
+      <ScopedAssistant />
     </RouteGate>
   );
+}
+
+function ScopedAssistant() {
+  const { me, orgId } = useSession();
+  return <AssistantContent key={orgId + '/' + me.user.id} />;
 }
 
 function AssistantContent() {
   const { endpoints } = useApi();
   const session = useSession();
+  const [engine, setEngine] = useState<'qwen' | 'standard'>('qwen');
   const [mode, setMode] = useState<AssistantMode>('general');
   const [question, setQuestion] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -74,11 +83,12 @@ function AssistantContent() {
       endpoints.assistantAsk({
         question: input.question,
         mode,
-        history: input.history.map(({ role, content }) => ({ role, content })),
+        engine,
+        history: input.history.filter((t) => !t.local).slice(-8).map(({ role, content }) => ({ role, content: content.slice(0, 4000) })),
       }),
     onSuccess: (data) => {
       setTurns((prev) => [...prev, { role: 'assistant', content: data.answer, meta: data }]);
-      queueMicrotask(() => endRef.current?.scrollIntoView({ block: 'end' }));
+      queueMicrotask(() => endRef.current?.scrollIntoView?.({ block: 'end' }));
     },
   });
 
@@ -86,6 +96,21 @@ function AssistantContent() {
     const text = question.trim();
     if (text.length < 2 || ask.isPending) return;
     const history = turns;
+    const intent = proposeControl(text);
+    if (intent) {
+      ask.reset();
+      const control = controlLink(intent, (route) =>
+        session.can(route.permission) && (!route.featureFlag || session.flag(route.featureFlag)));
+      const content = !control
+        ? 'That feature is not available in your current workspace.'
+        : intent.lengthFt === undefined
+          ? 'Use the button below to open that feature.'
+          : `Proposed curb cut length: ${intent.lengthFt} ft. Review it in Curb Cutting before applying it to your draft.`;
+      setTurns([...history, { role: 'user', content: text, local: true },
+        { role: 'assistant', content, local: true, ...(control && { control }) }]);
+      setQuestion('');
+      return;
+    }
     setTurns([...history, { role: 'user', content: text }]);
     setQuestion('');
     ask.mutate({ question: text, history });
@@ -109,6 +134,7 @@ function AssistantContent() {
         description="Ask about jobs, trades, building a home, or where to find things. AI can be wrong, so check prices, codes and anything about safety."
       />
       <p><a href="/ai-search">Open AI Search for questions and calculations</a></p>
+      <p>Try “Open invoices” or “Set curb length to 28 feet.” You review draft changes before they are applied.</p>
       <div className="web-section">
         <div
           role="radiogroup"
@@ -128,8 +154,25 @@ function AssistantContent() {
             </Button>
           ))}
         </div>
+        <p>
+          <label htmlFor="ask-engine">Chat engine </label>
+          <select id="ask-engine" value={engine} disabled={ask.isPending} onChange={(e) => {
+            setEngine(e.target.value === 'standard' ? 'standard' : 'qwen');
+            setTurns([]);
+            ask.reset();
+          }}>
+            <option value="qwen">Qwen</option>
+            <option value="standard">Existing FieldPro assistant</option>
+          </select>
+        </p>
         <p className="web-muted web-small" role="status">
-          {statusText}
+          {engine === 'standard' ? statusText : status.isPending
+            ? 'Checking Qwen setup…'
+            : status.data?.qwenConfigured
+              ? 'Qwen is configured. Questions go to the configured model server, not your saved project records.'
+              : status.data
+                ? 'Qwen is not connected on this server. App controls still work.'
+                : 'Qwen availability is not confirmed. App controls still work.'}
         </p>
 
         <div
@@ -145,9 +188,10 @@ function AssistantContent() {
             <div key={i}>
               <strong>{t.role === 'user' ? 'You' : 'Field Pro'}</strong>
               <p style={{ whiteSpace: 'pre-wrap', margin: '4px 0' }}>{t.content}</p>
+              {t.control && <a href={t.control.href}>{t.control.label}</a>}
               {t.meta && (
                 <p className="web-muted web-small">
-                  {t.meta.source === 'home_server' ? 'Home server' : 'Backup model'} ·{' '}
+                  {t.meta.source === 'qwen' ? 'Qwen' : t.meta.source === 'home_server' ? 'Home server' : 'Backup model'} ·{' '}
                   {t.meta.model}
                   {t.meta.professionalAdvised
                     ? ' · Confirm this with a licensed professional or your building office.'
@@ -197,7 +241,7 @@ function AssistantContent() {
         </form>
         {turns.length > 0 && (
           <p>
-            <Button variant="secondary" onClick={() => setTurns([])}>
+            <Button variant="secondary" disabled={ask.isPending} onClick={() => { setTurns([]); ask.reset(); }}>
               New chat
             </Button>
           </p>
@@ -205,11 +249,11 @@ function AssistantContent() {
 
         <BusinessSearchPanel idPrefix="assistant-view" />
 
-        {status.data && !status.data.available && (
+        {status.data && !(engine === 'qwen' ? status.data.qwenConfigured : status.data.available) && (
           <div style={{ marginTop: 16 }}>
             <h2>Help topics</h2>
             <p className="web-muted web-small">
-              No AI is connected right now. These built-in topics cover the common questions;
+              These built-in topics cover common questions while your selected model is unavailable;
               nothing here is made up by a model.
             </p>
             <label htmlFor="ask-help-search">Search help topics</label>
